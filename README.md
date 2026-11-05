@@ -410,6 +410,49 @@ The newtype alternative is executable; package suitability still requires API,
 toolchain and domain review. Numerical tests outside plausible operating ranges
 serve invalid-input rejection, not engineering arguments for a representation.
 
+The newtype alternative now also covers extrusion admission in
+`Candidate.Extrusion`. `FilamentTravel` names the role of a signed length;
+an opaque internal `FilamentPerPath` is derived from that amount and the path.
+`Spatial Segment` and `FilamentOnly` choose the path interpretation explicitly.
+The mechanics vocabulary adds area and same-dimension division, without a
+general units dependency or a `Num` instance for quantities.
+
+The policy is supplied as validated physical values: nozzle diameter, filament
+area, maximum deposited cross-section, filament speed/acceleration/travel limits,
+and instantaneous filament-speed allowance. It intentionally does not parse
+configuration or infer its defaults. Thermal permission is an explicit input;
+this pure operation does not own temperature observations or their freshness.
+Admission returns typed faults and notices without fabricated G-code locations.
+Independent cold/distance/cross-section failures accumulate, and the small-deposit
+exception remains visible even when an independent failure prevents admission.
+This differs deliberately from upstream's first-error reporting, while matching
+its accept/reject decisions on the reference corpus.
+
+For admitted motion, filament speed is `r*v_path`. At a junction, its jump is
+`(r_next-r_previous)*v_junction`; limiting the jump yields a squared-speed ceiling.
+The function intersects that ceiling with a finite caller-supplied bound, so equal
+ratios require no infinity sentinel. A composition test feeds this ceiling into
+the geometric junction analysis. Retractions and moves with no XY travel receive
+filament-derived path limits; callers must apply these before geometric planning.
+The prototype exposes pressure-advance eligibility, but implements neither its
+filter nor queue projection. Zero filament displacement requires no thermal
+permission and supplies ratio zero for travel/deposition junctions.
+
+The reference fixture executes the pinned upstream `PrinterExtruder.check_move`
+and `calc_junction` methods with mocked policy and thermal permission. All 630
+admission cases agree; speed/acceleration caps and junction bounds agree for the
+225 accepted cases at tolerance `1e-11 * max(1,abs(x),abs(y))`. Cases include
+retraction, pure extrusion, vertical-only travel, planar/3D travel, zero extrusion,
+small-deposit and distance/cross-section boundaries, and zero corner allowance.
+Our accumulating failures include the upstream first failure; extra diagnostics
+are independently checked by direct tests. Generate the immutable fixture with
+`uv run --no-project --with tzdata python tools/extrusion_reference.py ../upstream/klipper`.
+Python is only the source-reference harness; the candidate and its replay are
+Haskell. This does not cover upstream's sub-nanometre XYZ fallback, normalization
+across multiple extra axes, heater ownership, pressure advance, device output,
+or an end-to-end extrusion-only planner. API and policy choices await Carter's
+approval alongside the other candidates.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

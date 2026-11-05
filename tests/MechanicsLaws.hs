@@ -18,6 +18,10 @@ must label = maybe (fail label) pure
 run :: IO ()
 run = do
     check "explicit length conversion" ((metres (1 % 1000 :: Rational)) == millimetres 1)
+    check "area conversion squares length scaling"
+        (squareLength (metres (1 % 1000 :: Rational)) == squareMillimetres 1)
+    check "same-dimension ratio is independent of chosen length unit"
+        (ratio (metres (1 % 1000 :: Rational)) (millimetres 2) == 1 % 2)
     check "representation conversion retains the dimension"
         (approximate (millimetres (3 % 2)) == Just (millimetres (1.5 :: Double)))
     let a = millimetresPerSecondSquared (3000 :: Rational)

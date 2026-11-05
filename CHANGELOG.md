@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Add a provisional extrusion admission boundary with role-specific filament
+  newtypes, coherent area/length quantities, accumulating typed faults and
+  surviving small-deposit notices. Compare 630 cases against the pinned host;
+  connect its speed-jump ceiling to geometric junction constraints in a test.
+
 * Initialize the Cabal executable scaffold. Controller designs remain pending approval.
 * Inventory the complete pinned Klipper host source; semantic coverage remains open.
 * Add an experimental embeddable Klipper-dialect G-code frontend and shared IR.

@@ -4,7 +4,8 @@
 -- Edward Kmett's linear informed the scalar parameter; this is not its API.
 -- No Num instance: multiplication can change dimension and must say which one.
 module Candidate.Mechanics
-    ( Quantity, Length, Speed, Acceleration, SquaredSpeed, Time
+    ( Quantity, Length, Area, Speed, Acceleration, SquaredSpeed, Time
+    , squareMillimetres, inSquareMillimetres, squareLength, ratio
     , millimetres, metres, millimetresPerSecond, millimetresPerSecondSquared
     , inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared
     , inSquareMillimetresPerSquareSecond
@@ -16,6 +17,7 @@ module Candidate.Mechanics
     ) where
 
 data Length
+data Area
 data Speed
 data Acceleration
 data SquaredSpeed
@@ -41,6 +43,20 @@ millimetresPerSecondSquared = Quantity
 
 inMillimetres :: Quantity Length a -> a
 inMillimetres (Quantity x) = x
+
+squareMillimetres :: a -> Quantity Area a
+squareMillimetres = Quantity
+
+inSquareMillimetres :: Quantity Area a -> a
+inSquareMillimetres (Quantity x) = x
+
+squareLength :: Num a => Quantity Length a -> Quantity Area a
+squareLength (Quantity x) = Quantity (x*x)
+
+-- Same-dimension division yields a dimensionless scalar. The consumer is
+-- responsible for the denominator's domain and for any semantic role wrapper.
+ratio :: Fractional a => Quantity d a -> Quantity d a -> a
+ratio (Quantity x) (Quantity y) = x/y
 
 inMillimetresPerSecond :: Quantity Speed a -> a
 inMillimetresPerSecond (Quantity x) = x

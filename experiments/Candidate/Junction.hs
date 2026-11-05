@@ -45,12 +45,12 @@ segment spec = case problems of
     v = inMillimetresPerSecond (speedLimit spec)
     a = inMillimetresPerSecondSquared (accelerationLimit spec)
     jd = inMillimetres (junctionDeviation spec)
-    ratio = minimumCruiseRatio spec
+    cruiseRatio = minimumCruiseRatio spec
     problems = [InvalidDisplacement | not (all finite components)]
         ++ [InvalidSpeedLimit | not (finite v && v > 0)]
         ++ [InvalidAccelerationLimit | not (finite a && a > 0)]
         ++ [InvalidJunctionDeviation | not (finite jd && jd >= 0)]
-        ++ [InvalidCruiseRatio | not (finite ratio && ratio >= 0 && ratio < 1)]
+        ++ [InvalidCruiseRatio | not (finite cruiseRatio && cruiseRatio >= 0 && cruiseRatio < 1)]
 
 data Joined = Joined { segmentOf :: !Segment, constraintsOf :: !W.Constraints }
     deriving (Eq, Show)
