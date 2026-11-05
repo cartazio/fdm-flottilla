@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore pressure advance as exact triangular convolution over nominal quadratic
+  extrusion pieces, with explicit coefficient units, eligibility and exterior
+  support. Compare 850 observations with the actual native host C calculation;
+  retain compiler/source provenance and exact discrepancy witnesses.
+
 * Separate Cartesian-space admission, axis reference knowledge and Cartesian/CoreXY
   actuator maps. Require machine context in the finite compiler, accumulate its
   failures with extrusion failures, and apply Z path limits before planning.

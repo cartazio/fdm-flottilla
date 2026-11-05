@@ -629,6 +629,59 @@ homing motion, calibration, C iteration, MCU and hardware. Regenerate with
 `uv run --no-project --with tzdata python tools/machine_reference.py ../upstream/klipper`.
 Machine APIs and the compiler's admission policy remain provisional.
 
+`Candidate.PressureAdvance` gives pressure advance a separate exact trajectory
+denotation. A nominal piece has positive duration, signed starting velocity and
+acceleration, a nonnegative advance coefficient measured in seconds, and explicit
+eligibility. Adjacent nominal positions are accumulated exactly from one initial
+filament position. The `restExtended` constructor explicitly chooses stationary
+exterior support; it does not infer that a live queue has the required future.
+`Disabled` returns nominal motion. `Smoothed window` convolves
+`p(t) + K*v(t)` with the normalized triangular kernel, with the advance term
+disabled on ineligible pieces. Nominal motion on such pieces is still smoothed.
+
+The caller supplies the full smoothing width; `halfWidth` reports the required
+support on both sides of an observation. Normalize integration by
+`u = (x-t)/h`, where `h` is the half-width. The kernel becomes `1-abs(u)`, and all
+three coefficients of the transformed quadratic have length units. Integrating
+the polynomial against this dimensionless weight therefore returns a length
+without hidden time powers or a numerical quadrature grid. `travelDistance`
+adds the coherent speed-times-time operation to the quantity vocabulary.
+
+Exact tests cover constant preservation, the `K*v` displacement under constant
+velocity, the triangular second moment, translation equivariance, piece refinement,
+eligibility and anticipatory future support. `tools/pressure_oracle.c` includes
+the actual pinned `kin_extruder.c` and `trapq.c` from the separate upstream checkout.
+The native harness constructs explicit consecutive moves, parameter changes and
+stationary exterior support, then calls the actual position calculation.
+It performs no printer, queue-owner, MCU or step-generation activity.
+
+All 850 native C observations across 70 scenarios agree with the exact Haskell
+reference at tolerance `1e-11 * max(1,abs(expected))` mm. The maximum absolute
+discrepancy is `3.6758744196655847e-14 mm`; its exact value and witness are retained.
+Scenarios cover stationary, accelerating, cruising, decelerating and retracting
+motion; eligibility and coefficient changes; five smoothing settings including
+disabled; support crossing phase boundaries; and position translation. The
+comparison includes conversion of exact input recipes into C floating encodings,
+not just arithmetic on identical real inputs. These are kernel recipes, including
+velocity discontinuities, not a claim that every recipe has passed machine
+admission or the full motion planner.
+
+Regenerate with `uv run --no-project --with tzdata python tools/pressure_reference.py ../upstream/klipper PATH_TO_NATIVE_CLANG`.
+The generator first syntax-checks the complete C translation unit with warnings
+as errors, then builds and records compiler, harness, upstream-source and executable
+hashes. Ordinary Cabal tests replay the immutable observations without a C build
+or Python dependency. The reference harness suppresses only unused-parameter and
+unknown-attribute warnings from the included upstream translation unit.
+
+This remains a kernel-level reference choice, not a hot-path representation or a
+compiler/backend integration. The explicit global smoothing mode is separate from
+the Python host's activation policy, which may disable smoothing when advance is
+zero. Per-piece coefficients are already selected inputs; live parameter timing,
+past/future retention, completion barriers, step quantization and device output
+remain separate design obligations. The noncausal support requirement must be
+preserved when that integration is designed. No pressure-advance API or execution
+policy is finalized.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

@@ -12,7 +12,7 @@ module Candidate.Mechanics
     , squareMillimetresPerSquareSecond
     , seconds, inSeconds
     , add, difference, scale, squareSpeed, rootSpeed, brakingBudget, stoppingDistance
-    , travelTime, advanceSpeed, acceleratedDistance
+    , travelTime, travelDistance, advanceSpeed, acceleratedDistance
     , approximate, exactEncoding
     ) where
 
@@ -101,6 +101,9 @@ stoppingDistance (Quantity speed2) (Quantity acceleration) = Quantity (speed2 / 
 
 travelTime :: Fractional a => Quantity Length a -> Quantity Speed a -> Quantity Time a
 travelTime (Quantity distance) (Quantity speed) = Quantity (distance / speed)
+
+travelDistance :: Num a => Quantity Speed a -> Quantity Time a -> Quantity Length a
+travelDistance (Quantity speed) (Quantity time) = Quantity (speed*time)
 
 advanceSpeed :: Num a => Quantity Speed a -> Quantity Acceleration a -> Quantity Time a -> Quantity Speed a
 advanceSpeed (Quantity speed) (Quantity acceleration) (Quantity time) = Quantity (speed + acceleration * time)

@@ -9,7 +9,7 @@ maintainer:      carter.schonwald@gmail.com
 category:        Hardware
 build-type:      Simple
 extra-doc-files: CHANGELOG.md README.md
-extra-source-files: examples/*.gcode tools/*.py pyproject.toml research/generated/*.txt
+extra-source-files: examples/*.gcode tools/*.py tools/*.c pyproject.toml research/generated/*.txt
                     research/proofs/*.smt2 tests/compile-fail/*.hs
 
 common warnings
@@ -61,6 +61,7 @@ library candidates
                       Candidate.Compile
                       Candidate.Machine
                       Candidate.Vector
+                      Candidate.PressureAdvance
                       Candidate.Composition
                       Candidate.Thermal.Types
                       Candidate.Thermal.Control
@@ -79,7 +80,7 @@ test-suite laws
     type:             exitcode-stdio-1.0
     hs-source-dirs:    tests
     main-is:          Main.hs
-    other-modules:    DiagnosticLaws CompositionLaws ThermalLaws MechanicsLaws TrajectoryLaws WindowLaws JunctionLaws ExtrusionLaws MotionLaws EnvelopeLaws CompileLaws MachineLaws
+    other-modules:    DiagnosticLaws CompositionLaws ThermalLaws MechanicsLaws TrajectoryLaws WindowLaws JunctionLaws ExtrusionLaws MotionLaws EnvelopeLaws CompileLaws MachineLaws PressureLaws
     build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates,
                      functional-print-controller-fleetholm, process >=1.6 && <1.7, text >=2.1 && <2.2
     default-language: GHC2024

@@ -1,0 +1,33 @@
+pressure: exact normalized convolution, K*v units, eligibility, future support and polynomial moments passed
+pressure: 70 scenarios / 850 native C samples agree; maximum absolute discrepancy/mm=3.6758744196655847e-14; exact=97 % 2638827906662400; witness=Just ((100,1),(1,50),(29,200))
+machine: 192 Cartesian/CoreXY admission cases and 54 inverse-coordinate cases match actual host methods
+machine: exact transform roundtrips, explicit reference knowledge, accumulated axis faults and coherent Z limits passed
+compile: embeddable newtyped computation, motion/dwell/wait timeline, fragment partition invariance, projection and tentative failure passed
+compile: mixed-timeline.gcode events (kind,start seconds,end seconds or hold duration,start XYZE,end XYZE)=[("motion",0.0,0.20248645850854816,Just (XYZE 0.0 0.0 0.0 0.0),Just (XYZE 10.0 0.0 0.0 1.0)),("motion",0.20248645850854816,0.4049729170170963,Just (XYZE 10.0 0.0 0.0 1.0),Just (XYZE 20.0 0.0 0.0 3.0)),("hold",0.4049729170170963,0.25,Nothing,Nothing),("motion",0.6549729170170964,0.8549729170170963,Just (XYZE 20.0 0.0 0.0 3.0),Just (XYZE 20.0 0.0 0.0 1.0)),("await",0.8549729170170963,0.0,Nothing,Nothing),("motion",0.8549729170170963,1.0549729170170963,Just (XYZE 20.0 0.0 0.0 1.0),Just (XYZE 20.0 0.0 0.0 3.0)),("motion",1.0549729170170963,1.2671049513730606,Just (XYZE 20.0 0.0 0.0 3.0),Just (XYZE 30.0 0.0 0.0 4.0))]
+envelope: greatest feasible boundaries against exhaustive integer oracle; fixed-boundary rejection and exact phase feasibility passed
+envelope: 120 complete paths / 3708 trajectories lower; changed=312
+envelope: maximum squared-speed reduction/mm2_s2=1.1368683772161603e-12; maximum equivalent local stopping-distance reduction/mm=5.684341886080802e-15
+envelope: exact worst stopping-distance reduction=1 % 175921860444160; witness=Just ([1.0,1.0000000000047748e-3,100.0,20000.0,90000.0,0.20000000000095497,20000.0,0.20000000000095497],Reductions {entryReduction = Quantity (1 % 1099511627776), peakReduction = Quantity (1 % 1099511627776), exitReduction = Quantity (5 % 4398046511104)})
+envelope: 18 mixed paths / 540 trajectories lower; changed=26; maximum squared-speed reduction=1.0658141036401503e-13; maximum equivalent stopping-distance reduction/mm=5.329070518200751e-16
+motion: admission limits precede geometry, mixed XYZE/filament paths select through lookahead
+motion: 18 scenarios / 396 events / 540 mixed moves match upstream; G-code integration passed
+motion: G-code integration also lowers through the exact envelope alternative to timed phases
+extrusion: role-aware quantities, admission, accumulated faults, surviving notices, and junction speed-jump laws passed
+extrusion: 630 upstream admission cases; caps and junctions for 225 accepted cases agree
+junction: raw XYZ geometry and policy through lookahead; 144 scenarios / 3312 events / 4572 selected moves match upstream
+window: 120 scenarios / 2688 upstream events; released moves=3708, release events=1296, holds=1272, partial releases=1176
+window/trajectory: accepted exact lowerings=3622; strict reachability rejections=86
+window/trajectory: maximum equivalent reachability discrepancy/mm=5.684341886080802e-15
+window/trajectory: exact discrepancy=1 % 175921860444160; witness=Just ([2.0,9.999999999999432e-2,100.0,20000.2,90000.0,19.999999999998863,20000.2,19.999999999998863],[2.0,19999.8,19999.8,19979.8,0.0,-4.023382042337678e-17,7.072871845397912e-4])
+window/trajectory: strict exact and floating contracts remain distinct; no tolerance or repair has been selected
+trajectory: exact distance partitions, typed phase timing, dual evaluation, and domain validation passed
+trajectory: 381 actual upstream timing fixtures; phase integrals, continuity and sampled path/speed bounds passed
+mechanics: coherent 2ad/v^2 units, exact normalized braking, physical-scale inputs and partition laws
+mechanics: GHC rejects mixed dimensions and cross-dimension coerce; no floating-point equivalence claim
+thermal inhibition witness: coalescing=Nothing; emit-on-withdrawal=Just (Scheduled {scheduledAt = SampleTime 9.3, scheduledDuty = Duty 0.0})
+thermal: 53 sequences / 3887 observations match pinned control-state and scheduled-output fixtures
+thermal: typed boundaries and independent configuration errors checked; no thermal-plant or hardware claim
+composition: native/relative input interleaving, separate local states, fragment/emission agreement
+composition: warnings survive; tentative output fails atomically; accepted prefixes require separate runs
+diagnostics: accumulating validation, applicative laws, modal elaboration, warning retention and failure-state alternatives passed
+lookahead: algebra, 22143 path/terminal cases, all split points, rejection and propagation cases passed
