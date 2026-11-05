@@ -4,6 +4,10 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Separate certified crossing quantization from explicit pulse-selection policies.
+  Compare keep-all with pending opposite-pair cancellation, preserve cancellation
+  provenance and commitment boundaries, and verify 2,916 native state transitions.
+
 * Explore typed quadratic-actuator compilation into half-step crossings with
   exact root brackets. Check subdivision and 6,570 analytic crossings; compare
   2,976 raw native solver requests. Retain endpoint, tangent and plateau tie-policy

@@ -994,9 +994,68 @@ Regenerate with `uv run --no-project --with tzdata python tools/steps_reference.
 This candidate is not yet connected to the finite compiler's floating timed
 phases, input shaping, or pressure advance. Their continuity, approximation and
 polynomial-degree contracts must be resolved at that boundary; pressure-advance
-smoothing cannot simply be treated as another quadratic phase. Pulse filtering,
-clock quantization, step compression, direction setup/hold and the firmware
-command boundary remain open, as do the non-Cartesian actuator laws.
+smoothing cannot simply be treated as another quadratic phase. The pulse-selection
+and quantization candidates below expose the next boundaries; their integration
+with the complete upstream search/commit policy remains open. Step compression,
+direction setup/hold and the firmware command boundary remain open, as do the
+non-Cartesian actuator laws.
+
+`Candidate.Pulse` separates crossing quantization from pending-pulse selection.
+`quantize` takes an explicit floor, ceiling or nearest-with-ties-up rounding rule
+and a print-time/device-clock correspondence. It maps both bounds of a crossing's
+time enclosure. If they round to the same tick, every time in the enclosure does
+too; otherwise it returns both possible extreme ticks as `AmbiguousTicks`. It
+never chooses a midpoint, nudges a timestamp or silently discards uncertainty.
+Successful requests retain the original crossing payload and its actuator tag.
+The tests connect the quadratic crossing compiler to a 12 MHz clock, exercise
+the rounding rules at exact ties (including signed epoch-relative coordinates),
+and retain ambiguity for a deliberately coarse root enclosure.
+
+Pulse-selection policies are explicit alternatives. `keepAll` releases each
+request immediately. `cancelWithin rate width` holds at most one request and
+cancels an opposite-direction pair only when their tick separation is strictly
+less than the rate-scaled duration. A same-direction or sufficiently separated
+request releases its predecessor and becomes pending. Cancellation returns both
+original requests, including their payloads, as a `Cancelled` decision. Released
+requests cannot be cancelled retroactively. The threshold comparison is exact;
+the inspected Klipper value is 750 microseconds, not an imposed universal policy.
+
+`commitPending` releases the pending request from this compiler buffer's
+cancellation policy. `releaseThrough` does so only if its timestamp is at or
+before the supplied deadline. That deadline is not a publication watermark or
+a stream-close operation. Neither function claims transmission or physical
+execution. Input timestamps must increase strictly, including across cancelled
+requests; duplicates and regressions return `NonIncreasingTicks`. Tick zero is
+an ordinary relative coordinate, represented separately from absence by `Maybe`.
+No pulse-width or direction-setup admissibility is inferred from this ordering.
+
+`tools/pulse_oracle.c` executes the actual pinned `stepcompress_append`,
+`stepcompress_commit` and `stepcompress_flush`, with real message construction
+and compression but no serial transport. The configured compression error is
+zero. After every action, the harness observes pending state and reconstructs
+released pulses from native compressed history plus the remaining native queue.
+It checks that the source's clock-conversion expression reproduces the supplied
+ticks for these inputs, separating this comparison from general rounding policy.
+Three pre-existing signed/unsigned-comparison warnings are suppressed only around
+the unchanged upstream `stepcompress.c` inclusion; the harness retains
+warnings-as-errors.
+
+All 2,916 transitions in 441 scenarios agree with the candidate on exact released
+pulse sequences and pending state. The corpus uses 12/16/72 MHz clocks, every
+four-request direction word, separations one tick below/at/above 750 microseconds,
+several commit patterns and flush deadlines around a pending timestamp. The
+candidate preserves 105 cancellation-pair witnesses. Each transition checks that
+released, cancelled and pending requests partition the input and that cancelled
+pairs preserve net commanded displacement. The same inputs check `keepAll` as
+the identity on request streams. These are finite checks, not a proof of every
+stream or a choice of final policy.
+
+Regenerate with `uv run --no-project --with tzdata python tools/pulse_reference.py ../upstream/klipper C:/ghcup/ghc/9.14.1/mingw/bin/clang.exe`.
+Ordinary Cabal tests replay the immutable observations without Python or native
+reference processes. The experiment does not port nonzero-error compression,
+Klipper's search-dependent placement of commit calls, direction timing, live
+clock-rate changes, restart epochs, or hardware execution. All APIs remain
+provisional for Carter's review.
 
 ## Remaining review and work
 
