@@ -10,8 +10,10 @@ module Candidate.Path
 
 import Candidate.Clock qualified as K
 import Candidate.Compile qualified as C
+import Candidate.Extrusion qualified as E
 import Candidate.Machine qualified as M
 import Candidate.Mechanics
+import Candidate.PressureAdvance qualified as Pressure
 import Candidate.Steps qualified as S
 import Candidate.Trajectory qualified as T
 import Candidate.Vector (Vector3 (..))
@@ -54,7 +56,7 @@ phaseVelocity :: Phase -> Velocity
 phaseVelocity (Phase _ _ v _) = v
 phaseAcceleration :: Phase -> AccelerationQ
 phaseAcceleration (Phase _ _ _ a) = a
-data Event = Travel !Phase | Hold !TimeQ | Barrier !TimeQ deriving (Eq, Show)
+data Event = Travel !Phase !Pressure.Participation | Hold !TimeQ | Barrier !TimeQ deriving (Eq, Show)
 data Track = Track !Position !Position !TimeQ [Located Event] deriving (Eq, Show)
 
 events :: Track -> [Located Event]
@@ -130,7 +132,8 @@ lowerEvent mode (Located loc event) = case event of
         chosen <- case mode of
             IntegrateCoefficients -> pure [(dt,scale <$> factors <*> pure v,scale <$> factors <*> pure a) | (dt,v,a) <- raw]
             EndpointKnots -> knots motion factors raw
-        mapM_ emitPhase chosen
+        let participation = if E.pressureAdvanceEligible (C.extrusionAdmission motion) then Pressure.Eligible else Pressure.Ineligible
+        mapM_ (emitPhase participation) chosen
         s <- Lower get
         let residual = delta4 (cursor s) (point (C.endsAtPosition motion))
         when (nonzero residual) (notice loc (EndpointResidual residual))
@@ -166,11 +169,11 @@ lowerEvent mode (Located loc event) = case event of
         a <- exact loc (T.phaseAcceleration p)
         require loc NonPositivePhase (dt > seconds 0)
         pure (dt,v,a)
-    emitPhase (dt,v,a) = do
+    emitPhase participation (dt,v,a) = do
         require loc NonPositivePhase (dt > seconds 0)
         s <- Lower get
         let p = Phase dt (cursor s) v a
-        append loc (Travel p)
+        append loc (Travel p participation)
         Lower (modify' (\q -> q { cursor = endsAtPosition p, elapsed = add (elapsed q) dt }))
     knots motion factors raw = do
         endSpeed <- case T.sample (C.profile motion) (T.totalTime (C.profile motion)) of
@@ -230,7 +233,7 @@ steps transform channel precision grid initial origin track = do
         Barrier _ -> pure (es |> Located loc (Await (S.time current)),current)
         Hold dt | dt == seconds 0 -> pure (es,current)
                 | otherwise -> push loc es current dt (millimetresPerSecond 0) (millimetresPerSecondSquared 0)
-        Travel (Phase dt _ v a) -> push loc es current dt (project v) (project a)
+        Travel (Phase dt _ v a) _ -> push loc es current dt (project v) (project a)
     push loc es current dt v a = do
         stepPhase <- S.phase dt v a
         let (crossings,next) = S.advance precision stepPhase current

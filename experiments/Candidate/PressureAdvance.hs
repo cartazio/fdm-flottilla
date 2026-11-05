@@ -2,11 +2,16 @@
 -- Author: Carter Schonwald
 module Candidate.PressureAdvance
     ( Participation (..), Piece, piece, Problem (..), Window, window, halfWidth
-    , Mode (..), Track, restExtended, nominal, sample, trackDuration
+    , Mode (..), Track, restExtended, stationary, nominal, sample, trackDuration
+    , Method (..), Region (..), Compiled, compile, compiledBegin, compiledEnd, compiledSample, polynomials
+    , Polynomial, polynomialStart, polynomialDuration, coefficients, regions
+    , evaluatePolynomial, polynomialVelocity, polynomialAcceleration
     ) where
 
 import Candidate.Mechanics
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Foldable (toList)
+import Data.Set qualified as Set
 import Data.Traversable (mapAccumL)
 
 type LengthQ = Quantity Length Rational
@@ -38,13 +43,16 @@ window width | width > seconds 0 = Right (Window (scale (1/2) width))
 
 data Mode = Disabled | Smoothed !Window deriving (Eq, Show)
 data Stamped = Stamped !TimeQ !LengthQ !Piece deriving (Eq, Show)
-data Track = Track !LengthQ !LengthQ !TimeQ !(NonEmpty Stamped) deriving (Eq, Show)
+data Track = Track !LengthQ !LengthQ !TimeQ [Stamped] deriving (Eq, Show)
+
+stationary :: LengthQ -> Track
+stationary position = Track position position (seconds 0) []
 
 -- Nominal positions are accumulated exactly, so adjacent pieces agree on
 -- position. Velocity may change at a boundary. Constant exterior extension is
 -- explicit in this constructor; live queue support is a separate obligation.
 restExtended :: LengthQ -> NonEmpty Piece -> Track
-restExtended initial pieces = Track initial final total stamped
+restExtended initial pieces = Track initial final total (toList stamped)
   where
     step (time,position) p@(Piece dt speed acceleration _ _) =
         ((add time dt,add position (acceleratedDistance speed acceleration dt)),Stamped time position p)
@@ -93,9 +101,145 @@ sample (Smoothed (Window h)) (Track initial final total pieces) time =
             | otherwise =
                 let u = ratio (difference a time) h
                     v = ratio (difference b time) h
-                    power :: Int -> Rational
-                    power n = (v^n-u^n)/fromIntegral n
-                    i0 = power 1 + sign*power 2
-                    i1 = power 2 + sign*power 3
-                    i2 = power 3 + sign*power 4
+                    moment :: Int -> Rational
+                    moment n = (v^n-u^n)/fromIntegral n
+                    i0 = moment 1 + sign*moment 2
+                    i1 = moment 2 + sign*moment 3
+                    i2 = moment 3 + sign*moment 4
                 in add (add (scale i0 c0) (scale i1 c1)) (scale i2 c2)
+
+-- Position coefficients use u=(t-start)/duration, so every coefficient has
+-- length units. No hidden seconds powers live in untyped position coefficients.
+data Method = Symbolic | Interpolated deriving (Eq, Show)
+data Region = InitialRest | SourcePiece !Int | FinalRest deriving (Eq, Show)
+data Polynomial = Polynomial !TimeQ !TimeQ [LengthQ] [Region] deriving (Eq, Show)
+data Compiled = Compiled !LengthQ !LengthQ !TimeQ !TimeQ [Polynomial] deriving (Eq, Show)
+
+polynomialStart, polynomialDuration :: Polynomial -> TimeQ
+polynomialStart (Polynomial t _ _ _) = t
+polynomialDuration (Polynomial _ dt _ _) = dt
+coefficients :: Polynomial -> [LengthQ]
+coefficients (Polynomial _ _ cs _) = cs
+regions :: Polynomial -> [Region]
+regions (Polynomial _ _ _ rs) = rs
+compiledBegin, compiledEnd :: Compiled -> TimeQ
+compiledBegin (Compiled _ _ t _ _) = t
+compiledEnd (Compiled _ _ _ t _) = t
+polynomials :: Compiled -> [Polynomial]
+polynomials (Compiled _ _ _ _ ps) = ps
+
+evalLength :: [LengthQ] -> Rational -> LengthQ
+evalLength cs u = foldr (\c rest -> add c (scale u rest)) (millimetres 0) cs
+derivative :: [LengthQ] -> [LengthQ]
+derivative cs = zipWith scale [1..] (drop 1 cs)
+inPolynomial :: Polynomial -> TimeQ -> Bool
+inPolynomial p t = t >= seconds 0 && t <= polynomialDuration p
+evaluatePolynomial :: Polynomial -> TimeQ -> Maybe LengthQ
+evaluatePolynomial p t
+    | inPolynomial p t = Just (evalLength (coefficients p) (ratio t (polynomialDuration p)))
+    | otherwise = Nothing
+polynomialVelocity :: Polynomial -> TimeQ -> Maybe (Quantity Speed Rational)
+polynomialVelocity p t
+    | inPolynomial p t = Just (millimetresPerSecond
+        (inMillimetres (evalLength (derivative (coefficients p)) (ratio t dt)) / inSeconds dt))
+    | otherwise = Nothing
+  where dt = polynomialDuration p
+polynomialAcceleration :: Polynomial -> TimeQ -> Maybe (Quantity Acceleration Rational)
+polynomialAcceleration p t
+    | inPolynomial p t = Just (millimetresPerSecondSquared
+        (inMillimetres (evalLength (derivative (derivative (coefficients p))) (ratio t dt)) / (inSeconds dt * inSeconds dt)))
+    | otherwise = Nothing
+  where dt = polynomialDuration p
+
+compiledSample :: Compiled -> TimeQ -> LengthQ
+compiledSample (Compiled initial final begin end ps) t
+    | t < begin = initial
+    | t >= end = final
+    | otherwise = foldr at final ps
+  where
+    at p rest
+        | t >= polynomialStart p && t < add (polynomialStart p) (polynomialDuration p) =
+            evalLength (coefficients p) (ratio (difference t (polynomialStart p)) (polynomialDuration p))
+        | otherwise = rest
+
+-- Internal polynomial operations distinguish dimensionless scalar polynomials
+-- from length-valued polynomials. Only scalar-by-length products are needed.
+combine :: (a -> a -> a) -> [a] -> [a] -> [a]
+combine _ [] ys = ys
+combine _ xs [] = xs
+combine f (x:xs) (y:ys) = f x y : combine f xs ys
+plusScalar :: [Rational] -> [Rational] -> [Rational]
+plusScalar = combine (+)
+timesScalar :: [Rational] -> [Rational] -> [Rational]
+timesScalar [] _ = []
+timesScalar (x:xs) ys = plusScalar ((x*) <$> ys) (0 : timesScalar xs ys)
+timesLength :: [Rational] -> [LengthQ] -> [LengthQ]
+timesLength [] _ = []
+timesLength (x:xs) ys = combine add (scale x <$> ys) (millimetres 0 : timesLength xs ys)
+minusLength :: [LengthQ] -> [LengthQ] -> [LengthQ]
+minusLength xs ys = combine add xs (scale (-1) <$> ys)
+evalScalar :: [Rational] -> Rational -> Rational
+evalScalar cs u = foldr (\c rest -> c+u*rest) 0 cs
+power :: Int -> [Rational] -> [Rational]
+power n p = foldl' timesScalar [1] (replicate n p)
+linearCombination :: [(LengthQ,[Rational])] -> [LengthQ]
+linearCombination = foldl' (combine add) [] . map (\(q,cs) -> (`scale` q) <$> cs)
+canonical :: [LengthQ] -> [LengthQ]
+canonical cs = case reverse (dropWhile (== millimetres 0) (reverse cs)) of [] -> [millimetres 0]; ys -> ys
+
+-- Five exact values determine a degree-at-most-four polynomial. Both methods
+-- share the analytically established partition and provenance; their coefficient
+-- construction is separate. Interpolation is a reference, not a numerical fit.
+interpolate :: (Rational -> LengthQ) -> [LengthQ]
+interpolate f = linearCombination [(f x,basis x) | x <- nodes]
+  where
+    nodes = [0,1/4,1/2,3/4,1]
+    basis x = foldl' timesScalar [1] [[-y/(x-y),1/(x-y)] | y <- nodes, y /= x]
+
+compile :: Method -> Mode -> Track -> Compiled
+compile _ _ (Track initial final total []) = Compiled initial final (seconds 0) total []
+compile _ Disabled (Track initial final total input) = Compiled initial final (seconds 0) total
+    [Polynomial start dt (canonical [position,travelDistance speed dt,
+        acceleratedDistance (millimetresPerSecond 0) acceleration dt]) [SourcePiece i] |
+        (i,Stamped start position (Piece dt speed acceleration _ _)) <- zip [0..] input]
+compile method mode@(Smoothed (Window h)) track@(Track initial final total input) =
+    Compiled initial final begin end (map build (zip knots (drop 1 knots)))
+  where
+    begin = scale (-1) h
+    end = add total h
+    sourceKnots = seconds 0 : total : [start | Stamped start _ _ <- input]
+    knots = Set.toAscList (Set.fromList (begin:end:
+        [t | boundary <- sourceKnots, offset <- [scale (-1) h,seconds 0,h],
+             let t = add boundary offset, t >= begin, t <= end]))
+    rest at position = Stamped at position (Piece (scale 2 h) (millimetresPerSecond 0)
+        (millimetresPerSecondSquared 0) (Advance (seconds 0)) Ineligible)
+    extended = (InitialRest,rest (scale (-2) h) initial)
+        : zipWith (\i p -> (SourcePiece i,p)) [0..] input ++ [(FinalRest,rest total final)]
+    build (start,endTime) =
+        let dt = difference endTime start
+            active = [(region,part) | (region,p) <- extended, let part = contribution start dt p, not (null part)]
+            cs = case method of
+                Symbolic -> foldl' (combine add) [] (snd <$> active)
+                Interpolated -> interpolate (\u -> sample mode track (add start (scale u dt)))
+        in Polynomial start dt (canonical cs) (fst <$> active)
+    contribution start dt (Stamped sourceStart position (Piece sourceDuration v a (Advance k) eligibility)) =
+        let effective = case eligibility of Eligible -> k; Ineligible -> seconds 0
+            b0 = add position (travelDistance v effective)
+            b1 = travelDistance (advanceSpeed v a effective) h
+            b2 = acceleratedDistance (millimetresPerSecond 0) a h
+            center = [ratio (difference start sourceStart) h,ratio dt h]
+            shifted n = plusScalar [n] center
+            choose cmp x y = if cmp (evalScalar x (1/2)) (evalScalar y (1/2)) then x else y
+            lower x = choose (>=) x [0]
+            upper x = choose (<=) x [ratio sourceDuration h]
+            primitive z = linearCombination [(b0,z),(scale (1/2) b1,power 2 z),(scale (1/3) b2,power 3 z)]
+            weightedPrimitive z = linearCombination [(scale (1/2) b0,power 2 z),
+                (scale (1/3) b1,power 3 z),(scale (1/4) b2,power 4 z)]
+            integrate sign lo hi
+                | evalScalar lo (1/2) >= evalScalar hi (1/2) = []
+                | otherwise = combine add
+                    (timesLength (plusScalar [1] ((negate sign*) <$> center))
+                        (minusLength (primitive hi) (primitive lo)))
+                    (scale sign <$> minusLength (weightedPrimitive hi) (weightedPrimitive lo))
+        in combine add (integrate 1 (lower (shifted (-1))) (upper center))
+            (integrate (-1) (lower center) (upper (shifted 1)))

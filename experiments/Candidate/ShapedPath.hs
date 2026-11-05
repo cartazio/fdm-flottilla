@@ -84,11 +84,11 @@ outputTime (Marker _ _ _ t) = t
 data Input = Input !TimeQ !TimeQ !Position !Position [Located P.Event] !(Maybe Span)
 
 eventDuration :: P.Event -> TimeQ
-eventDuration (P.Travel p) = P.phaseDuration p
+eventDuration (P.Travel p _) = P.phaseDuration p
 eventDuration (P.Hold dt) = dt
 eventDuration (P.Barrier _) = seconds 0
 endPosition :: Position -> [Located P.Event] -> Position
-endPosition = foldl' (\p (Located _ event) -> case event of P.Travel q -> P.endsAtPosition q; _ -> p)
+endPosition = foldl' (\p (Located _ event) -> case event of P.Travel q _ -> P.endsAtPosition q; _ -> p)
 
 inputs :: Policy -> P.Track -> [Input]
 inputs ContinuousAnnotations track =
@@ -127,7 +127,7 @@ indexInput (Input _ _ start _ es _) = third <$> foldM insert (seconds 0,start,Ma
                   | otherwise -> do
                     phase <- first InvalidPhase (P.phase dt p (pure (millimetresPerSecond 0)) (pure (millimetresPerSecondSquared 0)))
                     Right (add t dt,p,Map.insert t (loc,phase) index)
-        P.Travel phase -> Right (add t (P.phaseDuration phase),P.endsAtPosition phase,Map.insert t (loc,phase) index)
+        P.Travel phase _ -> Right (add t (P.phaseDuration phase),P.endsAtPosition phase,Map.insert t (loc,phase) index)
 
 data Jet = Jet !Position !Velocity !AccelerationQ
 zeroJet :: Jet

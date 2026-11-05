@@ -46,7 +46,7 @@ sourceAt track placement time
         P.Barrier _ -> go t rest
         P.Hold dt | t < dt -> H.SourceInterval loc
                   | otherwise -> go (difference t dt) rest
-        P.Travel phase | t < P.phaseDuration phase -> H.SourceInterval loc
+        P.Travel phase _ | t < P.phaseDuration phase -> H.SourceInterval loc
                        | otherwise -> go (difference t (P.phaseDuration phase)) rest
 
 -- Independent rest extension of the source event stream.
@@ -61,7 +61,7 @@ nominal track time
         P.Barrier _ -> go p t rest
         P.Hold dt | t < dt -> p
                   | otherwise -> go p (difference t dt) rest
-        P.Travel phase | t < P.phaseDuration phase -> maybe (error "oracle source interval invalid") id (P.sample phase t)
+        P.Travel phase _ | t < P.phaseDuration phase -> maybe (error "oracle source interval invalid") id (P.sample phase t)
                        | otherwise -> go (P.endsAtPosition phase) (difference t (P.phaseDuration phase)) rest
 
 expected :: Vector3 I.Kernel -> P.Track -> Quantity Time Rational -> IR.XYZE (Quantity Length Rational)

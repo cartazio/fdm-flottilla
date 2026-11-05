@@ -4,6 +4,13 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Preserve admitted pressure eligibility through scheduled motion and exact path
+  lowering. Connect nominal extrusion to pressure compilation with source
+  attribution and nominal barrier retention. Compare symbolic triangular-kernel
+  integration with exact quartic interpolation, replay 850 native-reference
+  samples, and retain coherent normalized position/derivative units. Quartic
+  execution, admission and joint Cartesian/extruder scheduling remain open.
+
 * Add exact admission of transformed quadratic motion with attained extrema,
   Cartesian/actuator bounds, vector-norm limits and accumulated diagnostics.
   Translate machine workspace/Z limits without duplicating configuration;

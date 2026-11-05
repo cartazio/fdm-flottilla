@@ -35,12 +35,23 @@ reference stats (origin,width,inputs,observations) = do
         >>= maybe (fail "empty pressure recipe") pure . NE.nonEmpty
     mode <- if fraction width == 0 then pure P.Disabled else P.Smoothed <$> right (P.window (seconds (fraction width)))
     let track = P.restExtended (millimetres (fraction origin)) pieces
+        symbolic = P.compile P.Symbolic mode track
+        interpolated = P.compile P.Interpolated mode track
         observe (count,worst,witness) (time,expected) = do
             let actual = inMillimetres (P.sample mode track (seconds (fraction time)))
                 error' = abs (actual-toRational expected)
                 tolerance = toRational (1e-11 * max 1 (abs expected))
             check ("pressure sample agrees with native host C: " ++ show (origin,width,time,actual,expected)) (error' <= tolerance)
+            forM_ [symbolic,interpolated] $ \compiled ->
+                check "compiled pressure polynomial agrees exactly with integral at native sample"
+                    (P.compiledSample compiled (seconds (fraction time)) == millimetres actual)
             pure (count+1,max worst error',if error' > worst then Just (origin,width,time) else witness)
+    check "pressure compiler coefficient methods agree for native scenario" (P.polynomials symbolic == P.polynomials interpolated)
+    forM_ (P.polynomials symbolic) $ \polynomial -> forM_ [1/7,3/7,6/7] $ \u -> do
+        let local = scale u (P.polynomialDuration polynomial)
+            time = add (P.polynomialStart polynomial) local
+        check "native-scenario intervals agree with the integral away from interpolation nodes"
+            (P.evaluatePolynomial polynomial local == Just (P.sample mode track time))
     foldM observe stats observations
 
 run :: IO ()
@@ -91,5 +102,6 @@ run = do
     (count,worst,witness) <- foldM reference (0,0,Nothing) records
     check "all native pressure samples compared" (count == 850)
     putStrLn "pressure: exact normalized convolution, K*v units, eligibility, future support and polynomial moments passed"
+    putStrLn "pressure: both polynomial compilers agree exactly with the integral evaluator at every native reference sample"
     putStrLn ("pressure: 70 scenarios / " ++ show count ++ " native C samples agree; maximum absolute discrepancy/mm="
         ++ show (fromRational worst :: Double) ++ "; exact=" ++ show worst ++ "; witness=" ++ show witness)

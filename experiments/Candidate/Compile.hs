@@ -5,7 +5,7 @@ module Candidate.Compile
     ( SettingsSpec (..), Settings, SettingsProblem (..), settings
     , Compile, run, position, emit, emitProgram, Compilation (..), Problem (..), Notice (..)
     , Trace, events, finalPosition, duration, Event (..), Scheduled
-    , PrintOffset, offsetTime, startsAt, endsAt, startsFrom, endsAtPosition, direction, profile, samplePosition
+    , PrintOffset, offsetTime, startsAt, endsAt, startsFrom, endsAtPosition, direction, profile, extrusionAdmission, samplePosition
     ) where
 
 import Candidate.Envelope qualified as Envelope
@@ -67,22 +67,25 @@ newtype PrintOffset = PrintOffset (Quantity Time Double) deriving (Eq, Ord, Show
 offsetTime :: PrintOffset -> Quantity Time Double
 offsetTime (PrintOffset t) = t
 
-data Scheduled = Scheduled !PrintOffset !PrintOffset !IR.Position !IR.Position !(IR.XYZE Double) !T.Timed
+data Scheduled = Scheduled !PrintOffset !PrintOffset !IR.Position !IR.Position !(IR.XYZE Double) !T.Timed !E.Admission
     deriving Show
 
 startsAt, endsAt :: Scheduled -> PrintOffset
-startsAt (Scheduled t _ _ _ _ _) = t
-endsAt (Scheduled _ t _ _ _ _) = t
+startsAt (Scheduled t _ _ _ _ _ _) = t
+endsAt (Scheduled _ t _ _ _ _ _) = t
 
 startsFrom, endsAtPosition :: Scheduled -> IR.Position
-startsFrom (Scheduled _ _ p _ _ _) = p
-endsAtPosition (Scheduled _ _ _ p _ _) = p
+startsFrom (Scheduled _ _ p _ _ _ _) = p
+endsAtPosition (Scheduled _ _ _ p _ _ _) = p
 
 direction :: Scheduled -> IR.XYZE Double
-direction (Scheduled _ _ _ _ d _) = d
+direction (Scheduled _ _ _ _ d _ _) = d
 
 profile :: Scheduled -> T.Timed
-profile (Scheduled _ _ _ _ _ p) = p
+profile (Scheduled _ _ _ _ _ p _) = p
+
+extrusionAdmission :: Scheduled -> E.Admission
+extrusionAdmission (Scheduled _ _ _ _ _ _ admission) = admission
 
 data Event = Motion !Scheduled | Hold !PrintOffset !(Quantity Time Double) | AwaitCompletion !PrintOffset
     deriving Show
@@ -246,7 +249,7 @@ flush = do
         let distance = inMillimetres (M.pathLength (M.preparedOf joined))
             deltas = (-) <$> IR.coordinates end <*> IR.coordinates start
             axes = (* (1/distance)) <$> deltas
-        appendEvent loc (Motion (Scheduled begin finish start end axes timed))
+        appendEvent loc (Motion (Scheduled begin finish start end axes timed (M.extrusionOf (M.preparedOf joined))))
 
 -- Local-time projection of a scalar profile into the requested XYZE segment.
 -- Source endpoints are explicit observations; interior samples are affine.

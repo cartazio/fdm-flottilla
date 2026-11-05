@@ -993,8 +993,9 @@ Regenerate with `uv run --no-project --with tzdata python tools/steps_reference.
 
 `Candidate.Path` now connects the finite compiler's floating timed phases to
 these crossings through the two explicit policies described below. Finite input
-shaping is connected by `Candidate.ShapedPath`; pressure advance remains separate.
-Its continuity, approximation and polynomial-degree contract remains open;
+shaping is connected by `Candidate.ShapedPath`; `Candidate.PressurePath` now
+connects nominal extrusion to pressure polynomial compilation. Its downstream
+crossing and admission contracts remain separate;
 pressure-advance
 smoothing cannot simply be treated as another quadratic phase. The pulse-selection
 and quantization candidates below expose the next boundaries; their integration
@@ -1876,8 +1877,9 @@ prove the implementation's partition construction or whole-program refinement.
 admission for these quadratic paths. Endpoint preservation alone does not imply
 the shaped intermediate motion is admissible. Policy selection and any repair or
 retiming remain design work.
-Pressure advance and its potentially higher-degree polynomials, online publication,
-runtime waiting and hardware integration remain separate open boundaries.
+The pressure polynomial compiler below remains a separate branch. Its joint
+schedule with Cartesian shaping, higher-degree crossing/admission, online
+publication, runtime waiting and hardware integration remain open boundaries.
 
 ## Exact admission of transformed quadratic motion
 
@@ -1948,6 +1950,80 @@ and is rejected by the translated machine workspace. Join-policy tests distingui
 a nonzero-speed corner from a continuously joined straight move. Three Z3 queries
 establish local quadratic range containment and the convex squared-speed argument;
 they do not prove Haskell refinement or physical execution.
+
+## Pressure advance as an emitted polynomial language
+
+`Candidate.Compile.Scheduled` now retains the extrusion admission that accompanied
+the prepared move. `Candidate.Path.Travel` carries its derived pressure-advance
+participation alongside the geometric phase. The geometric `Phase` itself remains
+independent of this metadata. Eligibility is not reconstructed from filtered
+Cartesian geometry or from source-span identity. The inspected upstream
+`extruder.py` likewise decides participation from positive extrusion and planar
+motion before placing the eligibility flag in its extrusion queue.
+
+`Candidate.PressurePath.prepare` projects nominal E velocity/acceleration and
+participation into the existing pressure-advance reference. It accepts a constant
+nonnegative advance coefficient, retains source spans by piece index, and keeps
+barriers as nominal annotations. Positive dwells contribute stationary intervals;
+zero-duration events need no fabricated phase. An empty-motion track has an
+explicit stationary denotation. The compiler does not use the Cartesian-shaped
+trajectory as the source of pressure compensation.
+
+The pressure reference now has two polynomial compilers:
+
+* `Symbolic` integrates the triangular kernel against each overlapping source
+  polynomial. Source-centered integration coordinates make the compensated
+  coefficients explicit; clipped integration limits are affine on each output
+  interval.
+* `Interpolated` reconstructs the degree-at-most-four polynomial from five exact
+  values of the integral evaluator at normalized coordinates `0, 1/4, 1/2, 3/4, 1`.
+  This is exact reconstruction within an analytically partitioned polynomial
+  family, not approximation of an arbitrary sampled function.
+
+Both methods share the partition and contribution-region calculation, while their
+coefficient construction differs. Partition knots are source boundaries shifted
+by `-h`, `0` and `h`, where `h` is the smoothing half-width. The finite output
+domain includes leading and trailing support, `[-h, nominalDuration+h]`, with
+explicit stationary exterior extension. Disabled mode emits nominal quadratic
+pieces without compensation or smoothing. Empty motion emits no pieces or padding.
+
+Each polynomial uses `u = (t-start)/duration`; every coefficient therefore has
+length units. Velocity and acceleration evaluation explicitly convert normalized
+derivatives using the positive physical duration. Coefficients are canonicalized
+by removing trailing zeros. A demonstrated quartic case prevents treating the
+result as another `Path.Phase`; the existing quadratic crossing and admission
+APIs cannot accept this distinct type directly.
+
+Pressure smoothing acts on the compensated nominal position, including its nominal
+component. Ineligible moves still participate in smoothing when the filter is
+active. Core `Smoothed` with zero advance can therefore differ from `Disabled`.
+The inspected native setter disables smoothing when advance is zero; reproducing
+that setting behavior is an explicit chrome decision, not an identity between
+the two core denotations. The reference already supports per-piece coefficient
+changes; the new G-code/path adapter currently supplies a constant coefficient.
+Frontend parameter updates and their runtime activation semantics remain open.
+
+An output retains its prepared source and compiled curve. Region attribution maps
+each polynomial's initial rest, source-piece indices and final rest to the proper
+source spans. Attribution rejects a polynomial outside that output. Barriers keep
+their nominal source timestamps; this branch does not claim they drain the
+pressure tail or jointly synchronize with independently shaped Cartesian motion.
+
+Verification replays the existing 70-scenario / 850-sample native-C corpus.
+Both compilers agree exactly with the integral evaluator at those samples and
+with each other's coefficients. Additional comparisons inside every native-scenario
+interval use points away from the interpolation nodes. Tests check a quartic
+witness, normalized derivative units, exact first-derivative joins under smoothing,
+eligibility through both earlier lowering modes, retraction/filament-only/vertical
+motion, source attribution, nominal barriers and empty tracks. The native
+floating-point discrepancy remains measured separately from these exact checks.
+Three Z3 queries establish local interpolation uniqueness and differentiated
+kernel-primitive identities; they do not prove the implementation's partition
+construction or whole-pipeline equivalence.
+
+Both implementations are finite exact references, not measured production hot
+paths. Quartic crossing isolation, extrema/admission, shared batch scheduling and
+online support/publication remain necessary downstream work.
 
 ## Remaining review and work
 

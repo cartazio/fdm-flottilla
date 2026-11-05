@@ -41,7 +41,7 @@ run = do
     traces <- traverse compile (examples ++ corpus)
     forM_ traces $ \source -> forM_ [P.IntegrateCoefficients,P.EndpointKnots] $ \mode -> do
         track <- lower mode source
-        let phases = [phase | Located _ (P.Travel phase) <- P.events track]
+        let phases = [phase | Located _ (P.Travel phase _) <- P.events track]
         check "every emitted event retains a source location"
             (all ((`elem` map location (C.events source)) . location) (P.events track))
         (lastPoint,lastTime) <- foldMTrack (P.initialPosition track,seconds 0) (P.events track)
@@ -77,7 +77,7 @@ run = do
     whenNormalized P.IntegrateCoefficients _ = pure ()
     foldMTrack state [] = pure state
     foldMTrack (p,t) (Located _ event:rest) = case event of
-        P.Travel phase -> do
+        P.Travel phase _ -> do
             check "phase start is preceding endpoint" (P.startsFrom phase == p)
             foldMTrack (P.endsAtPosition phase,add t (P.phaseDuration phase)) rest
         P.Hold dt -> foldMTrack (p,add t dt) rest
