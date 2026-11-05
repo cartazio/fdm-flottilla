@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore constant-rate clock bounds from explicit observation brackets and rate
+  bands. Preserve feasible rate/offset regions, degeneracy and conflict provenance;
+  check 495 projections against independent constraint intersections. Transport
+  timestamp validity and varying-rate estimation remain separate obligations.
+
 * Explore nominally separated host/print/device clocks, exact anchored affine
   conversion, explicit integer rounding and bounded 32-bit counter lifting.
   Share the print domain with trajectory history. Retain one-tick differences

@@ -896,6 +896,43 @@ transitions, connection epochs and actual device/transport integration remain
 open. In particular, exact affine composition is not a port of the upstream
 secondary clock's gradual recalibration policy.
 
+`Candidate.ClockBounds` explores conditional observation bounds separately from
+the clock regression estimator. Its input is an explicit positive rate band and
+observations carrying a host sample-time bracket and a closed device-reading
+interval. `counterObservation` conservatively encloses the floor-counter cell
+`[k,k+1)` by `[k,k+1]`. An ordinary `observation` can express an exact reading or
+a different uncertainty interval; reversed time and reading bounds accumulate
+as independent errors. These inputs are assertions supplied by a caller.
+
+For a constant-rate clock `c(t) = b + r*(t-anchor)`, an observation `[l,u]`
+sampled somewhere in `[s,e]` is compatible exactly when `c(s) <= u` and
+`c(e) >= l`, since `r > 0`. The candidate keeps the resulting feasible region
+of rates and offsets as an exact Rational convex polygon. Each observation
+intersects two half-planes; projection at a requested time takes extrema over
+the vertices. Degenerate lines and points remain valid. An empty intersection
+returns the rejected observation, all accepted observations and the assumed
+rate band; this is conflict provenance, not a minimal unsatisfiable core.
+There is no implicit sample rejection, reset, midpoint estimate or outlier policy.
+
+The bounds are conditional on a constant rate over all observations **and the
+requested prediction time**. A varying-rate oscillator requires another model.
+Raw Klipper transport timestamps are not promoted to certified sample brackets:
+the pinned `klippy/chelper/serialqueue.c` adjusts receive timestamps by estimated
+wire time (lines 301-302), and constructs send timestamps using estimated
+transmission completion (lines 520-525). Establishing physical observation
+brackets remains an adapter obligation.
+
+Tests compare 495 projections with an independent oracle that solves pairs of
+constraint boundary equations and filters their intersections. The scenarios
+use a 12 MHz clock, a +/-100 ppm prior, -25/0/+25 ppm true rates, 0.5/1/4 ms
+sample brackets and eleven one-second samples. They also check truth enclosure,
+observation-order independence, repeated-evidence idempotence, exact point/line
+intersections, explicit contradictions and feeding a projected range into the
+existing counter resolver. This is finite experimental evidence, not a general
+machine-checked proof. Rational geometry and retained observation histories are
+reference choices without a runtime cost claim; neither this API nor a clock
+estimation policy is finalized.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
