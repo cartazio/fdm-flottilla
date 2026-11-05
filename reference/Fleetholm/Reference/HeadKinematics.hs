@@ -8,20 +8,15 @@ module Fleetholm.Reference.HeadKinematics
     ) where
 
 import Fleetholm.Mechanics
+import Fleetholm.Reference.Frame (Angle, radians, inRadians)
 import Fleetholm.Vector (Vector3 (..))
 
 type LengthQ = Quantity Length Double
-newtype Angle = Angle Double deriving (Eq, Show)
-radians :: Double -> Angle
-radians = Angle
-inRadians :: Angle -> Double
-inRadians (Angle a) = a
-
 -- The scalar parameter s is dimensionless. These are actual derivatives,
 -- not Taylor coefficients divided by factorials, and not time derivatives.
 data Jet a = Jet { value :: !a, first :: !a, second :: !a } deriving (Eq, Show, Functor)
 data Configuration = Configuration
-    { slides :: !(Vector3 LengthQ), rotary :: !(Vector3 Angle) } deriving (Eq, Show)
+    { slides :: !(Vector3 LengthQ), rotary :: !(Vector3 (Angle Double)) } deriving (Eq, Show)
 data Method = ClosedForm | JointComposition deriving (Eq, Show)
 
 zipV :: (a -> b -> c) -> Vector3 a -> Vector3 b -> Vector3 c
@@ -37,7 +32,7 @@ gather (Vector3 (Jet x dx ddx) (Jet y dy ddy) (Jet z dz ddz)) =
 
 multiply :: Jet Double -> Jet Double -> Jet Double
 multiply (Jet a da dda) (Jet b db ddb) = Jet (a*b) (da*b+a*db) (dda*b+2*da*db+a*ddb)
-sine, cosine :: Jet Angle -> Jet Double
+sine, cosine :: Jet (Angle Double) -> Jet Double
 sine angles = let Jet a da dda = inRadians <$> angles in
     Jet (sin a) (cos a*da) (cos a*dda-sin a*da*da)
 cosine angles = let Jet a da dda = inRadians <$> angles in
@@ -52,7 +47,7 @@ scaleJet (Jet a da dda) (Jet b db ddb) = Jet (scale a b)
 -- Concrete mechanism: XYZ slides locate a common ABC pivot. The rotary chain
 -- maps tool coordinates by Rz(C) Ry(B) Rx(A); tool tip is (0,0,-length).
 -- Coincident pivots are an explicit machine assumption, not a universal model.
-offset :: Method -> LengthQ -> Jet (Vector3 Angle) -> Jet (Vector3 LengthQ)
+offset :: Method -> LengthQ -> Jet (Vector3 (Angle Double)) -> Jet (Vector3 LengthQ)
 offset method lengthQ angles = gather $ case method of
     ClosedForm ->
         let x = zipJ (+) (multiply cc (multiply sb ca)) (multiply sc sa)
@@ -81,7 +76,7 @@ toolTip method tool configuration = zipJ (zipV add) (slides <$> configuration)
 
 -- This is the inverse for the specified angles of this particular head, not
 -- an orientation solver or a general inverse-kinematics branch selection rule.
-compensate :: Method -> LengthQ -> Jet (Vector3 LengthQ) -> Jet (Vector3 Angle) -> Jet Configuration
+compensate :: Method -> LengthQ -> Jet (Vector3 LengthQ) -> Jet (Vector3 (Angle Double)) -> Jet Configuration
 compensate method tool tip angles = zipJ Configuration
     (zipJ (zipV difference) tip (offset method tool angles)) angles
 

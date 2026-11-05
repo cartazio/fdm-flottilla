@@ -107,12 +107,15 @@ library reference
                      Fleetholm.Reference.Command
                      Fleetholm.Reference.Composition
                      Fleetholm.Reference.Diagnostic
+                     Fleetholm.Reference.Frame
+                     Fleetholm.Reference.HeadFunction
                      Fleetholm.Reference.HeadKinematics
                      Fleetholm.Reference.Lookahead
                      Fleetholm.Reference.Retaining
                      Fleetholm.Reference.Transactional
     build-depends: functional-print-controller-fleetholm,
                    array >=0.5 && <0.6,
+                   ad >=4.5.6 && <4.6,
                    containers >=0.8 && <0.9,
                    transformers >=0.6 && <0.7
 
@@ -183,8 +186,19 @@ test-suite laws
 test-suite numerics
     import: defaults
     type: exitcode-stdio-1.0
-    hs-source-dirs: test/numerics
+    hs-source-dirs: test/numerics test/support
     main-is: Main.hs
-    other-modules: BrakingProbe HeadKinematicsLaws
+    other-modules: BrakingProbe HeadKinematicsLaws FrameLaws HeadFixture
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:reference,
+                   process >=1.6 && <1.7
+
+benchmark head-kinematics
+    import: defaults
+    type: exitcode-stdio-1.0
+    hs-source-dirs: bench/head-kinematics test/support
+    main-is: Main.hs
+    other-modules: HeadFixture
+    ghc-options: -rtsopts -with-rtsopts=-T -fno-full-laziness -fno-cse
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference

@@ -92,9 +92,43 @@ The first acceleration term survives at constant progress speed. Consequently,
 reusing a linear map of Cartesian acceleration is insufficient for nonlinear
 kinematics. Joint limits constrain both the time law and the geometry along it.
 
-The implementation propagates second derivatives through products and sine/cosine
-using the product and chain rules. It has no finite-difference dependency in the
-kinematic calculation. Finite differences are an independent test observation.
+The explicit implementation propagates second derivatives through products and
+sine/cosine using the product and chain rules: it is a small second-order forward
+AD implementation. Finite differences are an independent test observation.
+
+`Fleetholm.Reference.HeadFunction` supplies two AD interpretations. Its geometry
+contains only ordinary rotations and translations, polymorphic in the scalar.
+It can therefore evaluate with `Double`, or with the scalar algebra supplied by
+[`ad`][ad]. Length quantities and angle wrappers remain present in the geometry;
+the differentiation adapter unwraps output lengths at the library boundary and
+restores their units when collecting derivatives. Its independent variable is
+explicitly dimensionless progress, not time.
+
+This is the useful connection to [SICM][sicm]: a coordinate path and the local
+description of that path are related by a uniform mathematical operation. For
+a mechanism map \(F\), put \(p(s)=F(q(s))\). The chain rule gives
+
+\[
+p'=DF(q)q',\qquad
+p''=D^2F(q)[q',q']+DF(q)q''.
+\]
+
+Differentiating the composed single-input function obtains the needed
+directional information without constructing the full Hessian. The reference
+can use the first three terms of `ad`'s derivative tower, including zero completion
+when a constant or polynomial produces a finite stream. A second interpreter
+uses nested branded forward AD: one evaluation for value/first derivative,
+another for the second derivative. Neither contains handwritten derivative
+rules for the mechanism. Neither calculation chooses an inverse-kinematics
+branch. The compensation example already
+specifies the rotary coordinates and solves only for slides.
+
+There is a representation limitation worth keeping explicit: `Jet Configuration`
+uses the same record shape for coordinates and their derivatives. In this local
+slide/angle chart, differentiating with respect to dimensionless progress keeps
+the units unchanged. That does not make a configuration and a tangent vector
+the same geometric object. A general mechanism interface still owes that
+distinction, together with the transformation rule for second derivatives.
 
 ## A numerical witness with physical units
 
@@ -127,17 +161,102 @@ curvature term from acceleration.
 
 `cabal test numerics --offline --test-show-details=direct` runs the comparison.
 It covers 15 combinations of 50–200 mm tool length and path samples with all
-three angles varying. Tests compare both methods through second derivatives,
-use one method's compensation with the other's forward calculation, and compare
+three angles varying. Tests compare all four methods through second derivatives,
+cross the two explicit methods' compensation and forward calculations, and compare
 derivatives against centered differences of positions. A separate analytic test
-checks the fixed-tip witness and both terms of the retiming rule.
+checks the fixed-tip witness and both terms of the retiming rule. AD also
+differentiates the value-only compensation function and a constant path.
 
 Numerical agreement is tested at 10⁻⁹ mm for the value/parameter-derivative
 comparison. Finite-difference tolerances are looser because differencing adds
 truncation and cancellation error. These thresholds are regression thresholds
 for this computation, not a calibration result, physical precision claim, or a
-selected production error budget. The comparison does not establish runtime
-cost or the best numerical representation.
+selected production error budget.
+
+## Coordinate actions and moving frames
+
+The separate `Fleetholm.Reference.Frame` candidate gives transforms nominal
+source and destination frame types. With column vectors, a transform is an
+action \(x\mapsto Rx+t\). Composition and inverse are
+
+\[
+(R,t)(S,u)=(RS,Ru+t),\qquad
+(R,t)^{-1}=(R^T,-R^Tt).
+\]
+
+If \(T\) places the tool frame in a common world and \(W\) places the work
+frame there, the tool-to-work transform is \(W^{-1}T\). This is unchanged by
+a shared rigid placement \(G\), since \((GW)^{-1}(GT)=W^{-1}T\).
+The tests check composition, inverse, relative point action, and rejection of
+three frame/point/vector type mistakes by GHC.
+
+This candidate currently acts on coordinate values at one instant. Its vector
+action \(v\mapsto Rv\) must not be confused with differentiating a moving
+point in a moving frame. If \(x(t)=R(t)y(t)+a(t)\), then
+
+\[
+\dot x=\dot R y+R\dot y+\dot a,
+\qquad
+\ddot x=\ddot R y+2\dot R\dot y+R\ddot y+\ddot a.
+\]
+
+Differentiating the complete relative map is the next composition to exercise.
+The current frame candidate fixes its scalar to `Double`; the AD head example
+does not yet differentiate this frame API. These are two executable design
+probes with an explicit integration obligation.
+
+## Measuring the derivative interpretation
+
+The `head-kinematics` Cabal benchmark compares the explicit closed formula,
+explicit composition, tower AD, and nested forward AD. Tests and benchmark share
+a workload module in `test/support`; machine-library code does not depend on that fixture.
+Run:
+
+```text
+cabal bench head-kinematics --offline --enable-optimization=2 --benchmark-options=200000
+```
+
+Each evaluation consumes all nine scalar results: position, first derivative,
+and second derivative. Progress cycles through 1001 values from zero to one,
+with a 100 mm tool and all three rotary coordinates varying quadratically.
+Four trials alternate implementation order. Each case warms up, measures
+elapsed time with the monotonic clock, and observes allocated bytes through
+GHC's RTS statistics. Forced collection brackets the allocation measurement;
+the final collection is outside the elapsed-time interval. The harness disables
+full laziness and common-subexpression elimination to prevent benchmark-result
+sharing, while the library builds with `-O2`.
+
+This measures the present evaluators, including path derivative construction.
+It is not a comparison of every AD mode, a test of a staged derivative compiler,
+or a bound on controller latency. A cost difference can justify investigating
+specialization; it cannot by itself choose the public semantic interface.
+
+On 2026-11-05, native Windows, AMD Ryzen 9 5950X, GHC 9.14.1, `ad` 4.5.6,
+the command above gave the following four trial times. Allocation is per
+evaluation, rounded to the nearest byte; the small amortized harness allocation
+is included. Dependencies used Cabal's existing store builds; the local package
+was compiled with `-O2`.
+
+| Evaluator | Time per evaluation, four trials (µs) | Allocated bytes/evaluation |
+|---|---|---:|
+| Explicit closed formula | 0.0827, 0.0763, 0.0778, 0.0785 | 312 |
+| Explicit composition | 0.0897, 0.0908, 0.0925, 0.0959 | 312 |
+| AD tower composition | 12.7833, 12.8492, 12.6621, 13.0827 | 69,072 |
+| Nested forward AD composition | 14.3992, 14.2563, 14.3070, 14.0844 | 51,840 |
+
+All sixteen checksums were `4.683086884809755e7`. This is a forcing and gross
+consistency check; the componentwise numerical tests supply the stronger
+correctness evidence. The explicit implementations include handwritten path
+derivatives, while the AD versions obtain them from the value-only path.
+
+An additional experiment marked the geometry, differentiation adapters, and
+fixture path `INLINE`. Tower allocation fell by only 16 bytes per evaluation,
+as did nested forward allocation; their times remained approximately 12–15 µs.
+Those annotations were removed. This experiment did not substantiate the
+hypothesis that exposing these functions for inlining would by itself remove
+the evaluator overhead. Generated-code analysis or an explicitly specialized
+derivative representation remains future work; no cause of the remaining cost
+has been established here.
 
 ## The boundary to review
 
@@ -152,7 +271,7 @@ accepts local angle derivatives rather than constructing a global orientation
 path. Extending either part requires a representation decision still owed to
 Carter; this kernel does not settle it by naming a type `Configuration`.
 
-The two implementations need not become competing user APIs. Joint composition
+The closed formula and joint composition need not become competing user APIs. Composition
 can retain the machine's structure while a compiler specializes it into a direct
 kernel. They can also remain separate reference and executable implementations.
 Which arrangement earns its complexity depends on the next examples and on
@@ -160,3 +279,5 @@ measured cost. Neither has been selected here.
 
 [linuxcnc]: https://www.linuxcnc.org/docs/html/motion/5-axis-kinematics.html
 [modern-robotics]: https://modernrobotics.northwestern.edu/nu-gm-book-resource/4-1-1-product-of-exponentials-formula-in-the-space-frame/
+[sicm]: https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/9579/sicm_edition_2.zip/chapter001.html
+[ad]: https://github.com/ekmett/ad
