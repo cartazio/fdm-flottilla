@@ -453,6 +453,45 @@ across multiple extra axes, heater ownership, pressure advance, device output,
 or an end-to-end extrusion-only planner. API and policy choices await Carter's
 approval alongside the other candidates.
 
+`Candidate.Motion` composes extrusion admission, physical limiting, geometric
+junctions and scalar lookahead constraints. Its input distinguishes a spatial
+request (geometry policy plus filament travel) from a filament-only request
+(requested speed, auxiliary cruise-acceleration ceiling and filament travel).
+The extruder policy supplies the latter's physical speed/acceleration limits;
+there is no artificial large acceleration placeholder. A zero filament-only
+request produces no planner input. Filament-only adjacency imposes a stop at
+both ends, while spatial adjacency combines geometry with the extrusion
+speed-jump constraint. Callers retain ownership of predecessor selection and
+lazy-release state.
+
+This composition exposed a distinction in acceleration limiting. A segment
+starts with physical acceleration `a` and auxiliary ceiling `(1-mcr)*a`.
+Applying an independent acceleration limit `b` yields physical `min(a,b)` and
+auxiliary `min((1-mcr)*a,b)`; recomputing `(1-mcr)*min(a,b)` would tighten the
+auxiliary bound a second time. `Junction.limitSegment` therefore stores and clips
+the two ceilings separately. Physical limits intersect, commute and are
+idempotent on the tested inputs. This operation also preserves geometric length
+and direction rather than reconstructing them after admission.
+
+The mixed reference harness executes actual upstream extrusion admission,
+geometric junctions and lookahead over deposition, retraction, vertical travel,
+filament-only moves, small deposits and 3D/planar paths. The Haskell replay starts
+from raw XYZE displacements and original policy, derives its own constraints,
+and carries its own retained moves between flushes. It matches all 18 scenarios
+and 396 append/flush events; expected constraints are assertions, never inputs
+to the candidate. Numeric comparisons use the same `1e-11` relative/absolute
+tolerance as the geometry fixture; released/retained identities match exactly.
+Regenerate with `uv run --no-project --with tzdata python tools/motion_reference.py ../upstream/klipper`.
+
+A separate Haskell test feeds ordinary modal G-code through the library
+interpreter and a fixed-policy test adapter into mixed-motion lookahead. That
+adapter handles the motion-only test program, not dwell/barrier scheduling or
+the complete shared IR. The candidate remains a pure compiler pass, with no
+new execution monad or runtime ownership model selected. Machine admission,
+multiple extruders, timed trajectory lowering, pressure advance and hardware
+are outside this composition's evidence; the floating-to-exact trajectory
+contract mismatch above remains open.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

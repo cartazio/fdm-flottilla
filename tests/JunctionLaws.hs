@@ -77,6 +77,21 @@ run = do
     (_,_,count) <- foldM step (-1,[],0) records
     pythagorean <- make (J.Vector3 3 4 0) 100 100 0.1 0.5
     check "geometry uses physical length" (J.segmentLength pythagorean == millimetres 5)
+    limitedSegment <- right (J.limitSegment (millimetresPerSecond 20) (millimetresPerSecondSquared 20) pythagorean)
+    limitedJoined <- right (J.joinSegment Nothing [] limitedSegment)
+    let clipped = W.inspectConstraints (J.constraintsOf limitedJoined)
+    check "limiting physical acceleration clips the original auxiliary ceiling"
+        (W.accelerationBudget clipped == squareMillimetresPerSquareSecond 200
+            && W.cruiseBudget clipped == squareMillimetresPerSquareSecond 200)
+    limitedTwice <- right (J.limitSegment (millimetresPerSecond 30) (millimetresPerSecondSquared 40) limitedSegment)
+    check "weaker later limits do not relax a segment" (limitedTwice == limitedSegment)
+    speedThenAcceleration <- right (J.limitSegment (millimetresPerSecond 30) (millimetresPerSecondSquared 100) pythagorean)
+        >>= right . J.limitSegment (millimetresPerSecond 100) (millimetresPerSecondSquared 20)
+    accelerationThenSpeed <- right (J.limitSegment (millimetresPerSecond 100) (millimetresPerSecondSquared 20) pythagorean)
+        >>= right . J.limitSegment (millimetresPerSecond 30) (millimetresPerSecondSquared 100)
+    check "independent physical limits commute" (speedThenAcceleration == accelerationThenSpeed)
+    repeated <- right (J.limitSegment (millimetresPerSecond 30) (millimetresPerSecondSquared 20) speedThenAcceleration)
+    check "physical limiting is idempotent" (repeated == speedThenAcceleration)
     let J.Vector3 x y z = J.unitDirection pythagorean
     check "normalized direction" (close (x*x+y*y+z*z) 1)
     first <- make (J.Vector3 5 0 0) 100 100 0.1 0.5 >>= right . J.joinSegment Nothing []

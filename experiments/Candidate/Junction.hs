@@ -2,6 +2,7 @@
 -- Kinematic admission and extra-axis rules supply limits at this boundary.
 module Candidate.Junction
     ( Vector3 (..), Spec (..), Problem (..), Segment, segment, segmentLength, unitDirection
+    , limitSegment, segmentSpeed, segmentAcceleration, cruiseAcceleration
     , Joined, segmentOf, constraintsOf, joinSegment
     ) where
 
@@ -28,6 +29,7 @@ data Problem = InvalidDisplacement | InvalidSpeedLimit | InvalidAccelerationLimi
 data Segment = Segment
     { specification :: !Spec, segmentLength :: !(Quantity Length Double)
     , unitDirection :: !(Vector3 Double)
+    , cruiseAcceleration :: !(Quantity Acceleration Double)
     } deriving (Eq, Show)
 
 finite :: Double -> Bool
@@ -38,7 +40,8 @@ segment spec = case problems of
     p:ps -> Left (p :| ps)
     [] | not (finite distance) -> Left (UnrepresentableLength :| [])
        | distance <= 0 -> Left (NonPositiveLength :| [])
-       | otherwise -> Right (Segment spec (millimetres distance) ((* (1/distance)) <$> components))
+       | otherwise -> Right (Segment spec (millimetres distance) ((* (1/distance)) <$> components)
+            (scale (1-cruiseRatio) (accelerationLimit spec)))
   where
     components@(Vector3 x y z) = inMillimetres <$> displacement spec
     distance = sqrt (x*x+y*y+z*z)
@@ -51,6 +54,30 @@ segment spec = case problems of
         ++ [InvalidAccelerationLimit | not (finite a && a > 0)]
         ++ [InvalidJunctionDeviation | not (finite jd && jd >= 0)]
         ++ [InvalidCruiseRatio | not (finite cruiseRatio && cruiseRatio >= 0 && cruiseRatio < 1)]
+
+segmentSpeed :: Segment -> Quantity Speed Double
+segmentSpeed = speedLimit . specification
+
+segmentAcceleration :: Segment -> Quantity Acceleration Double
+segmentAcceleration = accelerationLimit . specification
+
+-- Independent physical limits intersect the original physical and auxiliary
+-- ceilings. Reapplying the original cruise ratio to the reduced acceleration
+-- would incorrectly tighten the auxiliary ceiling a second time.
+limitSegment :: Quantity Speed Double -> Quantity Acceleration Double -> Segment
+    -> Either (NonEmpty Problem) Segment
+limitSegment speed acceleration movement = case faults of
+    p:ps -> Left (p :| ps)
+    [] -> Right movement
+        { specification = old { speedLimit = min speed (speedLimit old), accelerationLimit = clipped }
+        , cruiseAcceleration = min clipped (cruiseAcceleration movement) }
+  where
+    old = specification movement
+    clipped = min acceleration (accelerationLimit old)
+    v = inMillimetresPerSecond speed
+    a = inMillimetresPerSecondSquared acceleration
+    faults = [InvalidSpeedLimit | not (finite v && v > 0)]
+        ++ [InvalidAccelerationLimit | not (finite a && a > 0)]
 
 data Joined = Joined { segmentOf :: !Segment, constraintsOf :: !W.Constraints }
     deriving (Eq, Show)
@@ -71,7 +98,7 @@ joinSegment previous additional movement = case badAdditional of
     policy = specification movement
     acceleration = accelerationLimit policy
     budget = brakingBudget acceleration (segmentLength movement)
-    cruiseBudget = brakingBudget (scale (1-minimumCruiseRatio policy) acceleration) (segmentLength movement)
+    cruiseBudget = brakingBudget (cruiseAcceleration movement) (segmentLength movement)
     peak = squareSpeed (speedLimit policy)
     zero = squareMillimetresPerSquareSecond 0
     result = case previous of

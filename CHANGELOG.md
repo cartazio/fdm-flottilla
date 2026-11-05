@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Compose extrusion admission with geometric limiting and mixed spatial/filament
+  lookahead. Preserve the original auxiliary acceleration ceiling when physical
+  limits tighten. Check raw XYZE inputs against 18 upstream mixed-motion scenarios,
+  plus a G-code-to-lookahead integration witness; interfaces remain provisional.
+
 * Add a provisional extrusion admission boundary with role-specific filament
   newtypes, coherent area/length quantities, accumulating typed faults and
   surviving small-deposit notices. Compare 630 cases against the pinned host;
