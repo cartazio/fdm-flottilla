@@ -11,10 +11,22 @@ outside this project's scope. Interfaces remain under design review.
 cabal build all --offline
 cabal test all --offline --test-show-details=failures
 cabal run fleetholm --offline -- klipper examples/modal.gcode
+cabal run fleetholm --offline -- compile-demo examples/mixed-timeline.gcode
 ```
 
 The `klipper` command currently interprets G-code into requested-motion IR. It
 does not communicate with a printer.
+
+`compile-demo` runs G-code through planning, nominal actuator crossings, clock
+quantization, compression, and firmware-command encoding. It prints a command
+listing for four simulated motors; the integration suite checks that the CLI and
+library agree and that decoding/decompressing preserves the requested ticks.
+The profile assumes a homed Cartesian machine at zero, permits extrusion, uses
+80 steps/mm on every motor and a 1 MHz clock, and supplies synthetic command IDs.
+It is an offline experiment, not a measured printer configuration or a transport.
+Input shaping, pressure advance and driver timing constraints are not composed
+into this entry point yet. All channels compile successfully before any command
+listing is printed. Warnings retain their source locations.
 
 ## Code organization
 
@@ -27,10 +39,11 @@ One Cabal package contains a common library and internal sublibraries:
 | `motion` | `src/motion` | Planning, kinematics, shaping, pressure compensation, steps and compression |
 | `backend` | `src/backend` | Klipper command and wire codecs |
 | `runtime` | `src/runtime` | History, delivery, transport ownership, retry and thermal control |
+| `host` | `src/host` | Library composition and an explicit offline simulation profile |
 | `reference` | `reference` | Alternative API and numerical experiments outside the execution path |
 
 The executable is in `app/fleetholm`. Tests live under `test/frontend`,
-`test/unit`, `test/numerics`, and `test/compile-fail`. Production library code
+`test/unit`, `test/integration`, `test/numerics`, and `test/compile-fail`. Production library code
 does not import test fixtures.
 
 ## Design and evidence

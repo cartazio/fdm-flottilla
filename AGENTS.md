@@ -48,6 +48,10 @@ Carter's explicit architecture clarifications:
   consequential observation. Unrestricted floating-point counterexamples at
   irrelevant magnitudes do not justify architecture or reject optimizations.
   Keep defensive invalid-input tests distinct from engineering evidence.
+- "From the book" refers to Proofs from THE BOOK: illuminating structure and
+  economy of explanation, with Carter's judgment deciding whether we found it.
+- Git carries the history. Keep maintained code, tests and documents at stable
+  paths; do not generate routine per-iteration review ZIPs or duplicate captures.
 
 Every analogue of the internal data structures, algorithms, and APIs must receive
 Carter's explicit approval before it is finalized. Competing API designs and
@@ -61,6 +65,7 @@ Use Carter's canonical .agent preferences and design standard. On this Windows
 machine, use native Windows tools. Do not use Git worktrees without explicit
 authorization for the concrete task.
 
-The current executable is a thin client of the experimental G-code library.
-It emits shared IR, not device traffic. The library/API and experimental
-representations remain provisional until Carter approves them.
+The executable offers the G-code interpreter and an offline nominal compiler
+listing using an explicitly synthetic simulation profile. It performs no device
+I/O. The library/API and experimental representations remain provisional until
+Carter approves them.

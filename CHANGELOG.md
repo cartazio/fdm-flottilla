@@ -4,6 +4,14 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Split frontend, motion, backend, runtime and reference experiments into Cabal
+  sublibraries. Add a host composition library and `compile-demo`, connecting
+  G-code to nominal motion, four motor streams and encoded stepper commands.
+  Keep machine kinematics with the plan, split compression at barriers, retain
+  diagnostics across stages, and test the actual CLI against the library.
+  The simulation profile is synthetic; shaping, pressure compensation, driver
+  timing constraints and hardware transport remain outside this entry point.
+
 * Add exact admission of pressure-transformed position, speed and acceleration
   through polynomial nonnegativity, with physical violation witnesses, accumulated
   errors and retained join warnings. Share the velocity-join policy, retain the

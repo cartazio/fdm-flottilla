@@ -2,7 +2,7 @@
 -- Provisional finite-program compiler. Author: Carter Schonwald
 -- Emits a relative print timeline; it performs no runtime or device effects.
 module Fleetholm.Motion.Compile
-    ( SettingsSpec (..), Settings, SettingsProblem (..), settings
+    ( SettingsSpec (..), Settings, SettingsProblem (..), settings, configuredMachine
     , Compile, run, position, emit, emitProgram, Compilation (..), Problem (..), Notice (..)
     , Trace, events, finalPosition, duration, Event (..), Scheduled
     , PrintOffset, offsetTime, startsAt, endsAt, startsFrom, endsAtPosition, direction, profile, extrusionAdmission, samplePosition
@@ -41,6 +41,9 @@ data SettingsSpec = SettingsSpec
     , machineModel :: !Machine.Machine, referenceKnowledge :: !Machine.Knowledge }
     deriving (Eq, Show)
 newtype Settings = Settings SettingsSpec deriving (Eq, Show)
+
+configuredMachine :: Settings -> Machine.Machine
+configuredMachine (Settings spec) = machineModel spec
 data SettingsProblem = InvalidMaximumSpeed | InvalidAcceleration | InvalidDeviation | InvalidCruiseRatio
     deriving (Eq, Show)
 

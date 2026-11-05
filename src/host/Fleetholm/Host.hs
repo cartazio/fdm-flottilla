@@ -1,0 +1,128 @@
+-- Provisional offline composition of the nominal motion compiler.
+-- Author: Carter Schonwald
+module Fleetholm.Host
+    ( Report (..), Notice (..), Problem (..), Plan, path, fromIR, gcode
+    , Lowering (..), ChannelProblem (..), channel
+    , Output, events, finalCursor, Event (..), Instruction (..), instructions
+    ) where
+
+import Data.Bifunctor (first)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Text (Text)
+import Data.Void (Void)
+import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
+import Fleetholm.Clock qualified as Clock
+import Fleetholm.Diagnostic qualified as D
+import Fleetholm.Diagnostic (Located (..))
+import Fleetholm.GCode.Klipper qualified as G
+import Fleetholm.IR qualified as IR
+import Fleetholm.Motion.Compile qualified as Compile
+import Fleetholm.Motion.Compression qualified as Compression
+import Fleetholm.Motion.Machine qualified as Machine
+import Fleetholm.Motion.Path qualified as Path
+import Fleetholm.Motion.Pulse qualified as Pulse
+import Fleetholm.Motion.Steps qualified as Steps
+
+data Notice = FrontendNotice !D.Diagnostic
+    | PlanningNotice !(Located Compile.Notice) | PathNotice !(Located Path.Notice)
+    deriving (Eq, Show)
+data Problem = FrontendProblem !D.Diagnostic
+    | PlanningProblem !(Located Compile.Problem) | PathProblem !(Located Path.Problem)
+    deriving (Eq, Show)
+data Report a = Report [Notice] (Either (NonEmpty Problem) a) deriving (Show, Functor)
+
+-- The kinematics used for admission must also be used to generate motor steps.
+-- Keeping them with the path prevents accidentally planning Cartesian motion
+-- and subsequently lowering it as CoreXY (or vice versa).
+data Plan = Plan !Machine.Transform !Path.Track deriving (Show)
+
+path :: Plan -> Path.Track
+path (Plan _ track) = track
+
+fromIR :: Compile.Settings -> Path.Mode -> IR.Position -> IR.Program Void -> Report Plan
+fromIR config mode start program = case Compile.run config start (Compile.emitProgram program) of
+    Compile.Compilation notices result -> case result of
+        Left problems -> Report (map PlanningNotice notices) (Left (fmap PlanningProblem problems))
+        Right (_,trace) -> case Path.lower mode trace of
+            Path.Report warnings lowered -> Report (map PlanningNotice notices ++ map PathNotice warnings)
+                (Plan (Machine.transformOf (Compile.configuredMachine config)) <$> first (fmap PathProblem) lowered)
+
+-- A fresh dialect session and its matching machine origin. Embedding clients
+-- with an existing session can interpret it themselves and call fromIR.
+gcode :: Compile.Settings -> Path.Mode -> FilePath -> Text -> Report (Plan,G.Session)
+gcode config mode name input = case G.run G.initial (G.interpretText name input) of
+    D.Report warnings result -> case result of
+        Left problems -> Report (map FrontendNotice warnings) (Left (fmap FrontendProblem problems))
+        Right (program,session) -> case fromIR config mode IR.origin program of
+            Report notices planned -> Report (map FrontendNotice warnings ++ notices) ((,session) <$> planned)
+
+data Lowering device = Lowering
+    { printOrigin :: !(Clock.Instant Clock.Print)
+    , deviceClock :: !(Clock.Clock Clock.Print device)
+    , initialTick :: !(Clock.Tick device)
+    , crossingPrecision :: !Steps.Precision
+    , rounding :: !Pulse.Rounding
+    , compressionChoice :: !Compression.Choice
+    , compressionTolerance :: !(Compression.ErrorLimit device)
+    } deriving (Show)
+
+data ChannelProblem device = StepProblem !Steps.Problem
+    | QuantizationProblem !(Located (Pulse.QuantizationProblem device))
+    | CompressionProblem !(Compression.Problem device)
+    deriving (Eq, Show)
+
+type Run actuator device = Compression.Chunk actuator device (Located (Steps.Crossing actuator))
+data Event actuator device = Run !(Run actuator device) | Await !(Located (Clock.Instant Clock.Print))
+    deriving (Eq, Show)
+data Output actuator device = Output !(Clock.Tick device) [Event actuator device] !(Steps.Cursor actuator)
+    deriving (Show)
+
+events :: Output actuator device -> [Event actuator device]
+events (Output _ output _) = output
+finalCursor :: Output actuator device -> Steps.Cursor actuator
+finalCursor (Output _ _ cursor) = cursor
+
+-- The nominal path is deliberately explicit: this entry point does not yet
+-- compose input shaping or pressure advance. No pulse cancellation is hidden.
+-- Every wait splits compression, so a run can never straddle a source barrier.
+channel :: Lowering device -> Path.Channel -> Steps.Grid actuator -> Steps.StepIndex actuator
+    -> Plan -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
+channel config selected grid initial (Plan transform track) = do
+    (crossings,cursor) <- first ((:| []) . StepProblem)
+        (Path.steps transform selected (crossingPrecision config) grid initial (printOrigin config) track)
+    output <- batches (initialTick config) crossings
+    pure (Output (initialTick config) output cursor)
+  where
+    batches _ [] = Right []
+    batches anchor remaining = do
+        let (prefix,boundary) = split remaining
+        requests <- traverse quantize prefix
+        runs <- first (fmap CompressionProblem)
+            (Compression.compress (compressionChoice config) (compressionTolerance config) anchor requests)
+        let nextAnchor = foldl (\_ run -> Compression.lastTick (Compression.anchor run) (Compression.command run)) anchor runs
+        rest <- case boundary of
+            Nothing -> pure []
+            Just (marker,more) -> (Await marker :) <$> batches nextAnchor more
+        pure (map Run runs ++ rest)
+    split [] = ([],Nothing)
+    split (Located loc event:rest) = case event of
+        Path.Await t -> ([],Just (Located loc t,rest))
+        Path.Cross crossing -> let (prefix,boundary) = split rest in (Located loc crossing:prefix,boundary)
+    quantize (Located loc crossing) =
+        fmap (Located loc) <$> first ((:| []) . QuantizationProblem . Located loc)
+            (Pulse.quantize (rounding config) (deviceClock config) crossing)
+
+-- Commands describe an offline initialized stepper. Reset is emitted once,
+-- never at a barrier. Runtime ownership must authorize actual transmission.
+data Instruction actuator device = Device !(Command.Command actuator device)
+    | WaitUntil !(Located (Clock.Instant Clock.Print)) deriving (Eq, Show)
+
+instructions :: Output actuator device -> [Instruction actuator device]
+instructions (Output initial output _) = Device (Command.ResetClock (Clock.lowWord initial)) : go Nothing output
+  where
+    go _ [] = []
+    go direction (Await t:rest) = WaitUntil t : go direction rest
+    go direction (Run run:rest) =
+        [Device (Command.SetDirection next) | direction /= Just next]
+        ++ Device (Command.QueueSteps (Compression.command run)) : go (Just next) rest
+      where next = Compression.direction run

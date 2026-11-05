@@ -114,11 +114,41 @@ library reference
                    containers >=0.8 && <0.9,
                    transformers >=0.6 && <0.7
 
+library host
+    import: defaults
+    hs-source-dirs: src/host
+    exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:frontend,
+                   functional-print-controller-fleetholm:motion,
+                   functional-print-controller-fleetholm:backend,
+                   text >=2.1 && <2.2
+
 executable fleetholm
     import: defaults
     hs-source-dirs: app/fleetholm
     main-is: Main.hs
-    build-depends: functional-print-controller-fleetholm, functional-print-controller-fleetholm:frontend, text >=2.1 && <2.2
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:frontend,
+                   functional-print-controller-fleetholm:host,
+                   functional-print-controller-fleetholm:motion,
+                   functional-print-controller-fleetholm:backend,
+                   bytestring >=0.12 && <0.13,
+                   text >=2.1 && <2.2
+
+test-suite integration
+    import: defaults
+    type: exitcode-stdio-1.0
+    hs-source-dirs: test/integration
+    main-is: Main.hs
+    build-tool-depends: functional-print-controller-fleetholm:fleetholm
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:host,
+                   functional-print-controller-fleetholm:motion,
+                   functional-print-controller-fleetholm:backend,
+                   bytestring >=0.12 && <0.13,
+                   process >=1.6 && <1.7,
+                   text >=2.1 && <2.2
 
 test-suite gcode
     import: defaults
