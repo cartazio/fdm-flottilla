@@ -818,6 +818,24 @@ ownership, asynchronous workers, host/device clocks, step generation and motion
 cancellation remain open. The finite compiler and CLI have not been wired to a
 device runtime, and none of these APIs is finalized.
 
+The history abstraction check prompted an audit of the earlier opaque candidate
+types. External record updates could bypass pressure-window positivity, change
+validated segment geometry, replace trajectory timing, and make compiler
+schedule/trace fields inconsistent. A concrete external client compiled those
+updates before the fix; hiding the constructors alone was insufficient.
+
+All 29 exported record labels found on opaque types across `PressureAdvance`,
+`Junction`, `Motion`, `Machine`, `Trajectory`, `Envelope` and `Compile` are now
+ordinary accessor functions with the same getter names and types. Public input
+specifications and explicitly public data records retain their record interfaces.
+The law suite invokes GHC on an external parameterized record-update probe for
+each of those 29 accessors. Each must fail specifically at the record-field
+boundary; a public `IR.Motion.target` update is the positive control and must
+compile. The concrete pre-fix examples are retained in
+`tests/compile-fail/CandidateRecordForgery.hs`. Existing semantic and differential
+tests continue to check behavior after this representation repair. This closes
+the audited construction escape; it does not finalize any candidate API.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

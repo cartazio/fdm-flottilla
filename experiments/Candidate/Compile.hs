@@ -62,19 +62,40 @@ finite :: Double -> Bool
 finite x = not (isNaN x || isInfinite x)
 
 -- A relative print-timeline offset, distinct from a host clock or MCU tick.
-newtype PrintOffset = PrintOffset { offsetTime :: Quantity Time Double }
-    deriving (Eq, Ord, Show)
+newtype PrintOffset = PrintOffset (Quantity Time Double) deriving (Eq, Ord, Show)
 
-data Scheduled = Scheduled
-    { startsAt :: !PrintOffset, endsAt :: !PrintOffset
-    , startsFrom :: !IR.Position, endsAtPosition :: !IR.Position
-    , direction :: !(IR.XYZE Double), profile :: !T.Timed }
+offsetTime :: PrintOffset -> Quantity Time Double
+offsetTime (PrintOffset t) = t
+
+data Scheduled = Scheduled !PrintOffset !PrintOffset !IR.Position !IR.Position !(IR.XYZE Double) !T.Timed
     deriving Show
+
+startsAt, endsAt :: Scheduled -> PrintOffset
+startsAt (Scheduled t _ _ _ _ _) = t
+endsAt (Scheduled _ t _ _ _ _) = t
+
+startsFrom, endsAtPosition :: Scheduled -> IR.Position
+startsFrom (Scheduled _ _ p _ _ _) = p
+endsAtPosition (Scheduled _ _ _ p _ _) = p
+
+direction :: Scheduled -> IR.XYZE Double
+direction (Scheduled _ _ _ _ d _) = d
+
+profile :: Scheduled -> T.Timed
+profile (Scheduled _ _ _ _ _ p) = p
 
 data Event = Motion !Scheduled | Hold !PrintOffset !(Quantity Time Double) | AwaitCompletion !PrintOffset
     deriving Show
-data Trace = Trace { events :: [Located Event], finalPosition :: !IR.Position, duration :: !(Quantity Time Double) }
-    deriving Show
+data Trace = Trace [Located Event] !IR.Position !(Quantity Time Double) deriving Show
+
+events :: Trace -> [Located Event]
+events (Trace es _ _) = es
+
+finalPosition :: Trace -> IR.Position
+finalPosition (Trace _ p _) = p
+
+duration :: Trace -> Quantity Time Double
+duration (Trace _ _ t) = t
 
 data Problem = MotionFailure M.Problem | MachineFailure Machine.Problem | LookaheadFailure W.AnalysisProblem
     | EnvelopeFailure Envelope.Problem | TimingFailure T.TimingProblem | UnrepresentableTimeline

@@ -25,10 +25,19 @@ data Problem = InvalidDisplacement | InvalidSpeedLimit | InvalidAccelerationLimi
     deriving (Eq, Show)
 
 data Segment = Segment
-    { specification :: !Spec, segmentLength :: !(Quantity Length Double)
-    , unitDirection :: !(Vector3 Double)
-    , cruiseAcceleration :: !(Quantity Acceleration Double)
+    { specification :: !Spec, segmentLengthValue :: !(Quantity Length Double)
+    , unitDirectionValue :: !(Vector3 Double)
+    , cruiseAccelerationValue :: !(Quantity Acceleration Double)
     } deriving (Eq, Show)
+
+segmentLength :: Segment -> Quantity Length Double
+segmentLength = segmentLengthValue
+
+unitDirection :: Segment -> Vector3 Double
+unitDirection = unitDirectionValue
+
+cruiseAcceleration :: Segment -> Quantity Acceleration Double
+cruiseAcceleration = cruiseAccelerationValue
 
 finite :: Double -> Bool
 finite x = not (isNaN x || isInfinite x)
@@ -68,7 +77,7 @@ limitSegment speed acceleration movement = case faults of
     p:ps -> Left (p :| ps)
     [] -> Right movement
         { specification = old { speedLimit = min speed (speedLimit old), accelerationLimit = clipped }
-        , cruiseAcceleration = min clipped (cruiseAcceleration movement) }
+        , cruiseAccelerationValue = min clipped (cruiseAcceleration movement) }
   where
     old = specification movement
     clipped = min acceleration (accelerationLimit old)
@@ -77,8 +86,13 @@ limitSegment speed acceleration movement = case faults of
     faults = [InvalidSpeedLimit | not (finite v && v > 0)]
         ++ [InvalidAccelerationLimit | not (finite a && a > 0)]
 
-data Joined = Joined { segmentOf :: !Segment, constraintsOf :: !W.Constraints }
-    deriving (Eq, Show)
+data Joined = Joined !Segment !W.Constraints deriving (Eq, Show)
+
+segmentOf :: Joined -> Segment
+segmentOf (Joined s _) = s
+
+constraintsOf :: Joined -> W.Constraints
+constraintsOf (Joined _ c) = c
 
 -- Nothing starts a new pending chain at rest. Just predecessor carries this
 -- chain's forward reachability information. Runtime ownership decides which

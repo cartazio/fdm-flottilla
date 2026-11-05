@@ -4,6 +4,10 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Close record-update escapes through 29 exported accessors of opaque motion,
+  timing, pressure, machine and compiler candidates. Preserve getter names/types
+  while using ordinary functions; verify each boundary with an external GHC probe.
+
 * Explore a trajectory-history contract with typed print times, explicit
   per-consumer support and completion, publication readiness, and whole-piece
   reclamation. Check 5,460 interleaved transitions against an independent oracle

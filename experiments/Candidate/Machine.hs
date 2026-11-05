@@ -49,9 +49,12 @@ interval low high = case faults of
         ++ [InvalidUpperBound | not (finite (inMillimetres high))]
 
 data Machine = Machine
-    { transformOf :: !Transform, ranges :: !(Vector3 Interval)
+    { machineTransform :: !Transform, ranges :: !(Vector3 Interval)
     , zSpeed :: !(Quantity Speed Double), zAcceleration :: !(Quantity Acceleration Double) }
     deriving (Eq, Show)
+
+transformOf :: Machine -> Transform
+transformOf = machineTransform
 
 machine :: Transform -> Vector3 Interval -> Quantity Speed Double -> Quantity Acceleration Double
     -> Either (NonEmpty Problem) Machine

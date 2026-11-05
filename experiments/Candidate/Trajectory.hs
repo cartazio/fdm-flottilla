@@ -69,8 +69,11 @@ data Timed = Timed
     , timedEntry :: !(Quantity Speed Double), timedExit :: !(Quantity Speed Double)
     , timedPeak :: !(Quantity Speed Double), timedAcceleration :: !(Quantity Acceleration Double)
     , timedLengths :: !(Parts (Quantity Length Double))
-    , phaseDurations :: !(Parts (Quantity Time Double))
+    , timedDurations :: !(Parts (Quantity Time Double))
     } deriving Show
+
+phaseDurations :: Timed -> Parts (Quantity Time Double)
+phaseDurations = timedDurations
 
 timePlan :: Plan -> Either TimingProblem Timed
 timePlan (Plan r peak lengths) = maybe (Left UnrepresentableTiming) Right $ do
@@ -95,11 +98,22 @@ totalTime :: Timed -> Quantity Time Double
 totalTime profile = let Parts a c d = phaseDurations profile in add (add a c) d
 
 -- A phase is an emitted trajectory fragment with local time, not a runtime task.
-data Phase = Phase
-    { phaseStartTime :: !(Quantity Time Double), phaseDuration :: !(Quantity Time Double)
-    , phaseStartDistance :: !(Quantity Length Double), phaseStartSpeed :: !(Quantity Speed Double)
-    , phaseAcceleration :: !(Quantity Acceleration Double)
-    } deriving (Eq, Show)
+data Phase = Phase !(Quantity Time Double) !(Quantity Time Double)
+    !(Quantity Length Double) !(Quantity Speed Double) !(Quantity Acceleration Double)
+    deriving (Eq, Show)
+
+phaseStartTime, phaseDuration :: Phase -> Quantity Time Double
+phaseStartTime (Phase t _ _ _ _) = t
+phaseDuration (Phase _ dt _ _ _) = dt
+
+phaseStartDistance :: Phase -> Quantity Length Double
+phaseStartDistance (Phase _ _ d _ _) = d
+
+phaseStartSpeed :: Phase -> Quantity Speed Double
+phaseStartSpeed (Phase _ _ _ v _) = v
+
+phaseAcceleration :: Phase -> Quantity Acceleration Double
+phaseAcceleration (Phase _ _ _ _ a) = a
 
 phases :: Timed -> [Phase]
 phases profile = filter ((> seconds 0) . phaseDuration)

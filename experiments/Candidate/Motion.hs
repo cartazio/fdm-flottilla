@@ -96,9 +96,16 @@ prepare policy permission request = case request of
                             (millimetres (abs (inMillimetres travel))) (min requested speed)
                             acceleration (min cruise acceleration) extrusion))
 
-data Joined = Joined
-    { preparedOf :: !Prepared, geometryOf :: !(Maybe J.Joined), constraintsOf :: !W.Constraints }
-    deriving (Eq, Show)
+data Joined = Joined !Prepared !(Maybe J.Joined) !W.Constraints deriving (Eq, Show)
+
+preparedOf :: Joined -> Prepared
+preparedOf (Joined p _ _) = p
+
+geometryOf :: Joined -> Maybe J.Joined
+geometryOf (Joined _ g _) = g
+
+constraintsOf :: Joined -> W.Constraints
+constraintsOf (Joined _ _ c) = c
 
 -- A filament-only adjacency imposes a stop. Spatial adjacency combines
 -- extrusion speed-jump limits with geometric reachability. This pass is pure;

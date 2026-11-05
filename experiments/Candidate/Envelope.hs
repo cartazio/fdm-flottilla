@@ -43,12 +43,22 @@ data Reductions = Reductions
     { entryReduction :: !Bound, peakReduction :: !Bound, exitReduction :: !Bound }
     deriving (Eq, Show)
 
-data Resolution = Resolution
-    { entrySquared :: !Bound, exitSquared :: !Bound, trajectory :: !T.Plan
-    , reductions :: !Reductions }
-    deriving Show
+data Resolution = Resolution !Bound !Bound !T.Plan !Reductions deriving Show
 
-newtype Envelope = Envelope { resolved :: NonEmpty Resolution } deriving Show
+entrySquared, exitSquared :: Resolution -> Bound
+entrySquared (Resolution u _ _ _) = u
+exitSquared (Resolution _ w _ _) = w
+
+trajectory :: Resolution -> T.Plan
+trajectory (Resolution _ _ p _) = p
+
+reductions :: Resolution -> Reductions
+reductions (Resolution _ _ _ r) = r
+
+newtype Envelope = Envelope (NonEmpty Resolution) deriving Show
+
+resolved :: Envelope -> NonEmpty Resolution
+resolved (Envelope rs) = rs
 
 boundaries :: Envelope -> NonEmpty Bound
 boundaries (Envelope rs) = NE.cons (entrySquared (NE.head rs)) (exitSquared <$> rs)

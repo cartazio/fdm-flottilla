@@ -25,7 +25,10 @@ piece dt speed acceleration advance eligibility = case faults of
   where
     faults = [NonPositiveDuration | dt <= seconds 0] ++ [NegativeAdvance | advance < seconds 0]
 
-newtype Window = Window { halfWidth :: TimeQ } deriving (Eq, Show)
+newtype Window = Window TimeQ deriving (Eq, Show)
+
+halfWidth :: Window -> TimeQ
+halfWidth (Window h) = h
 
 -- The caller supplies the full smoothing width. Its half is required on both
 -- sides of an observation; this is a noncausal trajectory transform.
