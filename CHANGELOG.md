@@ -21,3 +21,7 @@ Author: Carter Schonwald
   output scheduling; keep normalized gains and explicit initialization in the core.
 * Compare upstream coalescing with an explicit zero-on-inhibition policy using
   Haskell witnesses and archived upstream thermal traces.
+* Add a provisional dimensioned newtype vocabulary and normalized exact braking
+  algebra; check dimension separation with GHC and exact laws with Z3.
+* Record physical-envelope requirements and units-library alternatives without
+  selecting a dependency or claiming floating-point equivalence.

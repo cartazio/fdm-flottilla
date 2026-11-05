@@ -182,6 +182,39 @@ display smoothing, heater verification, plant dynamics, live lifecycle handling
 and physical output remain outside this experiment. Reference generation is
 `uv run --no-project --with tzdata python tools/thermal_reference.py ../upstream/klipper`.
 
+`Candidate.Mechanics` is a small newtype alternative for coherent mechanical
+quantities, parameterized separately by dimension and scalar representation.
+Its current calculation units are millimetres and seconds. It provides explicit
+conversions and dimension-changing operations such as `squareSpeed` and
+`brakingBudget`; it has no `Num` instance for quantities. Dimensions have nominal
+roles. The Haskell tests invoke GHC on negative fixtures to verify that both
+mixed-dimension addition and cross-dimension `coerce` are rejected. Quantity
+construction assigns units; admissible physical ranges are separate checks.
+
+`Candidate.Braking` gives the exact nonnegative braking recurrence a normal
+form: a summary's squared-speed budget is capped by its squared-speed limit.
+The boundary constructor enforces the nonnegative domain. The test workload
+uses speed/acceleration scales from the pinned Ender 3 V2 configuration, and
+checks exact recurrence agreement and partitioning. The four counterexample
+queries in `research/proofs/braking-normal-form.smt2` returned `unsat` with
+Z3 5.3.3: normalization, composition denotation, canonical bounds and canonical
+associativity. Reproduce with `z3 research/proofs/braking-normal-form.smt2`.
+These are exact-arithmetic results, not floating-point, timing or full-planner
+equivalence. A physically scoped floating-point comparison remains open.
+
+Units-library research remains provisional. The inspected sources include
+[linear's affine interface](https://raw.githubusercontent.com/ekmett/linear/master/src/Linear/Affine.hs)
+and [metric operations](https://raw.githubusercontent.com/ekmett/linear/master/src/Linear/Metric.hs),
+[dimensional 1.6.2](https://hackage-content.haskell.org/package/dimensional),
+[units and its linear integration](https://raw.githubusercontent.com/goldfirere/units/master/units/README.md),
+[units-list](https://github.com/ashokkimmel/units-list),
+[simple-units](https://hackage-content.haskell.org/package/simple-units), and
+[uom-plugin](https://github.com/adamgundry/uom-plugin).
+No units library has been adopted or locally build-tested in this comparison.
+The newtype alternative is executable; package suitability still requires API,
+toolchain and domain review. Numerical tests outside plausible operating ranges
+serve invalid-input rejection, not engineering arguments for a representation.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

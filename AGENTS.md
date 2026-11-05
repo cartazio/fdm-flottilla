@@ -40,6 +40,14 @@ Carter's explicit architecture clarifications:
 - Improve factorization on our side. Respect domain complexity without
   preserving inherited coupling or awkward mechanisms. Design better semantic
   boundaries; upstream behavior is evidence for explicit compatibility choices.
+- Physical units must be coherent in the types and calculations. Compare small
+  newtype vocabularies with units libraries; a general dimensional framework is
+  not required merely because units matter. Edward Kmett's linear is suggested
+  design material, not an automatic dependency decision.
+- Numerical design arguments need credible physical operating ranges and a
+  consequential observation. Unrestricted floating-point counterexamples at
+  irrelevant magnitudes do not justify architecture or reject optimizations.
+  Keep defensive invalid-input tests distinct from engineering evidence.
 
 Every analogue of the internal data structures, algorithms, and APIs must receive
 Carter's explicit approval before it is finalized. Competing API designs and

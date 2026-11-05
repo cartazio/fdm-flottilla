@@ -10,6 +10,7 @@ category:        Hardware
 build-type:      Simple
 extra-doc-files: CHANGELOG.md README.md
 extra-source-files: examples/*.gcode tools/*.py pyproject.toml research/generated/*.txt
+                    research/proofs/*.smt2 tests/compile-fail/*.hs
 
 common warnings
     ghc-options: -Wall
@@ -48,6 +49,8 @@ library candidates
     import:           warnings
     hs-source-dirs:   experiments
     exposed-modules:  Candidate.Lookahead
+                      Candidate.Mechanics
+                      Candidate.Braking
                       Candidate.Composition
                       Candidate.Thermal.Types
                       Candidate.Thermal.Control
@@ -66,7 +69,7 @@ test-suite laws
     type:             exitcode-stdio-1.0
     hs-source-dirs:    tests
     main-is:          Main.hs
-    other-modules:    DiagnosticLaws CompositionLaws ThermalLaws
+    other-modules:    DiagnosticLaws CompositionLaws ThermalLaws MechanicsLaws
     build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates,
-                     functional-print-controller-fleetholm
+                     functional-print-controller-fleetholm, process >=1.6 && <1.7
     default-language: GHC2024

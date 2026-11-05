@@ -6,6 +6,7 @@ import Data.Maybe (mapMaybe)
 import DiagnosticLaws qualified
 import CompositionLaws qualified
 import ThermalLaws qualified
+import MechanicsLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -16,6 +17,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    MechanicsLaws.run
     ThermalLaws.run
     CompositionLaws.run
     DiagnosticLaws.run
@@ -49,6 +51,8 @@ main = do
     check "nonfinite terminal rejected" (L.packedBounds [] (0 / 0) == Left L.NonFinite)
     check "nonfinite cap rejected" (L.packedBounds [(1 / 0, 1)] 0 == Left L.NonFinite)
     check "negative packed budget rejected" (L.packedBounds [(2, -1)] 0 == Left L.Negative)
+    -- Defensive rejection only; this out-of-domain magnitude is not evidence
+    -- for choosing a physical representation or restricting optimizations.
     check "addition overflow rejected" (L.packedBounds [(1, 1.7e308)] 1.7e308 == Left L.Overflow)
     check "future constraint affects earlier move"
         (L.scanBounds (mapMaybe (uncurry L.mkLimit) [(100, 1), (100, 1)]) 0 == [2, 1, 0])
