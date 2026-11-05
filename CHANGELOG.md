@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore bounded wire integer/frame codecs and a separate typed stepper command
+  language. Preserve native/Python encoding differences, compare 237 scalar cases
+  and 960 native frames, and roundtrip compressed pulse times through bytes.
+  Dictionary negotiation, transport and scheduling policy remain separate.
+
 * Explore exact integer compression by feasible increment ranges per first
   interval, with latest-end and smallest-magnitude-increment choices. Preserve
   decoded timing bounds and request provenance; compare 7,200 native input pulses

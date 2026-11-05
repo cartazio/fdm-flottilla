@@ -1134,9 +1134,62 @@ Regenerate with `uv run --no-project --with tzdata python tools/compression_refe
 The command profile here deliberately excludes the upstream far-clock path and
 clock-reset/reanchoring protocol. Long idle gaps require that additional boundary;
 an unencodable interval is not a claim that the physical motion is impossible.
-Wire serialization, direction setup/hold, dynamic device epochs, online flush
+Direction setup/hold, dynamic device epochs, online flush
 policy and the floating/shaped trajectory adapters remain open. No compression
 API, timing allowance or run-selection policy is finalized.
+
+## Wire and stepper-command candidates
+
+`Candidate.Wire` separates scalar encoding from bounded frame parsing.
+`NativeBits` reproduces the native encoder's 32-bit bit-pattern interpretation;
+`PythonInteger` reproduces the Python encoder's logical signed/unsigned integer
+argument. These are observable alternatives: unsigned 4,294,967,295 occupies
+one byte in the native writer and five in the Python writer. Five-byte negative
+values also differ in sign extension. The decoder reads at most five groups,
+checks the signed/unsigned 32-bit union before conversion, accepts representable
+nonminimal encodings, and returns the untouched suffix. Its signed result is an
+Int32 interpretation of the bits. Python's signed parser can instead return an
+integer above Int32's maximum for a native five-byte negative encoding; the
+reference fixtures preserve that discrepancy. This bounded parser does not
+reproduce arbitrary native overflow on malformed wider integers.
+
+Opaque sequence and payload types enforce the four-bit sequence and 59-byte
+payload limits. Frames add length, destination, CRC and synchronization bytes.
+Parsing consumes one complete frame, retains trailing bytes, and accumulates
+independent destination, synchronization and checksum errors. Stream recovery,
+acknowledgements, retransmission and the timing of partial-input diagnostics are
+separate from this frame operation.
+
+`Candidate.StepperCommand` is an AST for consumed/emitted firmware commands:
+queue a validated progression, set direction, or reset a wire clock. Device tags
+and actuator/object tags are nominal. Command IDs are explicit inputs, since the
+actual IDs come from a device dictionary; supplying them does not certify that
+negotiation occurred. Decoding checks object identity and the selected command
+profile. Directions accept only zero/one, an explicit restriction relative to
+firmware's nonzero convention. Constructing a reset command does not establish
+that a reset is schedulable. Concatenation and frame payload checking are separate
+operations, so command encoding does not silently choose batching policy.
+
+The law suite checks 237 scalar observations from both actual upstream encoders
+and 960 native frames (all 16 sequences at all 60 payload lengths). It checks
+every proper prefix, every single-bit corruption of empty and maximum-sized
+frames at all sequences, malformed integer bounds, command/profile failures,
+and compression through command encoding and frame decoding back to pulse times.
+The native harness receives valid inputs only; malformed-input behavior is tested
+against the bounded Haskell parser, not the unchecked native scalar parser.
+
+Regenerate with `uv run --no-project --with tzdata python tools/wire_reference.py ../upstream/klipper C:/ghcup/ghc/9.14.1/mingw/bin/clang.exe`.
+The generator hashes its sources, compiler and executable, checks native C before
+compilation, and extracts the actual Python scalar classes and CRC function.
+Python is reference tooling; neither candidate library calls it.
+
+Long-gap scheduling remains open. The pinned native `stepcompress_flush_far` can emit
+a single wrapped interval while retaining full-width clock history; `add_move`
+sets a different requested clock for that case, and `serialqueue_send_batch`
+limits the delivery horizon to avoid 31-bit MCU comparison overflow. This is
+evidence against assuming that every long gap requires a reset. The current
+compression profile and these codec candidates do not yet model that scheduling
+contract, device discovery, or physical execution. All APIs remain provisional.
 
 ## Remaining review and work
 
