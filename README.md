@@ -1191,6 +1191,77 @@ evidence against assuming that every long gap requires a reset. The current
 compression profile and these codec candidates do not yet model that scheduling
 contract, device discovery, or physical execution. All APIs remain provisional.
 
+## Fixed-order delivery admission candidate
+
+`Candidate.Delivery` separates arrival constraints from resource use and command
+ordering. `Window device` is a closed interval of permitted device-arrival ticks;
+intersection combines constraints. `Horizon device` is a positive anticipation
+bound strictly smaller than half a 32-bit counter period. `beforeTarget` supplies
+the interval from target minus horizon through target. This resolves that integer
+comparison ambiguity, without asserting clock-estimation accuracy or transport
+latency. Times remain full-width typed integers until a wire boundary.
+
+A `Job device payload` carries its window, payload, and either `NoSlot` or
+`SlotUntil tick`. The latter must acquire a slot on arrival and releases it at
+the later of arrival and the declared tick. An immediately released allocation
+still needs a slot during command processing. This is a caller-supplied resource
+contract, not a fact inferred from the final pulse or an acknowledgement. In the
+pinned firmware, `stepper_load_next` frees queued move storage as it loads the
+active move, before that move finishes. These two milestones must stay separate.
+
+The pool is a nonempty counted multiset of slot availability ticks: its minimum
+and positive multiplicity are stored explicitly, with larger distinct times in
+a map. Allocation inspects the minimum and replaces one occurrence; equal times
+share one map entry. Construction requires a `NonEmpty` list, and all internal
+updates preserve cardinality. There is no sentinel time for resource ownership
+and no empty-pool exception path. The map has at most one entry per slot, and
+an update takes logarithmic time in the number of distinct availability ticks.
+
+`admit` retains the declared order. For a buffered job it chooses the maximum of
+the preceding arrival, the window's lower bound and the earliest slot availability.
+For `NoSlot` it omits the resource bound. Arrival beyond the window's upper bound
+returns the conflicting bounds and preceding arrival. `plan` composes this
+transition over a batch, returning a zero-based failing index when infeasible.
+Only a successful batch returns new state; the caller's original immutable state
+remains available. Chosen arrival times are a plan, not independently adjustable
+per-command jitter allowances. Reordering policies are an input to this operation.
+
+An independent occupancy account explains the transition. At any candidate tick
+after all preceding arrivals, unavailable slots are the initial availability times
+still in the future plus previous buffered jobs whose declared retention times
+are still in the future. A new allocation requires this count below capacity.
+Removing a slot already available cannot change that future count; inserting
+`max(arrival, retention)` contributes exactly the new job's future occupancy.
+The four integer queries in `research/proofs/delivery-admission.smt2` check these
+local facts and minimum-arrival bounds. They do not prove implementation refinement.
+
+The law suite exhaustively enumerates every feasible integer arrival vector in
+864 bounded cases, using an occupancy counter that assigns no slot identities and
+maintains no heap. Each admitted vector must be feasible and componentwise no
+later than every enumerated alternative. Infeasible cases must be rejected.
+Other checks cover window intersection, horizon boundaries across counter wrap,
+simultaneous acquire/release, batch splitting, capacity retention and payload
+order. A three-move example carries typed commands through admission and wire
+roundtrips; it explicitly assumes the initial device is idle.
+
+`tools/delivery_reference.py` extracts the actual pinned `heap_replace` and
+`steppersync_flush` function bodies. The C harness supplies minimal structural
+views and observes the batch boundary before serial transport's horizon clamp;
+it starts no native worker or device. Twenty-seven cases produce 204 commands
+across three lanes, capacities 1/2/4, flush horizons, nonallocating commands and
+a 400-second idle offset at 12 MHz. Native lane order and resource-release bounds
+are retained. The candidate admits 30 commands earlier in that corpus because
+`NoSlot` does not inherit the native pool delay. This is a semantic alternative,
+not a physical latency benchmark or a claim that every command may bypass its
+ordering constraints.
+
+Regenerate with `uv run --no-project --with tzdata python tools/delivery_reference.py ../upstream/klipper C:/ghcup/ghc/9.14.1/mingw/bin/clang.exe`.
+Clock uncertainty, byte transmission time, command batching, acknowledgements,
+retransmission, queue-order selection and online delivery remain open. In
+particular, the native `req_clock` is also used for priority; mapping it to a hard
+arrival deadline must be justified for each command family. This candidate's
+explicit windows and slot contracts remain subject to Carter's approval.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

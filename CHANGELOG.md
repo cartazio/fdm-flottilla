@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Separate fixed-order delivery admission into explicit arrival windows, slot
+  occupancy and a structurally nonempty availability pool. Check 864 exhaustive
+  schedules and 204 native synchronization commands; preserve earlier admission
+  of nonallocating commands as an explicit alternative to native coupling.
+
 * Explore bounded wire integer/frame codecs and a separate typed stepper command
   language. Preserve native/Python encoding differences, compare 237 scalar cases
   and 960 native frames, and roundtrip compressed pulse times through bytes.

@@ -25,6 +25,7 @@ import StepsLaws qualified
 import PulseLaws qualified
 import CompressionLaws qualified
 import WireLaws qualified
+import DeliveryLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -35,6 +36,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    DeliveryLaws.run
     WireLaws.run
     CompressionLaws.run
     PulseLaws.run
