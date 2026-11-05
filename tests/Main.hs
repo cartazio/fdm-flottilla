@@ -23,6 +23,7 @@ import ClockLaws qualified
 import ClockBoundsLaws qualified
 import StepsLaws qualified
 import PulseLaws qualified
+import CompressionLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -33,6 +34,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    CompressionLaws.run
     PulseLaws.run
     StepsLaws.run
     ClockBoundsLaws.run

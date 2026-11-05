@@ -996,9 +996,9 @@ phases, input shaping, or pressure advance. Their continuity, approximation and
 polynomial-degree contracts must be resolved at that boundary; pressure-advance
 smoothing cannot simply be treated as another quadratic phase. The pulse-selection
 and quantization candidates below expose the next boundaries; their integration
-with the complete upstream search/commit policy remains open. Step compression,
-direction setup/hold and the firmware command boundary remain open, as do the
-non-Cartesian actuator laws.
+with the complete upstream search/commit policy remains open. The compression
+candidate below covers arithmetic-progression runs; direction setup/hold and
+the firmware command boundary remain open, as do non-Cartesian actuator laws.
 
 `Candidate.Pulse` separates crossing quantization from pending-pulse selection.
 `quantize` takes an explicit floor, ceiling or nearest-with-ties-up rounding rule
@@ -1056,6 +1056,87 @@ reference processes. The experiment does not port nonzero-error compression,
 Klipper's search-dependent placement of commit calls, direction timing, live
 clock-rate changes, restart epochs, or hardware execution. All APIs remain
 provisional for Carter's review.
+
+`Candidate.Compression` explores the next compiler boundary: selected integer
+pulse times to arithmetic-progression command runs. A run with initial interval
+`I`, pulse count `n` and interval increment `A` denotes pulse `j` at
+`anchor + j*I + j*(j-1)*A/2`, for `j = 1..n`. The opaque, device-tagged `Run`
+validates 1..65,535 pulses, a signed 16-bit increment and every executed interval
+in 1..2^31-1 ticks. Checking the first and last intervals suffices for this linear
+interval sequence. Analysis uses unbounded integer arithmetic; it does not rely
+on overflow or silently narrow integers into wire fields. These are nominal
+scheduled times, not a simulation of firmware pulse-width adjustments.
+
+Timing allowances are an independent input to the search. `Window device`
+contains closed lower/upper tick bounds. The inspected host's one-sided policy
+is available as `earlyWindows`: a pulse may occur no later than requested and
+no earlier than the smaller of the configured error and half its preceding
+requested gap. The first gap uses the actual emitted anchor. A separate
+`fitPrefix` can consume explicitly constructed windows.
+
+The exact-search candidate retains integer lattice slices. For each admissible
+first interval `I`, the allowed increments form an integer interval. At pulse
+`j > 1`, with `T = j*(j-1)/2`, the timing constraint is:
+
+```text
+ceil((lower_j - anchor - j*I) / T) <= A
+A <= floor((upper_j - anchor - j*I) / T)
+```
+
+Intersect this with the previous increment range and the positive/bounded
+executed-interval constraints. Empty slices disappear. The first empty frontier
+ends the feasible prefix; later constraints cannot restore it. The initial
+frontier enumerates first intervals only within the first timing window, rather
+than enumerating every signed 16-bit increment. Its cost still grows with that
+window's width, and this is a reference algorithm without a hot-path performance
+claim. Input ordering is validated once; bounds for successive runs are built
+lazily rather than rescanning every remaining suffix.
+
+Two explicit choices select among equally long feasible runs:
+
+- `LatestEnd` maximizes the final emitted tick, then the first interval.
+- `SmallestIncrement` minimizes the increment's absolute magnitude, then maximizes
+  the final tick and first interval. Single-pulse runs use canonical increment zero.
+
+`compress` greedily takes longest feasible prefixes, splitting at direction
+changes and the command count limit. Each opaque `Chunk` retains its actual
+anchor, direction, run, original requests/payloads and timing bounds. Its emitted
+endpoint becomes the next anchor. Neither choice claims a globally minimum
+number of commands. Empty input produces no commands; invalid request ordering
+and an unencodable first interval are explicit errors.
+
+The law suite compares both searches with exhaustive enumeration in 486 small
+integer cases. It independently decodes runs by repeated interval addition,
+checks timing allowances from the original requests, verifies anchor composition
+and source provenance, and exercises a 65,536-pulse sequence that must split into
+65,535 and one. A connected example runs a quadratic actuator phase through
+crossing isolation, clock quantization, keep-all selection and compression while
+retaining all eight crossing payloads and exact pulse times.
+
+`tools/compression_oracle.c` invokes the actual pinned `compress_bisect_add` and
+`check_line` on supplied integer queues. It does not invoke clock conversion or
+pulse cancellation. The 45 scenarios contain 7,200 requests using 12/16/72 MHz
+clocks, 0/2/25 microsecond error limits, constant intervals, increasing/decreasing
+interval ramps, acceleration from rest at 1,000 mm/s^2 and 80 steps/mm, and small
+periodic tick perturbations. The two candidate searches and every native command
+are decoded and independently checked against timing bounds.
+
+Observed total run counts are 504 for the native heuristic, 504 for `LatestEnd`,
+and 491 for `SmallestIncrement`. At all 504 native suffix anchors, the exact
+search found the same maximum prefix length as the native heuristic; this corpus
+does not demonstrate a missed longer native prefix. Choosing different emitted
+endpoints changes later anchors, so equal local prefix lengths do not imply
+equal whole-stream command counts. Individual differing scenario identifiers
+are retained in the law-test output. These observations select neither the final
+tie policy nor a performance winner.
+
+Regenerate with `uv run --no-project --with tzdata python tools/compression_reference.py ../upstream/klipper C:/ghcup/ghc/9.14.1/mingw/bin/clang.exe`.
+The command profile here deliberately excludes the upstream far-clock path and
+clock-reset/reanchoring protocol. Long idle gaps require that additional boundary;
+an unencodable interval is not a claim that the physical motion is impossible.
+Wire serialization, direction setup/hold, dynamic device epochs, online flush
+policy and the floating/shaped trajectory adapters remain open. No compression
+API, timing allowance or run-selection policy is finalized.
 
 ## Remaining review and work
 

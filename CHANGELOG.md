@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore exact integer compression by feasible increment ranges per first
+  interval, with latest-end and smallest-magnitude-increment choices. Preserve
+  decoded timing bounds and request provenance; compare 7,200 native input pulses
+  and connect actuator crossings through quantization and selection into runs.
+
 * Separate certified crossing quantization from explicit pulse-selection policies.
   Compare keep-all with pending opposite-pair cancellation, preserve cancellation
   provenance and commitment boundaries, and verify 2,916 native state transitions.
