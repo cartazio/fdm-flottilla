@@ -755,6 +755,69 @@ Library builds and tests have no such warning suppression. Kernel APIs, numeric
 representation, online queue ownership, live configuration changes, preset
 synthesis and step generation remain open.
 
+`Candidate.History` makes trajectory publication, consumer progress and retention
+separate operations. An opaque `PrintTime` wraps a coherent time quantity; it is
+neither a host monotonic clock reading nor an MCU tick. Positive-duration payloads
+are published into contiguous half-open intervals. The publisher chooses the
+initial print coordinate and supplies every piece, including any stationary
+exterior support. Closing publication forbids further appends and supplies no
+implicit extrapolation or infinite timestamp sentinel.
+
+A registered consumer has fixed nonnegative past/future requirements `(p,f)` and
+an output cursor `c`. Reading output `[c,t)` requires input `[c-p,t+f)`. The request
+must lie within retained, published input; a successful read does not advance
+progress. `completeThrough` is the caller's report that the output prefix has
+been completed. It validates monotonicity and availability, but performs no IO
+and establishes no fact about device transmission, acknowledgement or physical
+execution. Failed work can retry its read against the unchanged immutable state.
+
+Readiness has three explicit cases: `ReadyThrough t`, `AwaitPublication`, and
+`Exhausted`. The last means a closed publisher cannot supply another positive
+output interval with this consumer's fixed support. It is not job completion.
+The ready frontier is `publishedUntil - f`, so a noncausal transform cannot turn
+unpublished future motion into an available read.
+
+The retention boundary is `min_i (cursor_i - past_i)`, bounded by publication's
+end. `reclaim` removes only complete pieces ending at or before that boundary;
+it preserves the entire piece crossing it. Thus every remaining consumer's next
+input interval is still present, provided that consumer's future has been
+published. An inspection/history consumer can retain older data through the same
+contract. With no consumers all published pieces are reclaimable; intended
+readers must be registered first. Retiring a reader releases its retention claim
+and does not cancel submitted motion. New readers cannot resurrect reclaimed
+history. Old immutable states and returned batches can still retain payloads
+under Haskell GC; this is a reference-lifetime model, not measured heap behavior.
+
+The independent test model places integer-labelled pieces in 10 ms intervals and
+enumerates all publication, fast-reader completion, slow-reader completion and
+reclamation sequences through depth six: 5,460 checked transitions. It compares
+read contents, reclaimable payloads, publication boundaries and consumer progress
+against its own discrete state. Other checks cover accumulated invalid support,
+late and duplicate subscribers, cursor regression, empty reads, closure and
+reader retirement. An external-client check exposed that hiding a constructor
+while exporting its record labels still permitted invalid record updates.
+The candidate now exports ordinary accessor functions instead. GHC compile-fail
+checks reject both negative-support forgery and fabricated publication progress.
+
+A second test publishes a 2.5 mm accelerate/cruise/decelerate trajectory in 10 ms
+pieces, with explicit stationary padding. An asymmetric input shaper begins
+before nominal motion and retains its output tail. All 68 sampled streamed
+positions equal the exact whole-trajectory denotation while 17 input pieces are
+reclaimed during the run. This exercises the actual `InputShaper` candidate
+against windows furnished by the history candidate; it is not a mock read count.
+
+The source review motivating this boundary includes pinned
+`extras/motion_queuing.py`, `chelper/trapq.c` and `chelper/itersolve.c`. Upstream
+uses a shared maximum scan delay for active-queue retention and separately expires
+diagnostic history. This candidate is a semantic alternative, not a behavioral
+port of those queues or an implementation of their stepcompress flush policy.
+Its read intervals exclude their right endpoint; algorithms that sample a flush
+endpoint need an explicit endpoint contract in their adapter. Consumer support
+is fixed for its registration. Live configuration transitions, mutable/C buffer
+ownership, asynchronous workers, host/device clocks, step generation and motion
+cancellation remain open. The finite compiler and CLI have not been wired to a
+device runtime, and none of these APIs is finalized.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

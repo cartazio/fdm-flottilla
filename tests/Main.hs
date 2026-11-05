@@ -17,6 +17,7 @@ import CompileLaws qualified
 import MachineLaws qualified
 import PressureLaws qualified
 import ShaperLaws qualified
+import HistoryLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -27,6 +28,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    HistoryLaws.run
     ShaperLaws.run
     PressureLaws.run
     MachineLaws.run

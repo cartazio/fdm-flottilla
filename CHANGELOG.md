@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore a trajectory-history contract with typed print times, explicit
+  per-consumer support and completion, publication readiness, and whole-piece
+  reclamation. Check 5,460 interleaved transitions against an independent oracle
+  and stream exact input shaping while reclaiming old trajectory pieces.
+
 * Explore centered finite input-shaping kernels with exact convolution composition,
   explicit past/future support and Cartesian-before-actuator ordering. Compare
   11,970 native Cartesian/CoreXY positions and 1,260 support values, including
