@@ -48,12 +48,14 @@ library candidates
     import:           warnings
     hs-source-dirs:   experiments
     exposed-modules:  Candidate.Lookahead
+                      Candidate.Composition
                       Candidate.Diagnostic
                       Candidate.Command
                       Candidate.Transactional
                       Candidate.Retaining
     build-depends:    base >=4.22 && <4.23, array >=0.5 && <0.6,
-                      transformers >=0.6 && <0.7, containers >=0.8 && <0.9
+                      transformers >=0.6 && <0.7, containers >=0.8 && <0.9,
+                      functional-print-controller-fleetholm
     default-language: GHC2024
 
 test-suite laws
@@ -61,6 +63,7 @@ test-suite laws
     type:             exitcode-stdio-1.0
     hs-source-dirs:    tests
     main-is:          Main.hs
-    other-modules:    DiagnosticLaws
-    build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates
+    other-modules:    DiagnosticLaws CompositionLaws
+    build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates,
+                     functional-print-controller-fleetholm
     default-language: GHC2024

@@ -141,6 +141,17 @@ from the working frontend. The look-ahead experiment covers only the scalar
 backward braking-bound recurrence, not Klipper's full planning algorithm.
 Its 22,143 path/terminal cases are bounded exhaustive tests, not a universal proof.
 
+`Candidate.Composition` adds two experimental frontend interfaces: returning a
+complete IR fragment, or emitting through an opaque `Compile` implementation
+monad with a separate `Frontend state` newtype for local state. A relative-path
+input frontend exercises both, interleaved with native movement. The compiler
+owns the cursor at this experiment's interpretation stage and derives it from
+emitted motion; frontend-local feed state is passed and returned separately.
+The tests compare outputs, state, warnings, source partitioning and failure
+boundaries. This experiment does not change the working G-code implementation,
+choose a complete coordinate model, or submit output to a runtime. Its source
+comments explain the competing interfaces and their costs for review.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

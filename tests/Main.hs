@@ -4,6 +4,7 @@ import Candidate.Lookahead qualified as L
 import Control.Monad (forM_, unless)
 import Data.Maybe (mapMaybe)
 import DiagnosticLaws qualified
+import CompositionLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -14,6 +15,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    CompositionLaws.run
     DiagnosticLaws.run
     let alphabet :: [(Rational, Rational)]
         alphabet = [(cap, budget) | cap <- [0, 2, 5], budget <- [0, 1, 3]]

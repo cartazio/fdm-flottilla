@@ -15,3 +15,5 @@ Author: Carter Schonwald
 * Keep saved modal records separate from the frontend's named-state environment.
 * Expand upstream differential checks to 305 sequences and expose frontend homing offsets.
 * Record the distinction between frontend/backend compatibility surfaces and internals.
+* Compare fragment-returning and monadic-emission frontend interfaces in a separate
+  composition experiment, with local-state, cursor and failure-boundary witnesses.
