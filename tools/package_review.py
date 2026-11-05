@@ -34,7 +34,7 @@ def main() -> None:
         raise SystemExit("Built executable is outside this checkout's build directory")
     entries.append(("outputs/fleetholm.exe", executable.read_bytes()))
     for log in sorted((root / "dist-newstyle").glob("**/test/*.log")):
-        entries.append(("outputs/test-logs/" + log.name, log.read_bytes()))
+        entries.append(("outputs/test-logs/" + log.parent.parent.name + "/" + log.name, log.read_bytes()))
     names = [name for name, _ in entries]
     if len(names) != len(set(names)):
         raise SystemExit("Archive member name collision")
