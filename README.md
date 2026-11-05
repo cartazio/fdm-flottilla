@@ -1324,10 +1324,77 @@ evidence that an actual operating system/transport has bounded latency.
 This operation is a conditional single-command analysis. Applying it separately
 to the original windows of a `Delivery.plan` batch does not establish buffer
 safety: that plan selected exact ordered arrivals, while independent send
-uncertainty can change their realized times. Joint buffer reservations, FIFO
-transport behavior, packet service time and acknowledgement/retransmission state
-still need a shared runtime contract. All APIs and interpretations remain
-provisional; no device traffic is emitted.
+uncertainty can change their realized times. The transmission candidate below
+provides explicit joint planning contracts for reservations, ordering and link
+service. Actual acknowledgement/retransmission behavior and live transport remain
+open. All APIs and interpretations remain provisional; no device traffic is emitted.
+
+## Joint transmission and buffer planning
+
+`Candidate.Transmission` combines a clock envelope, device arrival constraints,
+slot retention, link service and remaining latency. The pure state retains its
+clock assumptions, link availability, preceding arrival bounds and a nonempty
+pool of latest slot-release times in host coordinates. The same internal counted
+multiset now implements `Delivery`'s device-tick pool, preserving that public
+candidate API and its previous tests. Time domains remain distinct in the types.
+
+A `Transfer` contains one delivery job, a nonnegative deterministic `Service`,
+and latency after that service. Service is represented as an opaque point latency,
+so total latency composes through the existing monoid without an unreachable
+validation-error branch. The next transfer cannot start before the current link
+service ends. `uart8N1Service` computes the service of a complete encoded frame,
+including header, CRC and synchronization, at ten serial bits per byte. This is
+explicitly a UART wire model; driver queues, USB/CAN behavior and retries are not
+implied by a frame's byte length.
+
+Two ordering contracts remain separate candidates:
+
+- `SeparatedArrivals` requires the next earliest arrival to be no earlier than
+  the preceding latest arrival. It establishes order for every combination of
+  delays within the supplied bounds, without relying on FIFO delivery.
+- `FIFOChannel` assumes the channel processes commands in issued order. Arrival
+  intervals may overlap. The next latest arrival must reach the preceding earliest
+  arrival, which supplies a causal lower bound on send time. The planner delays
+  a send to meet that bound, then reports a conflict if the deadline excludes it.
+  It never obtains an ordering guarantee from an empty set of possible traces.
+
+For a slot-consuming job, the planner chooses the earliest available reserved
+slot and constrains arrival to follow that slot's latest release. Under FIFO,
+a preceding guaranteed arrival lower bound can already discharge this condition.
+The replacement slot release is the maximum of the job's latest arrival and the
+latest clock-envelope inverse of its declared retention tick. This accommodates
+immediate acquire/release while preserving transient capacity. `NoSlot` imposes
+no pool constraint. Reservations deliberately discard some correlations, so a
+rejection is not a proof that every schedule under a richer model is infeasible.
+
+The chosen send is the earliest allowed by target, link, ordering and resource
+constraints. Scheduled results retain their transfer, send time and arrival
+enclosure. `availableAfter` adds host availability without discarding reservations.
+Batch failure returns the zero-based failing index and conflicting send bounds;
+only successful batches return new state. These are planned sends, not evidence
+that the operating system or a device performed them.
+
+Tests examine 512 three-command cases across both ordering contracts, both target
+interpretations and capacities one/two. For admitted cases they enumerate delay
+endpoints and midpoints and three concrete clock rates, retain only FIFO-consistent
+traces for that contract, and independently count live buffer occupancy. They
+also check target membership, link exclusion, enclosure containment, payload order
+and equality under batch splitting. Separate cases cover initially occupied slots,
+invalid service/rate inputs, contradictory FIFO deadlines and conflicts resolved
+by a later send. These are finite executable checks, not an optimality claim.
+
+A concrete bake-off uses an eight-byte 8N1 frame at 250 kbit/s: service is exactly
+320 microseconds in the declared wire model. With 0..1 ms additional delay and
+otherwise unconstraining jobs, the second send is at 1 ms for separated arrivals
+and at 320 microseconds for FIFO. The distinction comes from the ordering contract,
+not a benchmark or an assumed property of every transport.
+
+Four local real-arithmetic obligations in `research/proofs/transmission-bounds.smt2`
+check separated order, nonempty FIFO continuation bounds, conservative slot-release
+reuse and the FIFO resource-bound implication. They do not establish implementation
+refinement or measured latency. Packet aggregation, multiple commands' simultaneous
+buffer demands, acknowledgement windows, retransmission, adaptive clock updates
+and a live transport adapter remain open. No ordering contract or API is finalized.
 
 ## Remaining review and work
 

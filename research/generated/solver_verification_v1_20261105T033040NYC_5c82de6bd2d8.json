@@ -1,0 +1,16 @@
+{
+  "author": "Carter Schonwald",
+  "base_commit": "c2ea1d5e409cdae7651bb3658000c01d9bdd01c1",
+  "solver": "C:\\Users\\carte\\AppData\\Local\\uv\\cache\\archive-v0\\JHxyZk2GyFU0ab3R\\bin\\z3.exe",
+  "version": "Z3 version 5.3.3 - 64 bit - build hashcode 430d19e697e2ec9bad79ff210d41b4a7a5fcfa3e",
+  "solver_sha3_256": "42c25d1fa4c6aeb5592601e8e4ce9aa0608e993bce3eb722209de622560746ce",
+  "query": "research\\proofs\\transmission-bounds.smt2",
+  "query_sha3_256": "f3ba616012641155aeaa6141f6c29914f6537a334664ba91ed1fa5f5ac34fb21",
+  "verifier_sha3_256": "89ef0176e19f7a4d0eddd48ab1f641a49a298d5869b73268a8d9f2bb9c75adb0",
+  "expected_unsat_count": 4,
+  "returncode": 0,
+  "stdout": "unsat\nunsat\nunsat\nunsat\n",
+  "stderr": "",
+  "passed": true,
+  "scope": "the supplied SMT queries; no claim of implementation refinement or floating-point equivalence"
+}

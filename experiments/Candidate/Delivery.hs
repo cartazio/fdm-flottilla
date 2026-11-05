@@ -9,8 +9,8 @@ module Candidate.Delivery
     ) where
 
 import Candidate.Clock qualified as C
+import Candidate.Internal.SlotPool qualified as P
 import Data.List.NonEmpty (NonEmpty (..))
-import Data.Map.Strict qualified as M
 
 type role Window nominal
 data Window device = Window !(C.Tick device) !(C.Tick device) deriving (Eq, Show)
@@ -65,26 +65,13 @@ payload (Job _ _ a) = a
 -- A nonempty counted multiset of slot availability times; equal times need
 -- one map entry. No sentinel clock value doubles as a resource-use flag.
 type role Pool nominal
-data Pool device = Pool !(C.Tick device) !Int !(M.Map (C.Tick device) Int) deriving (Eq, Show)
+newtype Pool device = Pool (P.Pool (C.Tick device)) deriving (Eq, Show)
 
 pool :: NonEmpty (C.Tick device) -> Pool device
-pool (t :| ts) = foldl' (flip insertSlot) (Pool t 1 M.empty) ts
-
-insertSlot :: C.Tick device -> Pool device -> Pool device
-insertSlot t (Pool first count rest)
-    | t < first = Pool t 1 (M.insert first count rest)
-    | t == first = Pool first (count+1) rest
-    | otherwise = Pool first count (M.insertWith (+) t 1 rest)
-
-replaceFirst :: C.Tick device -> Pool device -> Pool device
-replaceFirst t (Pool first count rest)
-    | count > 1 = insertSlot t (Pool first (count-1) rest)
-    | otherwise = case M.minViewWithKey rest of
-        Nothing -> Pool t 1 M.empty
-        Just ((next,n),remaining) -> insertSlot t (Pool next n remaining)
+pool = Pool . P.pool
 
 availability :: Pool device -> [(C.Tick device,Int)]
-availability (Pool first count rest) = (first,count) : M.toAscList rest
+availability (Pool p) = P.availability p
 
 type role State nominal
 data State device = State !(C.Tick device) !(Pool device) deriving (Eq, Show)
@@ -116,14 +103,14 @@ data Conflict device = Conflict
 -- Failure leaves the caller's immutable state unchanged. These chosen arrival
 -- times are a plan, not independent jitter allowances or evidence of delivery.
 admit :: State device -> Job device a -> Either (Conflict device) (Admission device a,State device)
-admit (State previous oldPool@(Pool first _ _)) j
+admit (State previous oldPool@(Pool slots)) j
     | arrival > latest (requested j) = Left (Conflict arrival (latest (requested j)) previous free)
     | otherwise = Right (Admission j arrival free,State arrival updated)
   where
-    free = case occupancy j of NoSlot -> Nothing; SlotUntil _ -> Just first
+    free = case occupancy j of NoSlot -> Nothing; SlotUntil _ -> Just (P.nextAvailable slots)
     arrival = maximum (previous : earliest (requested j) : maybe [] pure free)
     updated = case occupancy j of
-        SlotUntil release -> replaceFirst (max arrival release) oldPool
+        SlotUntil release -> Pool (P.replaceEarliest (max arrival release) slots)
         NoSlot -> oldPool
 
 -- Dependent failures stop at the first infeasible command. Index is zero-based.

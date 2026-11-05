@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Compose clock/latency dispatch with link service and conservative slot
+  reservations. Compare separated-arrival and FIFO-channel contracts, check
+  ordered uncertain realizations, and share the nonempty slot pool with delivery
+  admission. Include a framed UART serialization model and FIFO conflict recovery.
+
 * Explore robust host-send windows by inverting correlated clock envelopes and
   quantified latency bounds. Distinguish continuous coordinates from half-open
   counter cells; check 864 dispatch cases, 495 inverse projections and three
