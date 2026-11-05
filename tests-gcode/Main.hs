@@ -5,6 +5,7 @@ import Control.Monad (unless)
 import Data.Text (Text)
 import Data.Void (Void)
 import Extended qualified
+import Prepared qualified
 import Fleetholm.Diagnostic
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.IR qualified as IR
@@ -26,6 +27,7 @@ targets (IR.Program nodes) =
 
 main :: IO ()
 main = do
+    Prepared.run
     Extended.run
     (moves, _) <- script "g1x10y20f600 ; comment\nG91\nG1X-2E1\nG90\nG1X0E2"
     check "compact syntax, case, modal motion, feed conversion"

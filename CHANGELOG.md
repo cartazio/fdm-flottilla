@@ -25,3 +25,7 @@ Author: Carter Schonwald
   algebra; check dimension separation with GHC and exact laws with Z3.
 * Record physical-envelope requirements and units-library alternatives without
   selecting a dependency or claiming floating-point equivalence.
+* Factor G-code decoding from modal execution and expose a provisional opaque
+  prepared-block API. Accumulate independent whole-block diagnostics during
+  preparation while retaining execution-time state obligations and the existing
+  incremental interpreter's failure behavior.

@@ -43,6 +43,32 @@ containing either errors or `(Program Void, Session)`. The computation is pure.
 Applications can retain sessions between calls and consume IR without the CLI.
 `parseBlock` makes G-code syntax available independently of interpretation.
 
+An additional provisional boundary separates state-independent preparation from
+modal execution:
+
+```haskell
+prepareBlock      :: Block -> Report PreparedBlock
+interpretPrepared :: PreparedBlock -> GCode (Program Void)
+```
+
+`PreparedBlock` is opaque. Preparation decodes supported command forms and checks
+their independently meaningful parameters across the whole block, accumulating
+errors and warnings. Conditional fields retain dialect semantics: for example,
+`MOVE=0` does not require a meaningful `MOVE_SPEED`. Preparation does not resolve
+relative coordinates, modal feed, saved-state names or arithmetic involving the
+entry session. A prepared block may be reused with different sessions; it captures
+no session. Execution retains the same tentative-state contract as other `GCode`
+computations, and prepared fragments compose through that implementation monad.
+
+Warnings belong to the preparation report and are not replayed by execution.
+Clients retain that report separately from reports for each execution, including
+failed executions. Parsing diagnostics likewise belong to `parseBlock`'s report.
+This staged API deliberately permits different diagnostic timing: it can report a
+bad parameter in a later command even when an earlier command would fail on a
+missing saved state. Existing `interpretBlock` decodes and executes one command at
+a time, stopping at the first failed command; it has not been switched to eager
+whole-block preparation. The CLI continues to use incremental interpretation.
+
 The named `GCode` newtype hides a strict state/error/warning implementation.
 A failed `run` returns warnings and errors but no tentative session or emitted
 IR. Run per command to accept commands incrementally, or per block to expand a
