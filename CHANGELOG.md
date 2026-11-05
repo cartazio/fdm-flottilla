@@ -17,3 +17,7 @@ Author: Carter Schonwald
 * Record the distinction between frontend/backend compatibility surfaces and internals.
 * Compare fragment-returning and monadic-emission frontend interfaces in a separate
   composition experiment, with local-state, cursor and failure-boundary witnesses.
+* Factor a thermal candidate into control demand, time-stamped authorization and
+  output scheduling; keep normalized gains and explicit initialization in the core.
+* Compare upstream coalescing with an explicit zero-on-inhibition policy using
+  Haskell witnesses and archived upstream thermal traces.

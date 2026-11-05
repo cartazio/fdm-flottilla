@@ -5,6 +5,7 @@ import Control.Monad (forM_, unless)
 import Data.Maybe (mapMaybe)
 import DiagnosticLaws qualified
 import CompositionLaws qualified
+import ThermalLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -15,6 +16,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    ThermalLaws.run
     CompositionLaws.run
     DiagnosticLaws.run
     let alphabet :: [(Rational, Rational)]

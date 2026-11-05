@@ -152,6 +152,36 @@ boundaries. This experiment does not change the working G-code implementation,
 choose a complete coordinate model, or submit output to a runtime. Its source
 comments explain the competing interfaces and their costs for review.
 
+The private thermal experiment separates three meanings: sampled control-law
+demand, authorization at the observation time, and output scheduling. PID gains
+are normalized in `Candidate.Thermal.Control`; the `/255` Klipper convention is
+in the fixture adapter. PID initialization takes an explicit sample. Relay
+hysteresis is a separate pure kernel. Independent parameter errors accumulate.
+
+`Candidate.Thermal.Output` retains inhibition as an explicit authorization
+result, stamped with the time at which it was checked. Scheduling consumes that
+result rather than accepting a second, potentially mismatched observation time.
+Two policies remain available: `CoalesceInhibited` reproduces the inspected
+upstream suppression behavior; `EmitInhibited` emits a zero transition when
+authorization is withdrawn and the previous output is nonzero, even when the
+change is below the ordinary suppression threshold. It uses the configured
+output delay; it does not claim instantaneous physical actuation.
+
+The Haskell tests consume an archived fixture captured from actual upstream PID,
+relay and PWM-gate methods: 53 sequences, 3,887 observations. They compare power
+demand, derivative/integral state, relay state and scheduled output decisions,
+with relative/absolute numeric tolerance `1e-12` and exact suppression decisions.
+Separate examples distinguish the two inhibition policies. Python is used only
+to regenerate upstream reference data; the Haskell test run reads the archived
+text fixture and does not invoke Python.
+
+The thermal candidate rejects non-increasing PID sample times, nonfinite
+arithmetic and invalid parameter domains explicitly. These are proposed policies,
+not claims of upstream failure compatibility. Sensor conversion, temperature
+display smoothing, heater verification, plant dynamics, live lifecycle handling
+and physical output remain outside this experiment. Reference generation is
+`uv run --no-project --with tzdata python tools/thermal_reference.py ../upstream/klipper`.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

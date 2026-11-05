@@ -37,6 +37,9 @@ Carter's explicit architecture clarifications:
   are compatibility surfaces. They provide requirements where compatibility is
   selected, but do not dictate internal IR, analyses, algorithms or runtime
   ontology. Make boundary requirements versus inherited machinery explicit.
+- Improve factorization on our side. Respect domain complexity without
+  preserving inherited coupling or awkward mechanisms. Design better semantic
+  boundaries; upstream behavior is evidence for explicit compatibility choices.
 
 Every analogue of the internal data structures, algorithms, and APIs must receive
 Carter's explicit approval before it is finalized. Competing API designs and
