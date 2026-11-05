@@ -9,12 +9,12 @@ module Fleetholm.Reference.HeadKinematics
 
 import Fleetholm.Mechanics
 import Fleetholm.Reference.Frame (Angle, radians, inRadians)
+import Fleetholm.Reference.Differentiation (Jet (..))
+import Fleetholm.Reference.TimeLaw (ProgressRate, perSecond, ProgressAcceleration, perSecondSquared)
+import Fleetholm.Reference.TimeLaw qualified as Time
 import Fleetholm.Vector (Vector3 (..))
 
 type LengthQ = Quantity Length Double
--- The scalar parameter s is dimensionless. These are actual derivatives,
--- not Taylor coefficients divided by factorials, and not time derivatives.
-data Jet a = Jet { value :: !a, first :: !a, second :: !a } deriving (Eq, Show, Functor)
 data Configuration = Configuration
     { slides :: !(Vector3 LengthQ), rotary :: !(Vector3 (Angle Double)) } deriving (Eq, Show)
 data Method = ClosedForm | JointComposition deriving (Eq, Show)
@@ -80,14 +80,8 @@ compensate :: Method -> LengthQ -> Jet (Vector3 LengthQ) -> Jet (Vector3 (Angle 
 compensate method tool tip angles = zipJ Configuration
     (zipJ (zipV difference) tip (offset method tool angles)) angles
 
-newtype ProgressRate = ProgressRate Double deriving (Eq, Show)
-newtype ProgressAcceleration = ProgressAcceleration Double deriving (Eq, Show)
 newtype AngularSpeed = AngularSpeed Double deriving (Eq, Show)
 newtype AngularAcceleration = AngularAcceleration Double deriving (Eq, Show)
-perSecond :: Double -> ProgressRate
-perSecond = ProgressRate
-perSecondSquared :: Double -> ProgressAcceleration
-perSecondSquared = ProgressAcceleration
 inRadiansPerSecond :: AngularSpeed -> Double
 inRadiansPerSecond (AngularSpeed x) = x
 inRadiansPerSecondSquared :: AngularAcceleration -> Double
@@ -103,9 +97,12 @@ data Motion = Motion
 -- Chain rule for q(s(t)). Keeping the curvature term is essential even when
 -- the time law has constant speed: q''(s) sdot^2 + q'(s) sddot.
 retime :: ProgressRate -> ProgressAcceleration -> Jet Configuration -> Motion
-retime (ProgressRate speed) (ProgressAcceleration acceleration) (Jet q dq ddq) = Motion q
-    (millimetresPerSecond . (*speed) . inMillimetres <$> slides dq)
+retime rate accelerationRate (Jet q dq ddq) = Motion q
+    (Time.lengthRate rate <$> slides dq)
     (AngularSpeed . (*speed) . inRadians <$> rotary dq)
-    (zipV (\u v -> millimetresPerSecondSquared (chain (inMillimetres u) (inMillimetres v))) (slides dq) (slides ddq))
+    (zipV (Time.lengthAcceleration rate accelerationRate) (slides dq) (slides ddq))
     (zipV (\u v -> AngularAcceleration (chain (inRadians u) (inRadians v))) (rotary dq) (rotary ddq))
-  where chain u v = u*acceleration + v*speed*speed
+  where
+    speed = Time.inPerSecond rate
+    acceleration = Time.inPerSecondSquared accelerationRate
+    chain u v = u*acceleration + v*speed*speed

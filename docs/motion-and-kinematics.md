@@ -96,7 +96,9 @@ The explicit implementation propagates second derivatives through products and
 sine/cosine using the product and chain rules: it is a small second-order forward
 AD implementation. Finite differences are an independent test observation.
 
-`Fleetholm.Reference.HeadFunction` supplies two AD interpretations. Its geometry
+`Fleetholm.Reference.HeadFunction` supplies the value-only geometry and thin
+adapters for two AD interpretations. The numerical interpreters now live in
+`Fleetholm.Reference.Differentiation`, independently of the machine model. Geometry
 contains only ordinary rotations and translations, polymorphic in the scalar.
 It can therefore evaluate with `Double`, or with the scalar algebra supplied by
 [`ad`][ad]. Length quantities and angle wrappers remain present in the geometry;
@@ -242,12 +244,59 @@ observer with a progress-dependent translation and noncommuting rotations.
 Relative position and its first two derivatives agree before and after that
 change: the cancellation \((GW)^{-1}(GT)=W^{-1}T\) survives differentiation.
 
-These are parameter derivatives. The time-law chain rule above is still needed
-to obtain physical velocity and acceleration. The AD adapter currently returns
-the three coordinate quantities and does not retain a frame label on its output
-jet. A public path interface must preserve the distinction between the point
-and its derivative vectors; scalar-polymorphic frame composition alone does not
-settle that API.
+## A point path retains its frame through differentiation and retiming
+
+These are parameter derivatives. `Fleetholm.Reference.PointPath` now proposes a
+boundary that distinguishes the point value from its derivative vectors:
+
+```haskell
+data Sample frame = Sample
+    { pointValue       :: Point frame Double
+    , firstDerivative  :: Vector frame Length Double
+    , secondDerivative :: Vector frame Length Double
+    }
+
+data Motion frame = Motion
+    { position     :: Point frame Double
+    , velocity     :: Vector frame Speed Double
+    , acceleration :: Vector frame Acceleration Double
+    }
+```
+
+`sample` consumes a scalar-polymorphic point path and a dimensionless progress
+value. The numerical AD layer temporarily operates on scalar coordinates; the
+adapter restores the same frame label and the appropriate point/vector roles.
+`retime` takes a sample, a progress rate in inverse seconds, and a progress
+acceleration in inverse seconds squared. It applies the chain rule without
+changing the coordinate frame. Both rate types are newtypes, shared with the
+head witness through `Fleetholm.Reference.TimeLaw`.
+
+For the moving-frame sample above, take \(\dot s=0.5\;\mathrm{s}^{-1}\) and
+\(\ddot s=0.2\;\mathrm{s}^{-2}\). Then
+
+\[
+\dot p=(-7.5,-20,0)\ \mathrm{mm/s},\qquad
+\ddot p=(-8.5,-8.5,2)\ \mathrm{mm/s^2}.
+\]
+
+The test checks these values and independently differentiates the composition
+with \(s=0.5\tau+0.1\tau^2\), where \(\tau=t/(1\ \mathrm{s})\). Both AD
+modes pass. It also checks zero progress rate with nonzero acceleration and
+reversed progress: velocity reverses sign, while the curvature contribution
+depends on the square of the rate. These local operations do not certify that
+a whole time law satisfies a machine's bounds.
+
+GHC compilation probes reject coercing either result into another frame,
+returning a derivative as a point, returning velocity as acceleration, and
+passing a linear speed where a progress rate is required. Each probe has a
+compiling positive control. The types do not prove smoothness or the accuracy
+of a physical model; they preserve the distinctions the calculation needs.
+
+This candidate is a Cartesian point-path interface. A rigid-pose path also
+needs orientation and angular motion, with an explicit choice of tangent
+representation. The local `Jet Configuration` witness remains a coordinate
+calculation, not a selected general configuration-space interface. None of
+these reference APIs is finalized.
 
 ## Measuring the derivative interpretation
 

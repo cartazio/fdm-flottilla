@@ -53,8 +53,20 @@ run = do
         (status,_,diagnostic) <- probe ["-D" ++ mode]
         check ("GHC rejects " ++ mode ++ ": " ++ diagnostic)
             (status /= ExitSuccess && "Couldn't match" `isInfixOf` diagnostic)
+    (pathControl,_,pathErrors) <- pointProbe []
+    check ("typed point-path positive control: " ++ pathErrors) (pathControl == ExitSuccess)
+    forM_ ["SAMPLE_FRAME","MOTION_FRAME","DERIVATIVE_POINT","VELOCITY_ACCELERATION","SPEED_PROGRESS"] $ \mode -> do
+        (status,_,diagnostic) <- pointProbe ["-D" ++ mode]
+        check ("GHC rejects " ++ mode ++ ": " ++ diagnostic)
+            (status /= ExitSuccess && "Couldn't match" `isInfixOf` diagnostic)
     putStrLn "frames: relative tool/work composition, inverse, vector action and three rejected type errors passed"
+    putStrLn "point paths: GHC rejects frame coercions, point/derivative confusion and incompatible rate units"
   where
     probe flags = readProcessWithExitCode "ghc"
         (["-v0","-fno-code","-XGHC2024","-isrc/core","-ireference"] ++ flags
             ++ ["test/compile-fail/FrameProbe.hs"]) ""
+    -- The AD dependency lives in Cabal's package environment, not the global
+    -- GHC package database. Compile the actual sources with that environment.
+    pointProbe flags = readProcessWithExitCode "cabal"
+        (["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024","-isrc/core","-ireference","-package","ad"]
+            ++ flags ++ ["test/compile-fail/PointPathProbe.hs"]) ""

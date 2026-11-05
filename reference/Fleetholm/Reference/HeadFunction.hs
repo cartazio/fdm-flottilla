@@ -6,10 +6,9 @@ module Fleetholm.Reference.HeadFunction (pose, toolTip, compensate, differentiat
 import Fleetholm.Mechanics
 import Fleetholm.Reference.Frame (Angle, inRadians)
 import Fleetholm.Reference.Frame qualified as Frame
-import Fleetholm.Reference.HeadKinematics (Jet (..))
+import Fleetholm.Reference.Differentiation (Jet)
+import Fleetholm.Reference.Differentiation qualified as D
 import Fleetholm.Vector (Vector3 (..))
-import Numeric.AD.Mode.Tower qualified as AD
-import Numeric.AD.Mode.Forward qualified as Forward
 
 zipV :: (a -> b -> c) -> Vector3 a -> Vector3 b -> Vector3 c
 zipV f (Vector3 a b c) (Vector3 x y z) = Vector3 (f a x) (f b y) (f c z)
@@ -51,24 +50,11 @@ compensate tool tip angles = zipV difference tip (offset tool angles)
 -- Unit unwrapping is confined to the AD boundary; geometry retains quantities.
 differentiate :: (forall a. Floating a => a -> Vector3 (Quantity Length a))
               -> Double -> Jet (Vector3 (Quantity Length Double))
-differentiate path s = gather (fmap (fmap millimetres . firstThree) derivatives)
-  where
-    derivatives = AD.diffsF (fmap inMillimetres . path) s
-    -- ad can end a derivative stream when its remaining terms vanish.
-    firstThree (x:dx:ddx:_) = Jet x dx ddx
-    firstThree [x,dx] = Jet x dx 0
-    firstThree [x] = Jet x 0 0
-    firstThree [] = Jet 0 0 0
-    gather (Vector3 (Jet x dx ddx) (Jet y dy ddy) (Jet z dz ddz)) =
-        Jet (Vector3 x y z) (Vector3 dx dy dz) (Vector3 ddx ddy ddz)
+differentiate path s = fmap (fmap millimetres) (D.differentiate D.Tower (fmap inMillimetres . path) s)
 
 -- Fixed derivative order, using branded nested forward differentiation.
 -- This evaluates value/first derivative together, then the second derivative
 -- separately. It trades that repeated work for a fixed-size scalar algebra.
 differentiateForward :: (forall a. Floating a => a -> Vector3 (Quantity Length a))
                      -> Double -> Jet (Vector3 (Quantity Length Double))
-differentiateForward path s = Jet (millimetres . fst <$> firsts)
-    (millimetres . snd <$> firsts) (millimetres <$> secondDerivatives)
-  where
-    firsts = Forward.diffF' (fmap inMillimetres . path) s
-    secondDerivatives = Forward.diffF (\x -> Forward.diffF (fmap inMillimetres . path) x) s
+differentiateForward path s = fmap (fmap millimetres) (D.differentiate D.NestedForward (fmap inMillimetres . path) s)

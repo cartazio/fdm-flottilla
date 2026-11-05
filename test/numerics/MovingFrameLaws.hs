@@ -7,6 +7,9 @@ import Fleetholm.Mechanics
 import Fleetholm.Reference.Frame qualified as F
 import Fleetholm.Reference.HeadFunction qualified as A
 import Fleetholm.Reference.HeadKinematics (Jet (..))
+import Fleetholm.Reference.Differentiation qualified as D
+import Fleetholm.Reference.PointPath qualified as P
+import Fleetholm.Reference.TimeLaw qualified as T
 import Fleetholm.Vector (Vector3 (..))
 
 data Tool
@@ -30,7 +33,10 @@ tip :: Num a => F.Point Tool a
 tip = F.point (millimetres <$> Vector3 0 0 (-50))
 
 relativeTip :: Floating a => a -> Vector3 (Quantity Length a)
-relativeTip s = F.coordinates (F.applyPoint (F.relative (tool s) (work s)) tip)
+relativeTip = F.coordinates . relativePoint
+
+relativePoint :: Floating a => a -> F.Point Work a
+relativePoint s = F.applyPoint (F.relative (tool s) (work s)) tip
 
 observedTip :: Floating a => a -> Vector3 (Quantity Length a)
 observedTip s = F.coordinates (F.applyPoint
@@ -69,4 +75,30 @@ run = do
             (observe (A.differentiate observedTip s)) composed
         check "nested forward AD agrees on the full moving-frame expression"
             (observe (A.differentiateForward observedTip s)) composed
+    forM_ [D.Tower,D.NestedForward] $ \method -> do
+        let sample = P.sample method relativePoint 0
+            motion = P.retime (T.perSecond 0.5) (T.perSecondSquared 0.2) sample
+        check "sample preserves a point value in the work frame"
+            (map inMillimetres (toList (F.coordinates (P.pointValue sample)))) [100,0,-20]
+        check "retiming produces velocity in millimetres per second"
+            (map inMillimetresPerSecond (toList (F.components (P.velocity motion)))) [-7.5,-20,0]
+        check "retiming produces acceleration with curvature and time-law terms"
+            (map inMillimetresPerSecondSquared (toList (F.components (P.acceleration motion)))) [-8.5,-8.5,2]
+        -- tau = t/(one second), s(tau)=0.5*tau+0.1*tau^2. Differentiating
+        -- the complete composition independently checks the time chain rule.
+        let composedTime = A.differentiate (\tau -> relativeTip (0.5*tau+0.1*tau*tau)) 0
+        check "typed velocity agrees with differentiating the time composition"
+            (map inMillimetresPerSecond (toList (F.components (P.velocity motion))))
+            (map inMillimetres (toList (first composedTime)))
+        check "typed acceleration agrees with differentiating the time composition"
+            (map inMillimetresPerSecondSquared (toList (F.components (P.acceleration motion))))
+            (map inMillimetres (toList (second composedTime)))
+        let stopped = P.retime (T.perSecond 0) (T.perSecondSquared 0.2) sample
+            reversed = P.retime (T.perSecond (-0.5)) (T.perSecondSquared 0) sample
+        check "zero progress rate still permits tangential acceleration"
+            (map inMillimetresPerSecondSquared (toList (F.components (P.acceleration stopped)))) [-3,-8,0]
+        check "reversing progress reverses velocity"
+            (map inMillimetresPerSecond (toList (F.components (P.velocity reversed)))) [7.5,20,0]
+        check "reversing progress preserves the curvature acceleration contribution"
+            (map inMillimetresPerSecondSquared (toList (F.components (P.acceleration reversed)))) [-5.5,-0.5,2]
     putStrLn "moving frames: analytic mixed-term witness, expanded coordinates and moving-observer invariance passed"
