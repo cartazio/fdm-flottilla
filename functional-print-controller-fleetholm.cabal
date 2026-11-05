@@ -107,6 +107,7 @@ library reference
                      Fleetholm.Reference.Command
                      Fleetholm.Reference.Composition
                      Fleetholm.Reference.Diagnostic
+                     Fleetholm.Reference.HeadKinematics
                      Fleetholm.Reference.Lookahead
                      Fleetholm.Reference.Retaining
                      Fleetholm.Reference.Transactional
@@ -184,6 +185,6 @@ test-suite numerics
     type: exitcode-stdio-1.0
     hs-source-dirs: test/numerics
     main-is: Main.hs
-    other-modules: BrakingProbe
+    other-modules: BrakingProbe HeadKinematicsLaws
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference

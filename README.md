@@ -67,6 +67,11 @@ does not import test fixtures.
 their limits. These are working notes, not a finished architecture specification.
 Passing tests is evidence about behavior, not approval of a design.
 
+[A stationary tool tip can require moving joints](docs/motion-and-kinematics.md)
+develops the next motion-boundary experiment: an XYZ/ABC rotary head, two
+kinematic implementations, and dimensionally separate path/time derivatives.
+It is executable in the reference sublibrary, not wired into printer execution.
+
 Exact arithmetic in a reference implementation does not establish physical
 accuracy or a production representation requirement. Printer-scale numerical
 error, physical calibration, timing and runtime performance need separate evidence.
