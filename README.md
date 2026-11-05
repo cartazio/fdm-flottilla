@@ -134,6 +134,14 @@ representation candidates. They are not decisions about all-axis or final numeri
 representation. Native IR moves update the frontend's current position but retain
 its logical origin and modal feed; that embedding contract is also under review.
 
+Exact reference arithmetic establishes properties of the chosen mathematical
+command model. It does not establish physical positioning accuracy. In particular,
+converting a finite `Double` to `Rational` preserves that floating encoding; it
+does not recover an exact intended real value or remove calibration/model error.
+Fine root enclosures can certify a nominal tick-rounding decision, but their width
+is not a measured timing or positioning accuracy. No physical error budget or
+production requirement for rational arithmetic has been established.
+
 ## Evidence and reproducibility
 
 `tools/inventory.py` inventories every tracked `klippy/` file, hashes its bytes,
@@ -1943,9 +1951,15 @@ retime the transformed motion.
 independent interior-sample checks, an interior maximum whose endpoints both equal
 zero, exact vector-norm equality, zero limits, Cartesian/CoreXY differences,
 configuration/error accumulation, retained warnings and admission-to-step
-composition. A signed-kernel witness drives to the configured 235 mm X boundary:
-the nominal endpoint is admitted, but the shaped peak is approximately 235.075 mm
-and is rejected by the translated machine workspace. Join-policy tests distinguish
+composition. An artificial signed kernel, with weights 2 and -1 separated by
+0.01 s, drives to a test fixture's 235 mm X boundary. The mathematical shaped
+command reaches approximately 235.075 mm and fails that fixture's bound. This
+tests an allowed non-convex filter; the kernel was not selected from a measured
+printer resonance, and the bound is not a measurement of Carter's printer.
+It establishes neither physical printhead overshoot nor a need for exact
+arithmetic. A normalized nonnegative kernel stays within the coordinate range of
+its source samples; actual mechanical ringing is a separate plant response.
+Join-policy tests distinguish
 a nonzero-speed corner from a continuously joined straight move. Three Z3 queries
 establish local quadratic range containment and the convex squared-speed argument;
 they do not prove Haskell refinement or physical execution.
@@ -2139,7 +2153,10 @@ equality and conjunction, accumulated errors, retained warnings, exterior joins,
 stationary input and admitted stepping. A nominal 1 mm accelerating extrusion
 satisfies `[0,1]` mm, while the transformed curve reaches a witnessed
 `15877/15000` mm (about 1.05847 mm) at 0.98 s with 0.05 s advance and a 0.04 s
-smoothing window. This is a concrete transformed-bound failure. Scalar tests also
+smoothing window. This is a synthetic bound-checking test, not evidence of an
+extruder fault: advance deliberately adds filament displacement to build pressure,
+and the nominal final E coordinate is not an independently justified physical
+travel limit. Scalar tests also
 check 144 known-factor quartic sign partitions, narrow negative intervals and
 negative gaps between exact endpoint roots. Three local SMT queries establish
 derivative scaling, signed-cap equivalence and the nonnegative Bernstein shortcut;
