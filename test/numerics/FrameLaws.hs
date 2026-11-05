@@ -55,7 +55,8 @@ run = do
             (status /= ExitSuccess && "Couldn't match" `isInfixOf` diagnostic)
     (pathControl,_,pathErrors) <- pointProbe []
     check ("typed point-path positive control: " ++ pathErrors) (pathControl == ExitSuccess)
-    forM_ ["SAMPLE_FRAME","MOTION_FRAME","DERIVATIVE_POINT","VELOCITY_ACCELERATION","SPEED_PROGRESS"] $ \mode -> do
+    forM_ ["SAMPLE_FRAME","MOTION_FRAME","DERIVATIVE_POINT","VELOCITY_ACCELERATION","SPEED_PROGRESS",
+           "POSE_FRAME","ANGLE_LENGTH","ANGULAR_LINEAR","ATTACHED_FRAME"] $ \mode -> do
         (status,_,diagnostic) <- pointProbe ["-D" ++ mode]
         check ("GHC rejects " ++ mode ++ ": " ++ diagnostic)
             (status /= ExitSuccess && "Couldn't match" `isInfixOf` diagnostic)

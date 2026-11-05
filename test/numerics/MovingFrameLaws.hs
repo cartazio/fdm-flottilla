@@ -9,6 +9,7 @@ import Fleetholm.Reference.HeadFunction qualified as A
 import Fleetholm.Reference.HeadKinematics (Jet (..))
 import Fleetholm.Reference.Differentiation qualified as D
 import Fleetholm.Reference.PointPath qualified as P
+import Fleetholm.Reference.PosePath qualified as R
 import Fleetholm.Reference.TimeLaw qualified as T
 import Fleetholm.Vector (Vector3 (..))
 
@@ -36,7 +37,10 @@ relativeTip :: Floating a => a -> Vector3 (Quantity Length a)
 relativeTip = F.coordinates . relativePoint
 
 relativePoint :: Floating a => a -> F.Point Work a
-relativePoint s = F.applyPoint (F.relative (tool s) (work s)) tip
+relativePoint s = F.applyPoint (relativePose s) tip
+
+relativePose :: Floating a => a -> F.Transform Tool Work a
+relativePose s = F.relative (tool s) (work s)
 
 observedTip :: Floating a => a -> Vector3 (Quantity Length a)
 observedTip s = F.coordinates (F.applyPoint
@@ -76,6 +80,31 @@ run = do
         check "nested forward AD agrees on the full moving-frame expression"
             (observe (A.differentiateForward observedTip s)) composed
     forM_ [D.Tower,D.NestedForward] $ \method -> do
+        let poseSample = R.sample method relativePose 0
+            poseMotion = R.retime (T.perSecond 0.5) (T.perSecondSquared 0.2) poseSample
+        check "angular derivative is not a vector of Euler coordinate derivatives"
+            (map inRadians (toList (F.components (R.angularFirst poseSample)))) [0,0.4,-0.6]
+        check "angular second derivative includes changing rotation axes"
+            (map inRadians (toList (F.components (R.angularSecond poseSample)))) [0.24,0.2,0]
+        check "angular retiming produces radians per second"
+            (map inRadiansPerSecond (toList (F.components (R.angularVelocity poseMotion)))) [0,0.2,-0.3]
+        check "angular retiming includes both terms in radians per second squared"
+            (map inRadiansPerSecondSquared (toList (F.components (R.angularAcceleration poseMotion)))) [0.06,0.13,-0.12]
+        forM_ [0,0.25,0.5,0.75,1] $ \s -> do
+            let rigid = R.sample method relativePose s
+                observeSample x = concatMap (map inMillimetres . toList)
+                    [F.coordinates (P.pointValue x), F.components (P.firstDerivative x), F.components (P.secondDerivative x)]
+                theta = 0.4*s+0.1*s*s
+                body = F.applyVector (F.inverse (R.poseValue rigid)) (R.angularFirst rigid)
+            forM_ [Vector3 0 0 (-50),Vector3 15 (-12) (-40),Vector3 0 0 0] $ \local -> do
+                let attached = R.attachedPoint rigid (F.point (millimetres <$> local))
+                    localPath :: Floating a => a -> F.Point Work a
+                    localPath x = F.applyPoint (relativePose x) (F.point (millimetres . realToFrac <$> local))
+                    direct = P.sample method localPath s
+                check "rigid angular motion recovers attached point derivatives, including an off-axis point"
+                    (observeSample attached) (observeSample direct)
+            check "body-frame angular derivative agrees with its independent formula"
+                (map inRadians (toList (F.components body))) [0.6*sin theta,0.4+0.2*s,-0.6*cos theta]
         let sample = P.sample method relativePoint 0
             motion = P.retime (T.perSecond 0.5) (T.perSecondSquared 0.2) sample
         check "sample preserves a point value in the work frame"

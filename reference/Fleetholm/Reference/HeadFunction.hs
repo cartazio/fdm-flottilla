@@ -4,7 +4,7 @@
 module Fleetholm.Reference.HeadFunction (pose, toolTip, compensate, differentiate, differentiateForward) where
 
 import Fleetholm.Mechanics
-import Fleetholm.Reference.Frame (Angle, inRadians)
+import Fleetholm.Reference.Frame (Angle)
 import Fleetholm.Reference.Frame qualified as Frame
 import Fleetholm.Reference.Differentiation (Jet)
 import Fleetholm.Reference.Differentiation qualified as D

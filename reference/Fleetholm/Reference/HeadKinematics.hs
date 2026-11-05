@@ -7,8 +7,9 @@ module Fleetholm.Reference.HeadKinematics
     , Motion (..), retime
     ) where
 
-import Fleetholm.Mechanics
-import Fleetholm.Reference.Frame (Angle, radians, inRadians)
+import Fleetholm.Mechanics hiding (AngularSpeed, AngularAcceleration)
+import Fleetholm.Mechanics qualified as Units
+import Fleetholm.Reference.Frame (Angle)
 import Fleetholm.Reference.Differentiation (Jet (..))
 import Fleetholm.Reference.TimeLaw (ProgressRate, perSecond, ProgressAcceleration, perSecondSquared)
 import Fleetholm.Reference.TimeLaw qualified as Time
@@ -80,12 +81,8 @@ compensate :: Method -> LengthQ -> Jet (Vector3 LengthQ) -> Jet (Vector3 (Angle 
 compensate method tool tip angles = zipJ Configuration
     (zipJ (zipV difference) tip (offset method tool angles)) angles
 
-newtype AngularSpeed = AngularSpeed Double deriving (Eq, Show)
-newtype AngularAcceleration = AngularAcceleration Double deriving (Eq, Show)
-inRadiansPerSecond :: AngularSpeed -> Double
-inRadiansPerSecond (AngularSpeed x) = x
-inRadiansPerSecondSquared :: AngularAcceleration -> Double
-inRadiansPerSecondSquared (AngularAcceleration x) = x
+type AngularSpeed = Quantity Units.AngularSpeed Double
+type AngularAcceleration = Quantity Units.AngularAcceleration Double
 
 data Motion = Motion
     { configuration :: !Configuration
@@ -99,10 +96,6 @@ data Motion = Motion
 retime :: ProgressRate -> ProgressAcceleration -> Jet Configuration -> Motion
 retime rate accelerationRate (Jet q dq ddq) = Motion q
     (Time.lengthRate rate <$> slides dq)
-    (AngularSpeed . (*speed) . inRadians <$> rotary dq)
+    (Time.angleRate rate <$> rotary dq)
     (zipV (Time.lengthAcceleration rate accelerationRate) (slides dq) (slides ddq))
-    (zipV (\u v -> AngularAcceleration (chain (inRadians u) (inRadians v))) (rotary dq) (rotary ddq))
-  where
-    speed = Time.inPerSecond rate
-    acceleration = Time.inPerSecondSquared accelerationRate
-    chain u v = u*acceleration + v*speed*speed
+    (zipV (Time.angleAcceleration rate accelerationRate) (rotary dq) (rotary ddq))

@@ -292,11 +292,84 @@ passing a linear speed where a progress rate is required. Each probe has a
 compiling positive control. The types do not prove smoothness or the accuracy
 of a physical model; they preserve the distinctions the calculation needs.
 
-This candidate is a Cartesian point-path interface. A rigid-pose path also
-needs orientation and angular motion, with an explicit choice of tangent
-representation. The local `Jet Configuration` witness remains a coordinate
-calculation, not a selected general configuration-space interface. None of
-these reference APIs is finalized.
+This candidate is a Cartesian point-path interface. The local `Jet Configuration`
+witness remains a coordinate calculation, not a selected general
+configuration-space interface. None of these reference APIs is finalized.
+
+## Angular motion comes from a pose derivative
+
+`Fleetholm.Reference.PosePath` proposes a rigid-pose counterpart. Write a pose as
+\((R(s),t(s))\), mapping source coordinates into destination coordinates. Its
+angular derivative expressed in the destination frame is defined by
+
+\[
+[\omega]_{\times}=R'R^T,\qquad
+[\omega']_{\times}=R''R^T+R'R'^T.
+\]
+
+Here \([w]_{\times}v=w\times v\). Orthogonality makes \(R'R^T\) skew-symmetric;
+it therefore represents three angular components rather than nine unrelated
+matrix entries. [Lynch and Park's angular-velocity exposition][angular-velocity]
+develops this representation and its body-frame counterpart \(R^TR'\).
+The two vectors obey \(\omega_{body}=R^T\omega\).
+
+The second term \(R'R'^T\) is symmetric. Consequently, extracting the skew part
+of \(R''R^T\) suffices for \(\omega'\). The implementation uses
+\((M-M^T)/2\) before extracting the three components; this discards symmetric
+rounding residue. It does not repair an invalid rotation model or certify its
+conditioning. Matrix and translation coordinates are read-only observations of
+the frame representation; there is no new arbitrary-matrix pose constructor.
+
+The candidate retains \(t'\), \(t''\), \(\omega\), and \(\omega'\) as vectors
+in the destination frame. Angular quantities now use the same nominal-dimension
+quantity representation as linear ones. Radians are dimensionless in SI; the
+semantic angular tags distinguish an angle from a length or a plain numeric
+coefficient. The head witness uses these same quantities rather than a parallel
+family of angular wrappers.
+
+Retiming gives \(\omega_t=\omega\dot s\) and
+\(\alpha_t=\omega'\dot s^2+\omega\ddot s\), in radians per second and radians
+per second squared. For the moving-head/workpiece example,
+
+\[
+\omega=(\theta'\sin\phi,\theta'\cos\phi,-0.6).
+\]
+
+At zero progress, \(\omega=(0,0.4,-0.6)\) and
+\(\omega'=(0.24,0.2,0)\). The nonzero X component of \(\omega'\) comes from
+the changing orientation of the tilt axis. With the time law above, the tested
+angular velocity is \((0,0.2,-0.3)\) rad/s and angular acceleration is
+\((0.06,0.13,-0.12)\) rad/s². A vector of Euler-coordinate derivatives does not
+supply those components.
+
+The linear fields are explicitly called `originVelocity` and
+`originAcceleration`. They describe the moving origin. In a spatial twist,
+the translational component would instead be \(t'-\omega\times t\); silently
+calling the pair \((t',\omega)\) a spatial twist would change its meaning.
+
+An attached point supplies a check of the whole construction. If its source
+coordinates \(p_0\) are fixed and \(r=Rp_0\), then
+
+\[
+p=t+r,\quad
+p'=t'+\omega\times r,\quad
+p''=t''+\omega'\times r+\omega\times(\omega\times r).
+\]
+
+`attachedPoint` implements these equations and produces the typed point-path
+sample. Tests compare it with directly differentiating the point action, for
+three points (including an off-axis point and the source origin), five progress
+samples, and both AD methods. An independent analytic body-frame expression
+\((0.6\sin\theta,\theta',-0.6\cos\theta)\) checks the frame conversion.
+Compilation probes reject attaching a point from the wrong frame and confusing
+angular derivatives or rates with linear ones.
+
+This chooses destination-frame angular vectors for one executable candidate,
+not the final tangent API. Its pose value is evaluated separately from the AD
+coordinate observations so that constructing it does not require exposing a
+raw-matrix constructor. No performance conclusion has been drawn for this
+candidate. Global orientation interpolation and inverse-kinematics branch
+selection remain separate obligations.
 
 ## Measuring the derivative interpretation
 
@@ -376,3 +449,4 @@ measured cost. Neither has been selected here.
 [modern-robotics]: https://modernrobotics.northwestern.edu/nu-gm-book-resource/4-1-1-product-of-exponentials-formula-in-the-space-frame/
 [sicm]: https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/9579/sicm_edition_2.zip/chapter001.html
 [ad]: https://github.com/ekmett/ad
+[angular-velocity]: https://modernrobotics.northwestern.edu/nu-gm-book-resource/3-2-2-angular-velocities/

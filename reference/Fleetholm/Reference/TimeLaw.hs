@@ -3,7 +3,7 @@
 module Fleetholm.Reference.TimeLaw
     ( ProgressRate, perSecond, inPerSecond
     , ProgressAcceleration, perSecondSquared, inPerSecondSquared
-    , lengthRate, lengthAcceleration
+    , lengthRate, lengthAcceleration, angleRate, angleAcceleration
     ) where
 
 import Fleetholm.Mechanics
@@ -28,3 +28,11 @@ lengthAcceleration :: ProgressRate -> ProgressAcceleration
                    -> Quantity Length Double -> Quantity Length Double -> Quantity Acceleration Double
 lengthAcceleration (ProgressRate rate) (ProgressAcceleration acceleration) first second =
     millimetresPerSecondSquared (inMillimetres first*acceleration + inMillimetres second*rate*rate)
+
+angleRate :: ProgressRate -> Quantity PlaneAngle Double -> Quantity AngularSpeed Double
+angleRate (ProgressRate rate) = radiansPerSecond . (*rate) . inRadians
+
+angleAcceleration :: ProgressRate -> ProgressAcceleration
+                  -> Quantity PlaneAngle Double -> Quantity PlaneAngle Double -> Quantity AngularAcceleration Double
+angleAcceleration (ProgressRate rate) (ProgressAcceleration acceleration) first second =
+    radiansPerSecondSquared (inRadians first*acceleration + inRadians second*rate*rate)

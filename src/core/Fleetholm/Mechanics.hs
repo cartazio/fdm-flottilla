@@ -5,6 +5,9 @@
 -- No Num instance: multiplication can change dimension and must say which one.
 module Fleetholm.Mechanics
     ( Quantity, Length, Area, Speed, Acceleration, SquaredSpeed, Time
+    , PlaneAngle, AngularSpeed, AngularAcceleration
+    , radians, inRadians, radiansPerSecond, inRadiansPerSecond
+    , radiansPerSecondSquared, inRadiansPerSecondSquared
     , squareMillimetres, inSquareMillimetres, squareLength, ratio
     , millimetres, metres, millimetresPerSecond, millimetresPerSecondSquared
     , inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared
@@ -22,9 +25,27 @@ data Speed
 data Acceleration
 data SquaredSpeed
 data Time
+-- Semantic angular dimensions: radians are dimensionless in SI, but angle,
+-- angular rate, and linear distance are distinct inputs to our operations.
+data PlaneAngle
+data AngularSpeed
+data AngularAcceleration
 
 type role Quantity nominal representational
 newtype Quantity dimension scalar = Quantity scalar deriving (Eq, Ord, Show)
+
+radians :: a -> Quantity PlaneAngle a
+radians = Quantity
+inRadians :: Quantity PlaneAngle a -> a
+inRadians (Quantity x) = x
+radiansPerSecond :: a -> Quantity AngularSpeed a
+radiansPerSecond = Quantity
+inRadiansPerSecond :: Quantity AngularSpeed a -> a
+inRadiansPerSecond (Quantity x) = x
+radiansPerSecondSquared :: a -> Quantity AngularAcceleration a
+radiansPerSecondSquared = Quantity
+inRadiansPerSecondSquared :: Quantity AngularAcceleration a -> a
+inRadiansPerSecondSquared (Quantity x) = x
 
 -- These assign units, not admissibility. Physical-domain and finite-value
 -- validation belongs to the consuming operation; negative displacement and

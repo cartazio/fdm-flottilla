@@ -5,16 +5,13 @@ module Fleetholm.Reference.Frame
     , Point, point, coordinates, Vector, vector, components
     , Transform, identity, rotation, checkedRotation, translation, compose, inverse, relative
     , applyPoint, applyVector
+    , rotationRows, translationVector
     ) where
 
 import Fleetholm.Mechanics
 import Fleetholm.Vector (Vector3 (..))
 
-newtype Angle scalar = Angle scalar deriving (Eq, Show)
-radians :: scalar -> Angle scalar
-radians = Angle
-inRadians :: Angle scalar -> scalar
-inRadians (Angle a) = a
+type Angle scalar = Quantity PlaneAngle scalar
 data Axis = X | Y | Z deriving (Eq, Show)
 data Problem = NonFiniteAngle deriving (Eq, Show)
 
@@ -37,6 +34,13 @@ type Matrix scalar = Vector3 (Vector3 scalar)
 -- Data.Coerce cannot turn work coordinates into machine coordinates.
 type role Transform nominal nominal representational
 data Transform from to scalar = Transform !(Matrix scalar) !(Vector3 (Quantity Length scalar)) deriving (Eq, Show)
+
+-- Read-only coordinate observations for differential calculations. They do
+-- not provide a constructor for arbitrary matrices masquerading as rotations.
+rotationRows :: Transform from to scalar -> Vector3 (Vector3 scalar)
+rotationRows (Transform r _) = r
+translationVector :: Transform from to scalar -> Vector to Length scalar
+translationVector (Transform _ t) = Vector t
 
 zipV :: (a -> b -> c) -> Vector3 a -> Vector3 b -> Vector3 c
 zipV f (Vector3 a b c) (Vector3 x y z) = Vector3 (f a x) (f b y) (f c z)
@@ -61,8 +65,9 @@ translation (Vector offset) = Transform unit offset
 -- Smooth mathematical map: usable at ordinary scalars or AD scalars.
 -- Like point/translation, this does not establish finite-value admissibility.
 rotation :: Floating scalar => Axis -> Angle scalar -> Transform from to scalar
-rotation axis (Angle angle) = Transform matrix zero
+rotation axis angleQ = Transform matrix zero
   where
+    angle = inRadians angleQ
     c = cos angle; s = sin angle
     matrix = case axis of
         X -> Vector3 (Vector3 1 0 0) (Vector3 0 c (-s)) (Vector3 0 s c)

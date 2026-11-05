@@ -113,6 +113,7 @@ library reference
                      Fleetholm.Reference.HeadKinematics
                      Fleetholm.Reference.Lookahead
                      Fleetholm.Reference.PointPath
+                     Fleetholm.Reference.PosePath
                      Fleetholm.Reference.Retaining
                      Fleetholm.Reference.Transactional
                      Fleetholm.Reference.TimeLaw
