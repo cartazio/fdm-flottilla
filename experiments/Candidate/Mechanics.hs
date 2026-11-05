@@ -8,6 +8,7 @@ module Candidate.Mechanics
     , millimetres, metres, millimetresPerSecond, millimetresPerSecondSquared
     , inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared
     , inSquareMillimetresPerSquareSecond
+    , squareMillimetresPerSquareSecond
     , seconds, inSeconds
     , add, difference, scale, squareSpeed, rootSpeed, brakingBudget, stoppingDistance
     , travelTime, advanceSpeed, acceleratedDistance
@@ -49,6 +50,9 @@ inMillimetresPerSecondSquared (Quantity x) = x
 
 inSquareMillimetresPerSquareSecond :: Quantity SquaredSpeed a -> a
 inSquareMillimetresPerSquareSecond (Quantity x) = x
+
+squareMillimetresPerSquareSecond :: a -> Quantity SquaredSpeed a
+squareMillimetresPerSquareSecond = Quantity
 
 seconds :: a -> Quantity Time a
 seconds = Quantity

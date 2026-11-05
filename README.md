@@ -323,6 +323,53 @@ with `uv run --no-project --with tzdata python tools/trajectory_reference.py ../
 This candidate does not yet project the scalar path onto axes, generate device
 steps, place segments on a runtime clock, or manage queue/history ownership.
 
+`Candidate.Window` is a separate pure candidate for lookahead selection,
+including minimum-cruise-ratio bounds and lazy prefix release. Geometry supplies
+five squared-speed constraints per input: entry/peak limits, acceleration budget,
+and the auxiliary cruise-entry limit and cruise budget. The constructor checks
+independent field domains before relationships between those bounds.
+
+The backward pass emits annotations with either a selected peak or a dependency
+on a preceding peak. A forward pass resolves those dependencies. `select Lazy`
+returns the settled prefix and untouched retained suffix; `select Drain` requests
+the whole window. The result carries caller payloads alongside selected entry,
+peak and exit squared speeds. It does not mutate an owned queue, assign timestamps
+or submit device work. A window that would emit a nonpositive peak is rejected
+explicitly rather than yielding an unusable positive-length trajectory.
+
+The reference experiment executes the actual pinned `Move` and `LookAheadQueue`
+classes, with their startup dependencies excluded. It appends real geometric
+segments, requests lazy release every one or three additions, then drains twice.
+The 120 scenarios cover short/long straight segments, reversals, corners, shallow
+zigzags and varying feed, with acceleration 100 or 3000 mm/s² and minimum-cruise
+ratios 0, 0.5 or 0.9. Upstream geometric/junction constraints are the candidate's
+inputs; this does not establish an independent Haskell geometry implementation.
+
+Across 2,688 events the candidate matches release counts, ordering, retained
+suffixes and 3,708 selected speed triples. The corpus includes 1,272 holds and
+1,176 partial releases. Numeric comparison uses tolerance `1e-11 * max(1,abs(x),abs(y))`;
+release decisions and retained payloads are compared exactly. Regenerate with
+`uv run --no-project --with tzdata python tools/lookahead_reference.py ../upstream/klipper`.
+
+The composition experiment also exposes a remaining numeric-contract mismatch:
+3,622 choices lower through the strict exact trajectory constructor and match
+upstream phase durations, while 86 are rejected by its exact reachability check.
+The largest excess, measured as `abs(entry²-exit²)/(2*a) - distance`, is
+approximately `5.68434e-15 mm`. Actual upstream observations include a tiny negative
+cruise duration in the retained worst-case witness. These are floating rounding
+effects at a physical scale far below the inspected machine resolution; they
+do not justify rejecting `Double`. The tests explicitly characterize the mismatch
+and preserve it. They do not claim that all selected moves currently compose
+through the exact constructor. The relationship between the floating analysis
+contract and exact reference contract remains for design review; no tolerance,
+rounding repair or final runtime number type has been selected.
+
+`tools/capture_test.py COMPONENT` archives the output of a built native Cabal test
+component, with compiler/executable, Haskell source and reference-fixture hashes.
+The window/trajectory witness is retained in the generated laws-test output as
+well as the upstream fixture. A successful characterization test does not mean
+the documented composition gap is resolved.
+
 Units-library research remains provisional. The inspected sources include
 [linear's affine interface](https://raw.githubusercontent.com/ekmett/linear/master/src/Linear/Affine.hs)
 and [metric operations](https://raw.githubusercontent.com/ekmett/linear/master/src/Linear/Metric.hs),

@@ -37,3 +37,7 @@ Author: Carter Schonwald
   partition, typed floating phase lowering, and direct/phase-sequence sampling.
   Connect braking bounds without intermediate square roots; compare 381 timing
   cases with the actual upstream method and check phase continuity and integrals.
+* Add a pure lookahead-window candidate with auxiliary cruise bounds, backward
+  annotations, forward peak propagation and explicit lazy-release suffixes.
+  Compare 2,688 actual upstream queue events and retain the measured numeric
+  contract mismatch between floating choices and strict exact trajectory inputs.
