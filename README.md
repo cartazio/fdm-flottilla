@@ -537,6 +537,50 @@ its commitment boundary explicitly and handle the documented infeasibility resul
 The original 86 strict-contract rejections remain tested as observations of the
 unmodified floating-to-exact interface.
 
+`Candidate.Compile` moves the finite-program composition into an embeddable
+library candidate. Its opaque newtyped `Compile` monad is ordinary Haskell over
+fixed settings, a tentative cursor, pending motion and output. `emit` accepts
+located shared-IR nodes; `emitProgram` composes fragments; `position` exposes the
+tentative cursor to native clients. There is no reified AST of Haskell effects
+and no G-code dependency in this compiler module. The input and emitted timeline
+are data languages, while host composition uses the monad.
+
+This particular candidate chooses the exact envelope alternative for each
+completed batch. It emits `Motion`, `Hold` and `AwaitCompletion` events, retaining
+source locations. Dwell drains pending motion at rest and advances the relative
+print timeline; a completion barrier drains and emits a wait target without
+inventing elapsed time. These distinctions come from inspecting the pinned
+host's `dwell`, `wait_moves`, `cmd_G4` and `cmd_M400` implementations. They are not
+a claim of reactor or MCU compatibility. Final success drains the remaining
+batch, but simply composing fragments inside a run adds no planning boundary.
+Zero-displacement motion emits no trajectory; zero-duration dwell and empty
+completion barriers remain observable.
+
+`PrintOffset` is a distinct newtype for relative print time, separate from local
+phase duration, host monotonic time and MCU ticks. Scheduled motion retains its
+source endpoints, scalar profile and XYZE projection. Interior position samples
+use the scalar path parameter; source endpoints are explicit observations.
+Timeline accumulation rejects nonfinite results and a positive interval that
+cannot advance its floating representation. No device clock conversion is chosen.
+
+All compiler output remains tentative until `run` succeeds. On failure, notices
+survive and no partial trace or updated cursor is returned, including when an
+earlier dwell already caused an internal batch drain. Batch-level failures are
+located at the first statement of the affected batch, not attributed solely to
+that statement. Settings and thermal permission are explicit fixed inputs to this
+finite compiler run. This is not an implementation of live heater authorization,
+machine admission, configuration changes, bounded-memory streaming, or runtime
+submission. Selecting this candidate would also select its batch-envelope policy;
+neither choice has received Carter's design approval.
+
+Tests exercise native Haskell emission and G-code input, every fragment split of
+the mixed program, source-location retention, nonzero shared motion speed,
+rest at explicit boundaries, dwell/wait timing, 3D/process-axis interior projection,
+zero motion and tentative failure after a prior drain. The reviewable input is
+`examples/mixed-timeline.gcode`; its emitted event observations are retained in
+the captured laws-test output. The existing CLI continues to emit its earlier
+frontend IR and does not execute this experimental timeline.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

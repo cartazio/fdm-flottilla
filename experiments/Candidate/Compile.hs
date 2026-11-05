@@ -1,0 +1,221 @@
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
+-- Provisional finite-program compiler. Author: Carter Schonwald
+-- Emits a relative print timeline; it performs no runtime or device effects.
+module Candidate.Compile
+    ( SettingsSpec (..), Settings, SettingsProblem (..), settings
+    , Compile, run, position, emit, emitProgram, Compilation (..), Problem (..), Notice (..)
+    , Trace, events, finalPosition, duration, Event (..), Scheduled
+    , PrintOffset, offsetTime, startsAt, endsAt, startsFrom, endsAtPosition, profile, samplePosition
+    ) where
+
+import Candidate.Envelope qualified as Envelope
+import Candidate.Extrusion qualified as E
+import Candidate.Junction qualified as J
+import Candidate.Mechanics
+import Candidate.Motion qualified as M
+import Candidate.Trajectory qualified as T
+import Candidate.Window qualified as W
+import Control.Monad (when)
+import Control.Monad.Trans.Class (lift)
+import Control.Monad.Trans.Except (ExceptT, runExceptT, throwE)
+import Control.Monad.Trans.Reader (ReaderT, ask, runReaderT)
+import Control.Monad.Trans.State.Strict (StateT, get, gets, modify', runStateT)
+import Control.Monad.Trans.Writer.Strict (Writer, runWriter, tell)
+import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NE
+import Data.Sequence (Seq, (|>))
+import Data.Sequence qualified as Seq
+import Data.Void (Void, absurd)
+import Fleetholm.Diagnostic (Located (..), Span)
+import Fleetholm.IR qualified as IR
+
+data SettingsSpec = SettingsSpec
+    { maximumSpatialSpeed :: !(Quantity Speed Double)
+    , spatialAcceleration :: !(Quantity Acceleration Double)
+    , junctionDeviation :: !(Quantity Length Double)
+    , minimumCruiseRatio :: !Double
+    , extruderPolicy :: !E.Policy, extrusionPermission :: !E.Permission }
+    deriving (Eq, Show)
+newtype Settings = Settings SettingsSpec deriving (Eq, Show)
+data SettingsProblem = InvalidMaximumSpeed | InvalidAcceleration | InvalidDeviation | InvalidCruiseRatio
+    deriving (Eq, Show)
+
+settings :: SettingsSpec -> Either (NonEmpty SettingsProblem) Settings
+settings spec = case faults of
+    p:ps -> Left (p :| ps)
+    [] -> Right (Settings spec)
+  where
+    positive x = finite x && x > 0
+    v = inMillimetresPerSecond (maximumSpatialSpeed spec)
+    a = inMillimetresPerSecondSquared (spatialAcceleration spec)
+    jd = inMillimetres (junctionDeviation spec)
+    r = minimumCruiseRatio spec
+    faults = [InvalidMaximumSpeed | not (positive v)] ++ [InvalidAcceleration | not (positive a)]
+        ++ [InvalidDeviation | not (finite jd && jd >= 0)]
+        ++ [InvalidCruiseRatio | not (finite r && r >= 0 && r < 1)]
+
+finite :: Double -> Bool
+finite x = not (isNaN x || isInfinite x)
+
+-- A relative print-timeline offset, distinct from a host clock or MCU tick.
+newtype PrintOffset = PrintOffset { offsetTime :: Quantity Time Double }
+    deriving (Eq, Ord, Show)
+
+data Scheduled = Scheduled
+    { startsAt :: !PrintOffset, endsAt :: !PrintOffset
+    , startsFrom :: !IR.Position, endsAtPosition :: !IR.Position
+    , direction :: !(IR.XYZE Double), profile :: !T.Timed }
+    deriving Show
+
+data Event = Motion !Scheduled | Hold !PrintOffset !(Quantity Time Double) | AwaitCompletion !PrintOffset
+    deriving Show
+data Trace = Trace { events :: [Located Event], finalPosition :: !IR.Position, duration :: !(Quantity Time Double) }
+    deriving Show
+
+data Problem = MotionFailure M.Problem | LookaheadFailure W.AnalysisProblem
+    | EnvelopeFailure Envelope.Problem | TimingFailure T.TimingProblem | UnrepresentableTimeline
+    deriving (Eq, Show)
+data Notice = ExtrusionNotice E.Notice | Reconciled Envelope.Reductions deriving (Eq, Show)
+data Compilation a = Compilation [Located Notice] (Either (NonEmpty (Located Problem)) a)
+    deriving (Show, Functor)
+
+data Pending = Pending !Span !IR.Position !IR.Position !M.Joined
+data State = State
+    { cursor :: !IR.Position, pending :: !(Seq Pending), output :: !(Seq (Located Event)), clock :: !PrintOffset }
+
+newtype Compile a = Compile
+    { unCompile :: StateT State (ReaderT Settings (ExceptT (NonEmpty (Located Problem)) (Writer (Seq (Located Notice))))) a }
+    deriving newtype (Functor, Applicative, Monad)
+
+-- All output is tentative until success. Final draining closes the remaining
+-- batch at rest; emitting another fragment inside the run does not drain it.
+run :: Settings -> IR.Position -> Compile a -> Compilation (a,Trace)
+run config start action =
+    let initial = State start Seq.empty Seq.empty (PrintOffset (seconds 0))
+        execution = unCompile (action <* flush)
+        (result,notices) = runWriter (runExceptT (runReaderT (runStateT execution initial) config))
+        unpack (value,s) = (value,Trace (toList (output s)) (cursor s) (offsetTime (clock s)))
+    in Compilation (toList notices) (unpack <$> result)
+
+position :: Compile IR.Position
+position = Compile (gets cursor)
+
+require :: Span -> (e -> Problem) -> Either (NonEmpty e) a -> Compile a
+require loc convert result = Compile $ either
+    (lift . lift . throwE . fmap (Located loc . convert)) pure result
+
+requireOne :: Span -> (e -> Problem) -> Either e a -> Compile a
+requireOne loc convert = require loc convert . either (Left . (:| [])) Right
+
+notice :: Span -> Notice -> Compile ()
+notice loc value = Compile (lift (lift (lift (tell (Seq.singleton (Located loc value))))))
+
+appendEvent :: Span -> Event -> Compile ()
+appendEvent loc event = Compile (modify' (\s -> s { output = output s |> Located loc event }))
+
+advance :: Span -> Quantity Time Double -> Compile (PrintOffset,PrintOffset)
+advance loc interval = do
+    start <- Compile (gets clock)
+    let end = PrintOffset (add (offsetTime start) interval)
+        dt = inSeconds interval
+        t = inSeconds (offsetTime end)
+        valid = finite dt && dt >= 0 && finite t && end >= start && (dt == 0 || end > start)
+    _ <- requireOne loc id (if valid then Right () else Left UnrepresentableTimeline)
+    Compile (modify' (\s -> s { clock = end }))
+    pure (start,end)
+
+emitProgram :: IR.Program Void -> Compile ()
+emitProgram (IR.Program nodes) = mapM_ emit nodes
+
+emit :: Located (IR.Node Void) -> Compile ()
+emit (Located loc node) = case node of
+    IR.Move motion -> enqueue loc motion
+    IR.Dwell delay -> do
+        flush
+        let interval = seconds (IR.seconds delay)
+        (start,_) <- advance loc interval
+        appendEvent loc (Hold start interval)
+    IR.Barrier -> do
+        flush
+        point <- Compile (gets clock)
+        appendEvent loc (AwaitCompletion point)
+    IR.Embedded impossible -> absurd impossible
+
+enqueue :: Span -> IR.Motion -> Compile ()
+enqueue loc motion = do
+    Settings config <- Compile (lift ask)
+    s <- Compile get
+    let end = IR.target motion
+        deltas@(IR.XYZE dx dy dz de) = (-) <$> IR.coordinates end <*> IR.coordinates (cursor s)
+        requested = millimetresPerSecond (IR.millimetersPerSecond (IR.speed motion))
+        amount = E.FilamentTravel (millimetres de)
+        request = if dx == 0 && dy == 0 && dz == 0
+            then M.FilamentRequest requested (scale (1-minimumCruiseRatio config) (spatialAcceleration config)) amount
+            else M.SpatialRequest (J.Spec (millimetres <$> J.Vector3 dx dy dz)
+                (min requested (maximumSpatialSpeed config)) (spatialAcceleration config)
+                (junctionDeviation config) (minimumCruiseRatio config)) amount
+    when (any (/= 0) deltas) $ do
+        let M.Assessment notices result = M.prepare (extruderPolicy config) (extrusionPermission config) request
+        mapM_ (notice loc . ExtrusionNotice) notices
+        prepared <- require loc MotionFailure result
+        case prepared of
+            Nothing -> pure ()
+            Just movement -> do
+                let previous = case Seq.viewr (pending s) of
+                        Seq.EmptyR -> Nothing
+                        _ Seq.:> Pending _ _ _ joined -> Just joined
+                joined <- require loc MotionFailure (M.join (extruderPolicy config) previous movement)
+                Compile (modify' (\current -> current { pending = pending current |> Pending loc (cursor s) end joined }))
+    Compile (modify' (\s' -> s' { cursor = end }))
+
+flush :: Compile ()
+flush = do
+    queued <- Compile (gets pending)
+    case NE.nonEmpty (toList queued) of
+        Nothing -> pure ()
+        Just inputs@(Pending firstLocation _ _ _ :| _) -> do
+            -- Batch failures carry the first source location in the batch;
+            -- they do not claim that this statement alone caused the failure.
+            let item p@(Pending _ _ _ joined) = (p,M.constraintsOf joined)
+            selected <- requireOne firstLocation LookaheadFailure (W.select W.Drain (map item (NE.toList inputs)))
+            let choices = W.released selected
+            exactInputs <- traverse exact choices
+            case NE.nonEmpty exactInputs of
+                Nothing -> pure ()
+                Just nonempty -> do
+                    envelope <- require firstLocation EnvelopeFailure (Envelope.reconcile
+                        (Envelope.Anchors (Just (squareMillimetresPerSquareSecond 0)) (Just (squareMillimetresPerSquareSecond 0))) nonempty)
+                    mapM_ schedule (zip choices (NE.toList (Envelope.resolved envelope)))
+            Compile (modify' (\s -> s { pending = Seq.empty }))
+  where
+    bound = squareMillimetresPerSquareSecond . toRational . inSquareMillimetresPerSquareSecond
+    exact choice =
+        let Pending loc _ _ joined = W.payload choice
+            movement = M.preparedOf joined
+        in require loc EnvelopeFailure (Envelope.segment
+            (millimetres (toRational (inMillimetres (M.pathLength movement))))
+            (millimetresPerSecondSquared (toRational (inMillimetresPerSecondSquared (M.pathAcceleration movement))))
+            (bound (W.entrySquared choice)) (bound (W.peakSquared choice)) (bound (W.exitSquared choice)))
+    schedule (choice,resolution) = do
+        let Pending loc start end joined = W.payload choice
+            reductions = Envelope.reductions resolution
+            zero = squareMillimetresPerSquareSecond 0
+            unchanged = Envelope.Reductions zero zero zero
+        when (reductions /= unchanged) (notice loc (Reconciled reductions))
+        timed <- requireOne loc TimingFailure (T.timePlan (Envelope.trajectory resolution))
+        (begin,finish) <- advance loc (T.totalTime timed)
+        let distance = inMillimetres (M.pathLength (M.preparedOf joined))
+            deltas = (-) <$> IR.coordinates end <*> IR.coordinates start
+            axes = (* (1/distance)) <$> deltas
+        appendEvent loc (Motion (Scheduled begin finish start end axes timed))
+
+-- Local-time projection of a scalar profile into the requested XYZE segment.
+-- Source endpoints are explicit observations; interior samples are affine.
+samplePosition :: Scheduled -> Quantity Time Double -> Maybe IR.Position
+samplePosition move local = do
+    point <- T.sample (profile move) local
+    if local == seconds 0 then Just (startsFrom move)
+    else if local == T.totalTime (profile move) then Just (endsAtPosition move)
+    else IR.position ((+) <$> IR.coordinates (startsFrom move)
+            <*> ((* inMillimetres (T.pathDistance point)) <$> direction move))

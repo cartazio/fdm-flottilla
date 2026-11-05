@@ -49,6 +49,7 @@ def main() -> None:
         "base_commit": git(root, "rev-parse", "HEAD"),
         "source_sha3_256": {str(path.as_posix()): digest(path) for path in sorted(sources)},
         "reference_fixture_sha3_256": {str(path.as_posix()): digest(path) for path in fixtures},
+        "example_input_sha3_256": {str(path.as_posix()): digest(path) for path in sorted(Path("examples").glob("*.gcode"))},
         "compiler": subprocess.check_output(["ghc", "--numeric-version"], text=True).strip(),
         "executable": str(executable), "executable_sha3_256": digest(executable),
         "returncode": result.returncode, "stderr": result.stderr,

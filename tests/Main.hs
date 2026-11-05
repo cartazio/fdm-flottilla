@@ -13,6 +13,7 @@ import JunctionLaws qualified
 import ExtrusionLaws qualified
 import MotionLaws qualified
 import EnvelopeLaws qualified
+import CompileLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -23,6 +24,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    CompileLaws.run
     EnvelopeLaws.run
     MotionLaws.run
     ExtrusionLaws.run

@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Libraryify finite shared-IR compilation in an opaque newtyped Haskell monad.
+  Emit relative motion, hold and completion-wait events with source locations;
+  preserve fragment composition and tentative failure. Retain a mixed G-code
+  example and timeline observations. The batch-envelope choice remains provisional.
+
 * Explore a coordinated exact boundary envelope: two sweeps produce the greatest
   feasible squared-speed vector below proposals, with explicit reductions and
   fixed-endpoint failures. Check local lemmas with Z3 and complete-path lowering
