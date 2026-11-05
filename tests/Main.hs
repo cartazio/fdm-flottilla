@@ -33,6 +33,7 @@ import StreamLaws qualified
 import RoundTripLaws qualified
 import ReplayLaws qualified
 import RetryLaws qualified
+import LinkLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -43,6 +44,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    LinkLaws.run
     RetryLaws.run
     ReplayLaws.run
     RoundTripLaws.run

@@ -4,6 +4,12 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Integrate framing, ledger, sampling, retry alarms and replay under an opaque
+  transport session and newtyped computation. Handle one active write, paced
+  queue cancellation/revalidation, retained effects and deadline suspension;
+  fix delayed-callback RTT attribution and check a 64-frame loss/replay peer.
+  Keep deterministic backend timing and lifecycle assumptions explicit.
+
 * Explore generation-tagged retry alarms and duplicate-NAK suppression in full
   ticket coordinates. Compare 48 native-branch traces / 3,840 transitions, check
   256 alarm histories, and compose admitted replay with timeout backoff and RTT

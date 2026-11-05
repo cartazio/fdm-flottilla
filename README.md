@@ -1658,8 +1658,91 @@ those private fields are not directly compared against the opaque Haskell state.
 Separate tests cover 256 replacement/cancellation histories, identical-deadline
 replacement, early callbacks, stale callbacks, single consumption, empty-ledger
 rejection, a second-fast-retry suppression witness across wrap, and the
-replay/RTT composition. The API remains provisional, and a single runtime owner
-that enforces all these cross-component contracts is still required.
+replay/RTT composition. The API remains provisional. The integrated owner below
+composes these cross-component contracts; a live driver must satisfy its timing
+and connection-lifetime assumptions.
+
+## Integrated transport owner candidate
+
+`Candidate.Link` brings the decoder, established-link ledger, RTT estimator,
+replay planner and retry alarms into one opaque `Session link device a`.
+`Control link device a result` is a newtyped strict state computation. It exposes
+domain operations rather than a free instruction language or a public state
+transformer. Each operation returns its own `Either` result. A later failure in
+a monadic sequence retains an earlier output attempt: effects already declared
+to the driver are not rolled back. Explicit receive notices retain framing
+diagnostics, invalid protocol sequences, accepted/notification-ready tickets,
+response payloads and rejected timing observations.
+
+An original `send` first checks link availability, ledger credit and all of its
+frame-initiation windows. It allocates the ledger ticket only when it releases
+an output attempt. A future lower bound returns `WaitUntil` with no issued ticket;
+rejected admission likewise retains the existing ledger. One write may be active
+at a time, while multiple completed transmissions can remain unacknowledged.
+Each `Output` has an opaque link-tagged write identifier, bytes, declared start
+and declared finish. Stale or duplicate completion identifiers cannot retire a
+later active write. All observation times are required to be nondecreasing.
+
+This candidate uses a deterministic UART service contract. `Written` attests
+that the output met its declared start/service timing; notification of completion
+may arrive later. A backend unable to meet that timing reports `Failed`. This is
+a backend obligation, not a claim that an OS write establishes those facts.
+RTT sampling uses the declared frame finish, not delayed callback delivery time.
+An ACK received before that callback still advances the ledger; the callback
+does not subsequently install a probe for an already accepted frame. The added
+late-callback test exposed and fixed an initial implementation that measured
+from callback time. Production adapters with uncertain start/service timing need
+an explicit different timing contract and its corresponding analysis.
+
+`nextWake` exposes either queued-write readiness or the current retry token and
+its effective wake time. While a write is active, completion is the required
+next output-side event; incoming bytes can still be processed. A retry callback
+recomputes admission from the current ledger before consuming its alarm. Timeout
+backoff, RTT-probe invalidation and replay output are adopted together. Future
+replay admission defers the wake without pretending an attempt occurred.
+
+Paced replay releases the sync byte and each frame separately. The owner drops
+queued frames already covered by an ACK and rechecks every remaining frame's
+window at release time. A backend delay can therefore cause a later frame to
+fail admission after earlier bytes were already transmitted. A failed replay
+plan or queued release suspends further output, clears queued writes and cancels
+the retry alarm. Receives continue to expose ACKs and responses, and an ACK does
+not silently resume the session. This suspension policy is a candidate for
+review, not a finalized printer shutdown policy.
+
+A partial or failed write clears queued replay parts and invalidates sampling.
+With pending frames, further original sends require replay first. If no frames
+remain pending, the next original write includes synchronization padding. The
+owner retains original frame identity across recovery and never reissues a
+replayed payload under a fresh ticket. Completion events cannot undo acceptance.
+
+One lifecycle interaction narrows the replay bakeoff: because original tickets
+are allocated at attempted release, every previously attempted frame's fixed
+lower send bound is already past when replay begins. Under unchanged independent
+windows and fixed service times, pacing cannot improve timing feasibility over
+the earliest contiguous replay. The local SMT implication in
+`research/proofs/link-open-windows.smt2` verifies the per-frame step. Earlier
+examples where pacing helps concern staged-but-unattempted entries or revised
+windows, which this lifecycle does not model. Both replay modes remain exposed
+to inspect driver behavior and compare lifecycle alternatives.
+
+Tests cover ACK/completion ordering, duplicate completions, retained effects
+after a later failed operation, deferred original admission, partial-write
+recovery, expired retries, paced cancellation/revalidation, repeated data
+responses, diagnostic retention, RTT attribution and same-timestamp read
+partitioning. An independent expected-sequence peer accepts 64 payloads exactly
+once over repeated wraps: every two-frame batch loses its first original frame,
+then loses an ACK and receives another replay. Both burst and paced paths run;
+acceptance and notification occur once and each settled batch has no retry wake.
+This is a model execution using the separately checked frame decoder, not a
+firmware or live-driver run.
+
+The API does not enforce linear use of pure state; callers must maintain one
+continuous owner history and a fresh connection lifetime. It does not implement
+discovery, OS scheduling, physical timing evidence, dynamic clock/window revision,
+joint buffer-reservation maintenance, external cancellation of an active write,
+or the printer's shutdown/restart policy. It is an integrated executable design
+candidate, and remains subject to Carter's approval.
 
 ## Remaining review and work
 
