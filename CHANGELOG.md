@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore centered finite input-shaping kernels with exact convolution composition,
+  explicit past/future support and Cartesian-before-actuator ordering. Compare
+  11,970 native Cartesian/CoreXY positions and 1,260 support values, including
+  impulse inputs from all six upstream preset families.
+
 * Explore pressure advance as exact triangular convolution over nominal quadratic
   extrusion pieces, with explicit coefficient units, eligibility and exterior
   support. Compare 850 observations with the actual native host C calculation;

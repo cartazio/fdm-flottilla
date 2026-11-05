@@ -682,6 +682,79 @@ remain separate design obligations. The noncausal support requirement must be
 preserved when that integration is designed. No pressure-advance API or execution
 policy is finalized.
 
+`Candidate.InputShaper` treats input shaping as a finite weighted sum of translated
+trajectory observations. Its opaque exact `Kernel` contains canonical nonzero
+weights keyed by time offsets. Given traditional delays `d_i` and weights `a_i`,
+the constructor normalizes the weights to `w_i`, computes
+`mu = sum (w_i * d_i)`, and evaluates:
+
+```text
+shape k p t = sum_i w_i * p(t + mu - d_i)
+```
+
+Unit total weight preserves constant position; zero first moment preserves
+constant velocity. The constructor rejects zero total weight, combines coincident
+impulses, removes zero coefficients and ignores irrelevant input order and delay
+origin. Signed coefficients remain expressible. `isConvex` identifies nonnegative
+normalized kernels; only those receive the sampled-position convex-hull claim.
+There is no silent coefficient clipping or implicit vibration-tuning policy.
+
+Kernel composition is exact finite convolution: offsets add and weights multiply.
+Collecting equal offsets gives a canonical representation and a commutative
+`Monoid`; its identity samples at offset zero. If two kernels have mass one and
+first moment zero, the product has mass `1*1` and first moment `0*1 + 1*0`.
+The law tests compare fused and sequential evaluations, associativity, identity,
+commutativity, affine preservation, normalization invariances and sampled convex
+hulls. These are exact-rational reference laws, not floating reassociation or
+runtime performance claims.
+
+`support` reports nonnegative past and future input requirements. The required
+interval at time `t` is `[t-past,t+future]`; it encloses all nonzero sampling
+offsets and also `t`. Composition requires at most the sum of the two requirements.
+The minimum and maximum nonzero offsets always add exactly in finite convolution:
+each extreme coefficient is a product of two nonzero extreme coefficients.
+For convex centered kernels these extrema straddle zero, so past/future
+requirements also add exactly. Signed centered kernels can be one-sided; opposing
+one-sided offsets can need less than the sum of the nonnegative requirements.
+A test witnesses that distinction. Future support means output may begin before nominal motion, while
+past support extends its tail. These are trajectory facts for a runtime to honor,
+not evidence that a live queue currently owns those intervals.
+
+`shapeVector` applies independent kernels in Cartesian coordinates. The existing
+machine map then converts the result to actuator distances. A checkable example
+shows why different X/Y kernels generally cannot be moved after CoreXY mixing.
+This factorization does not inherit the upstream dummy-move/callback-wrapper
+mechanism. It does preserve the tested position observations of that mechanism.
+
+`tools/shaper_oracle.c` compiles the actual pinned `kin_shaper.c`, Cartesian and
+CoreXY callbacks with `trapq.c` from the separate upstream checkout. The generator
+extracts the actual upstream preset definitions and their matrix helpers without
+importing the host application. All six families (ZV, ZVD, MZV, EI, 2hump EI and
+3hump EI) supply impulse inputs at three frequency/damping settings. Disabled,
+asymmetric and signed kernels, three axis layouts and two trajectory recipes
+complete 126 scenarios. The Haskell implementation consumes those impulses; this
+does not claim a Haskell port of preset synthesis or calibration.
+
+All 11,970 Cartesian/CoreXY position observations agree at tolerance
+`1e-11 * max(1,abs(expected))` mm; the maximum absolute discrepancy is
+`5.684341886080802e-14 mm`, with its exact witness retained. All 1,260 native
+generation-window values agree within `1e-14` seconds, with maximum discrepancy
+`1.295260195396016e-18` seconds. Native activation lead corresponds to future
+input support, and native output tail to past support. Tests exercise both
+optimized single-axis and general mixed-axis callbacks. One trajectory recipe
+deliberately changes velocity direction discontinuously to examine kernel
+boundaries; these recipes are not all machine-admitted motion plans.
+
+Regenerate with `uv run --no-project --with tzdata python tools/shaper_reference.py ../upstream/klipper PATH_TO_NATIVE_CLANG`.
+The generator syntax-checks C before compilation/execution and retains source,
+compiler, executable, preset-input and output provenance. The harness locally
+suppresses two upstream signed/unsigned size-comparison warnings; its compile
+flags also suppress upstream unused-parameter and unknown-attribute warnings.
+Cabal tests replay the immutable fixture without Python or C compilation.
+Library builds and tests have no such warning suppression. Kernel APIs, numeric
+representation, online queue ownership, live configuration changes, preset
+synthesis and step generation remain open.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
