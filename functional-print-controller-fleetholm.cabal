@@ -188,7 +188,7 @@ test-suite numerics
     type: exitcode-stdio-1.0
     hs-source-dirs: test/numerics test/support
     main-is: Main.hs
-    other-modules: BrakingProbe HeadKinematicsLaws FrameLaws HeadFixture
+    other-modules: BrakingProbe HeadKinematicsLaws FrameLaws MovingFrameLaws HeadFixture
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
                    process >=1.6 && <1.7

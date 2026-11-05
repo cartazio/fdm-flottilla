@@ -1,9 +1,10 @@
 -- Shared numerical workload, not a machine configuration. Author: Carter Schonwald
-module HeadFixture (angles, tip, configuration, path, fixedTipSlides) where
+module HeadFixture (angles, tip, configuration, path, framePath, fixedTipSlides) where
 
 import Fleetholm.Mechanics
 import Fleetholm.Reference.HeadFunction qualified as A
 import Fleetholm.Reference.HeadKinematics qualified as K
+import Fleetholm.Reference.Frame qualified as F
 import Fleetholm.Vector (Vector3 (..))
 
 angles :: Double -> K.Jet (Vector3 (K.Angle Double))
@@ -26,9 +27,18 @@ configuration s = case (tip s,angles s) of
 -- explicit first/second derivatives above. Both interpretations run the same
 -- path in the tests and benchmark.
 path :: Floating a => Double -> a -> Vector3 (Quantity Length a)
-path tool s = A.toolTip (millimetres (realToFrac tool))
-    (millimetres <$> Vector3 (100+20*s+3*s*s) (50-5*s) (30+2*s*s))
-    (K.radians <$> Vector3 (0.2+0.3*s+0.1*s*s) (-0.4+0.6*s-0.2*s*s) (0.7-0.5*s+0.3*s*s))
+path tool s = A.toolTip (millimetres (realToFrac tool)) (slideValues s) (angleValues s)
+
+-- Matrix composition and direct vector action must describe the same head.
+framePath :: Floating a => Double -> a -> Vector3 (Quantity Length a)
+framePath tool s = F.coordinates (F.applyPoint (A.pose (slideValues s) (angleValues s))
+    (F.point (millimetres <$> Vector3 0 0 (-realToFrac tool))))
+
+slideValues :: Num a => a -> Vector3 (Quantity Length a)
+slideValues s = millimetres <$> Vector3 (100+20*s+3*s*s) (50-5*s) (30+2*s*s)
+
+angleValues :: Fractional a => a -> Vector3 (K.Angle a)
+angleValues s = K.radians <$> Vector3 (0.2+0.3*s+0.1*s*s) (-0.4+0.6*s-0.2*s*s) (0.7-0.5*s+0.3*s*s)
 
 fixedTipSlides :: Floating a => a -> Vector3 (Quantity Length a)
 fixedTipSlides s = A.compensate (millimetres 100)

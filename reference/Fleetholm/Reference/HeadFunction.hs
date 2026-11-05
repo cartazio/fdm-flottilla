@@ -1,10 +1,11 @@
 {-# LANGUAGE RankNTypes #-}
 -- Value-only mechanism and an AD interpretation. Author: Carter Schonwald
 -- Same coincident-pivot head as HeadKinematics; not a general machine API.
-module Fleetholm.Reference.HeadFunction (toolTip, compensate, differentiate, differentiateForward) where
+module Fleetholm.Reference.HeadFunction (pose, toolTip, compensate, differentiate, differentiateForward) where
 
 import Fleetholm.Mechanics
 import Fleetholm.Reference.Frame (Angle, inRadians)
+import Fleetholm.Reference.Frame qualified as Frame
 import Fleetholm.Reference.HeadKinematics (Jet (..))
 import Fleetholm.Vector (Vector3 (..))
 import Numeric.AD.Mode.Tower qualified as AD
@@ -12,6 +13,13 @@ import Numeric.AD.Mode.Forward qualified as Forward
 
 zipV :: (a -> b -> c) -> Vector3 a -> Vector3 b -> Vector3 c
 zipV f (Vector3 a b c) (Vector3 x y z) = Vector3 (f a x) (f b y) (f c z)
+
+-- Same head as the direct vector action below, now expressed as a full pose.
+-- The caller names the tool/pivot frame and the frame containing the slides.
+pose :: Floating a => Vector3 (Quantity Length a) -> Vector3 (Angle a) -> Frame.Transform tool machine a
+pose slides (Vector3 a b c) = Frame.compose (Frame.translation (Frame.vector slides))
+    (Frame.compose (Frame.rotation Frame.Z c)
+        (Frame.compose (Frame.rotation Frame.Y b) (Frame.rotation Frame.X a)))
 
 -- The three rotations act on lengths. Their coefficients are dimensionless;
 -- scalar polymorphism lets Double and AD interpret the very same expression.

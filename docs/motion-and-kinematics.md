@@ -161,11 +161,13 @@ curvature term from acceleration.
 
 `cabal test numerics --offline --test-show-details=direct` runs the comparison.
 It covers 15 combinations of 50–200 mm tool length and path samples with all
-three angles varying. Tests compare all four methods through second derivatives,
+three angles varying. Tests compare the four derivative evaluators through second derivatives,
 cross the two explicit methods' compensation and forward calculations, and compare
 derivatives against centered differences of positions. A separate analytic test
 checks the fixed-tip witness and both terms of the retiming rule. AD also
 differentiates the value-only compensation function and a constant path.
+The full matrix-frame pose is checked against the direct head calculation on
+the same fifteen samples, through second derivatives.
 
 Numerical agreement is tested at 10⁻⁹ mm for the value/parameter-derivative
 comparison. Finite-difference tolerances are looser because differencing adds
@@ -190,7 +192,15 @@ a shared rigid placement \(G\), since \((GW)^{-1}(GT)=W^{-1}T\).
 The tests check composition, inverse, relative point action, and rejection of
 three frame/point/vector type mistakes by GHC.
 
-This candidate currently acts on coordinate values at one instant. Its vector
+The scalar parameter of points, vectors, and transforms is now polymorphic, so
+the same operations compose over `Double` or the AD scalar algebras. Frame
+labels and physical dimensions remain nominal roles. `rotation` is the smooth
+mathematical map; `checkedRotation` rejects nonfinite concrete input angles.
+The former is not a certificate that an evaluated transform has finite entries.
+This separation avoids putting a validation branch inside the model merely to
+make the scalar parameter satisfy `RealFloat`.
+
+Each frame action evaluates coordinate values at one instant. Its vector
 action \(v\mapsto Rv\) must not be confused with differentiating a moving
 point in a moving frame. If \(x(t)=R(t)y(t)+a(t)\), then
 
@@ -200,10 +210,44 @@ point in a moving frame. If \(x(t)=R(t)y(t)+a(t)\), then
 \ddot x=\ddot R y+2\dot R\dot y+R\ddot y+\ddot a.
 \]
 
-Differentiating the complete relative map is the next composition to exercise.
-The current frame candidate fixes its scalar to `Double`; the AD head example
-does not yet differentiate this frame API. These are two executable design
-probes with an explicit integration obligation.
+The moving-frame test differentiates the complete relative map. Consider a head
+whose pivot translates as \((100+10s,20s,30)\) mm, with a 50 mm tool and head
+tilt \(\theta(s)=0.4s+0.1s^2\) radians. Let the workpiece origin translate as
+\((5s,10s^2,0)\) mm and rotate about Z by \(\phi(s)=0.6s\) radians.
+Here \(s\) is dimensionless progress. Subtracting the workpiece origin from
+the tool tip in world coordinates gives
+
+\[
+u(s)=\begin{pmatrix}
+100+5s-50\sin\theta(s)\\
+20s-10s^2\\
+30-50\cos\theta(s)
+\end{pmatrix}\ \mathrm{mm},
+\qquad p(s)=R_z(-\phi(s))u(s).
+\]
+
+At \(s=0\), \(u=(100,0,-20)\), \(u'=(-15,20,0)\), and
+\(u''=(-10,-20,8)\), all in millimetres because the parameter is dimensionless.
+The differentiated relative position is
+
+\[
+p=(100,0,-20),\qquad p'=(-15,-40,0),\qquad p''=(-22,-2,8).
+\]
+
+Omitting \(2R'u'\) would give \((-46,-20,8)\) for the second derivative.
+This is an analytic witness independent of the AD implementation. Five samples
+also compare the composed frame expression with independently expanded point
+coordinates, using different AD modes. A further test changes the common
+observer with a progress-dependent translation and noncommuting rotations.
+Relative position and its first two derivatives agree before and after that
+change: the cancellation \((GW)^{-1}(GT)=W^{-1}T\) survives differentiation.
+
+These are parameter derivatives. The time-law chain rule above is still needed
+to obtain physical velocity and acceleration. The AD adapter currently returns
+the three coordinate quantities and does not retain a frame label on its output
+jet. A public path interface must preserve the distinction between the point
+and its derivative vectors; scalar-polymorphic frame composition alone does not
+settle that API.
 
 ## Measuring the derivative interpretation
 
@@ -231,7 +275,8 @@ It is not a comparison of every AD mode, a test of a staged derivative compiler,
 or a bound on controller latency. A cost difference can justify investigating
 specialization; it cannot by itself choose the public semantic interface.
 
-On 2026-11-05, native Windows, AMD Ryzen 9 5950X, GHC 9.14.1, `ad` 4.5.6,
+At checkpoint `1a705e1` on 2026-11-05, native Windows, AMD Ryzen 9 5950X,
+GHC 9.14.1, `ad` 4.5.6,
 the command above gave the following four trial times. Allocation is per
 evaluation, rounded to the nearest byte; the small amortized harness allocation
 is included. Dependencies used Cabal's existing store builds; the local package
@@ -266,10 +311,11 @@ and its time parameterization. Process behavior such as extrusion or spindle
 synchronization must compose with those concerns. It cannot be defined as an
 extra Euclidean coordinate in every machine's position.
 
-The current kernel computes tip position, not a full frame-valued pose. It also
-accepts local angle derivatives rather than constructing a global orientation
-path. Extending either part requires a representation decision still owed to
-Carter; this kernel does not settle it by naming a type `Configuration`.
+`HeadFunction.pose` now computes a full frame-valued pose for this explicit
+head. The explicit derivative kernel still accepts local angle derivatives;
+neither implementation constructs a global orientation path or selects an
+inverse-kinematics branch. Those representation decisions remain owed to Carter;
+this example does not settle them by naming a type `Configuration`.
 
 The closed formula and joint composition need not become competing user APIs. Composition
 can retain the machine's structure while a compiler specializes it into a direct

@@ -7,7 +7,7 @@ import Fleetholm.Mechanics
 import Fleetholm.Reference.HeadKinematics qualified as K
 import Fleetholm.Reference.HeadFunction qualified as A
 import Fleetholm.Vector (Vector3 (..))
-import HeadFixture (angles, tip, configuration, path, fixedTipSlides)
+import HeadFixture (angles, tip, configuration, path, framePath, fixedTipSlides)
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -32,6 +32,8 @@ run = do
                 (near 1e-9 (observe direct) (observe differentiated))
             check "nested forward AD agrees with explicit second-order propagation"
                 (near 1e-9 (observe direct) (observe (A.differentiateForward (path tool) s)))
+            check "full frame composition agrees with direct vector action through second derivatives"
+                (near 1e-9 (observe direct) (observe (A.differentiate (framePath tool) s)))
             forM_ [(K.ClosedForm,K.JointComposition),(K.JointComposition,K.ClosedForm)] $ \(inverse,forward) -> do
                 let joints = K.compensate inverse (millimetres tool) (tip s) (angles s)
                 check "cross-method compensation recovers position and its derivatives"

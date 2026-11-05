@@ -4,6 +4,7 @@ module Main (main) where
 import BrakingProbe qualified
 import HeadKinematicsLaws qualified
 import FrameLaws qualified
+import MovingFrameLaws qualified
 
 main :: IO ()
-main = BrakingProbe.run >> HeadKinematicsLaws.run >> FrameLaws.run
+main = BrakingProbe.run >> HeadKinematicsLaws.run >> FrameLaws.run >> MovingFrameLaws.run
