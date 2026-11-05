@@ -29,6 +29,7 @@ import DeliveryLaws qualified
 import DispatchLaws qualified
 import TransmissionLaws qualified
 import ReliableLaws qualified
+import StreamLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -39,6 +40,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    StreamLaws.run
     ReliableLaws.run
     TransmissionLaws.run
     DispatchLaws.run

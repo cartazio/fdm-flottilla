@@ -1456,9 +1456,50 @@ This is a model execution, not a native firmware run.
 Three local SMT obligations in `research/proofs/reliable-frontiers.smt2` check
 modulo uniqueness within the bounded window, notification-frontier preservation,
 and the concrete stale alias. They do not prove protocol freshness or Haskell
-refinement. Byte stream resynchronization, bootstrap negotiation, RTT/RTO policy,
+refinement. Bootstrap negotiation, RTT/RTO policy,
 duplicate-NAK suppression, live writes and joint retry/deadline scheduling remain
 open. The ledger API and its notification policy remain provisional.
+
+## Incremental frame recovery
+
+`Candidate.Stream` is a pure byte-stream consumer over `Candidate.Wire` frames.
+Its opaque state either holds an incomplete frame prefix or counts bytes in an
+unfinished recovery region. `feed` emits validated frames with absolute offsets,
+corruption diagnostics, and complete discarded spans. `finish` inspects whether
+the stream ends at a boundary, inside a frame, or inside recovery; it does not
+invent missing bytes. It neither interprets payload commands nor updates the
+reliable-link ledger.
+
+The candidate's contract is exact composition: feeding `x <> y` produces the
+same events and final state as feeding `x` and then `y`. A valid frame can contain
+sync bytes in its payload. After detecting corruption, recovery discards through
+the first sync byte, including one already examined inside a failed frame.
+Corruption is diagnosed as soon as the available prefix determines it; its full
+discarded span is emitted once the recovery delimiter arrives. Padding sync bytes
+at a frame boundary produce discard events without corruption diagnostics.
+
+State retains at most 63 bytes of an incomplete frame and no bytes of an
+unbounded corrupt region. Retained prefixes and accepted frames are copied from
+input chunks so a small slice does not retain an arbitrarily large read buffer.
+Returned event lists still grow with the number of events; this is not a claim
+of bounded memory for an entire returned batch or a performance measurement.
+
+The native oracle calls the pinned `msgblock_check` itself over 92 input cases
+and 840 chunk variants. Tests match recovered frame bytes and absolute offsets,
+and independently check the candidate's full event/state composition, byte
+accounting, empty-input identity and retained-prefix bound. Cases include every
+proper prefix of a maximum-length frame, nested frame-looking payloads, corrupt
+headers/CRC/trailers, sync padding, and noise. All partitions of several short
+streams are also checked, plus recovery from 100,000 corrupt bytes.
+
+Native residual state is deliberately a separate observation: its parser waits
+for five bytes even when already seeking synchronization. Eight zero bytes in
+one read leave no native residual; reads of five and three leave three bytes.
+Both leave the candidate at the same counted recovery state. Diagnostics and
+their timing are therefore not native-compatible, while the recovered-frame
+projection matches this corpus. These finite tests are not a general refinement
+proof. OS reads, connection lifetime and integration with ledger/retry policy
+remain open, and the stream API remains provisional.
 
 ## Remaining review and work
 

@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore chunk-independent incremental frame recovery with explicit partial EOF
+  and corruption spans, bounded retained prefixes, and native recovered-frame
+  comparison across 92 cases / 840 read partitions. Preserve the native parser's
+  chunk-dependent EOF residual as a deliberate semantic difference.
+
 * Explore an established-link frame ledger with separate acceptance and
   notification frontiers, retained replay bytes, bounded frame/byte credit and
   response preservation. Check 8,192 sequence cases and a 300-frame loss/replay
