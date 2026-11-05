@@ -3,17 +3,23 @@
 module Candidate.PressurePath
     ( Prepared, prepare, reference, Problem (..), Output, compile, compiled, barriers
     , Attribution (..), AttributionProblem (..), attribute
+    , StepProblem (..), AttributedCrossing, crossing, contributions, steps
     ) where
 
 import Candidate.Mechanics
+import Candidate.Clock qualified as C
 import Candidate.Path qualified as P
 import Candidate.PressureAdvance qualified as A
+import Candidate.Steps qualified as S
+import Control.Monad (foldM)
 import Data.Bifunctor (first)
 import Data.IntMap.Strict (IntMap)
 import Data.IntMap.Strict qualified as Map
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (catMaybes)
+import Data.Sequence qualified as Seq
+import Data.Foldable (toList)
 import Fleetholm.Diagnostic (Located (..), Span)
 import Fleetholm.IR qualified as IR
 
@@ -69,3 +75,29 @@ attribute (Output (Prepared _ sources _) result) polynomial
     locate A.InitialRest = Right InitialRest
     locate A.FinalRest = Right FinalRest
     locate (A.SourcePiece i) = maybe (Left (MissingSource i)) (Right . FromSource) (Map.lookup i sources)
+
+data StepProblem = StepProblem !S.Problem | AttributionFailure !AttributionProblem | MissingCoefficients
+    deriving (Eq, Show)
+data AttributedCrossing actuator = AttributedCrossing [Attribution] !(S.Crossing actuator) deriving (Eq, Show)
+crossing :: AttributedCrossing actuator -> S.Crossing actuator
+crossing (AttributedCrossing _ event) = event
+contributions :: AttributedCrossing actuator -> [Attribution]
+contributions (AttributedCrossing sources _) = sources
+
+-- The supplied print origin is the beginning of emitted pressure support,
+-- compiledBegin, not nominal time zero. Barriers remain nominal annotations;
+-- this adapter does not declare a joint Cartesian/extruder drain schedule.
+steps :: S.Precision -> S.Grid actuator -> S.StepIndex actuator -> C.Instant C.Print -> Output
+    -> Either StepProblem ([AttributedCrossing actuator],S.Cursor actuator)
+steps precision grid initial origin output = do
+    let result = compiled output
+    cursor <- first StepProblem (S.start grid initial origin (A.compiledSample result (A.compiledBegin result)))
+    (events,final) <- foldM consume (Seq.empty,cursor) (A.polynomials result)
+    pure (toList events,final)
+  where
+    consume (events,cursor) polynomial = do
+        sources <- first AttributionFailure (attribute output polynomial)
+        cs <- maybe (Left MissingCoefficients) Right (NE.nonEmpty (A.coefficients polynomial))
+        phase <- first StepProblem (S.polynomialPhase (A.polynomialDuration polynomial) cs)
+        (next,final) <- first StepProblem (S.advancePolynomial precision phase cursor)
+        pure (events <> Seq.fromList (AttributedCrossing sources <$> next),final)

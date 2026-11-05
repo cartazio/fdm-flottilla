@@ -6,18 +6,22 @@ module Candidate.Steps
     , Precision, precision, Phase, phase, Problem (..)
     , Cursor, start, index, position, time, commandedPosition
     , Crossing, direction, destination, boundary, earliest, latest
-    , advance
+    , advance, PolynomialPhase, polynomialPhase, advancePolynomial
     ) where
 
 import Candidate.Clock qualified as C
 import Candidate.Mechanics
+import Candidate.Polynomial qualified as P
+import Data.List (sortBy)
+import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty qualified as NE
 
 type LengthQ = Quantity Length Rational
 type TimeQ = Quantity Time Rational
 
 newtype Pitch = Pitch LengthQ deriving (Eq, Show)
 newtype Precision = Precision TimeQ deriving (Eq, Show)
-data Problem = NonPositivePitch | NonPositivePrecision | NonPositiveDuration | OutsideInitialCell
+data Problem = NonPositivePitch | NonPositivePrecision | NonPositiveDuration | OutsideInitialCell | DiscontinuousPosition
     deriving (Eq, Show)
 
 pitch :: LengthQ -> Either Problem Pitch
@@ -146,3 +150,47 @@ advance (Precision epsilon) (Phase dt v a) (Cursor g@(Grid (Pitch p) _) initial 
             | beyond (at mid) target = root target l mid
             | otherwise = root target mid u
           where mid = scale (1/2) (add l u)
+
+-- Absolute position coefficients in normalized local time u=t/duration. Every
+-- coefficient has length units. This accepts any finite degree; the pressure
+-- compiler currently produces at most quartics. No implicit fitting is done.
+data PolynomialPhase = PolynomialPhase !TimeQ !(NonEmpty LengthQ) deriving (Eq, Show)
+
+polynomialPhase :: TimeQ -> NonEmpty LengthQ -> Either Problem PolynomialPhase
+polynomialPhase dt cs | dt > seconds 0 = Right (PolynomialPhase dt cs)
+                      | otherwise = Left NonPositiveDuration
+
+-- Exact reference: enumerate possible grid planes using a Bernstein image
+-- bound, isolate their roots, and process them in algebraic order. This is a
+-- correctness-oriented alternative to the quadratic monotone cell walk.
+advancePolynomial :: Precision -> PolynomialPhase -> Cursor actuator
+    -> Either Problem ([Crossing actuator],Cursor actuator)
+advancePolynomial (Precision epsilon) (PolynomialPhase dt cs) (Cursor g@(Grid (Pitch p) gridOrigin) initial origin x0)
+    | NE.head cs /= x0 = Left DiscontinuousPosition
+    | otherwise = Right (events,Cursor g final (C.after dt origin) (foldl1 add cs))
+  where
+    -- Normalize position to grid steps and time to [0,1]. The scalar root solver
+    -- never receives an unlabeled mixture of physical units.
+    normalizedStart = ratio (difference (NE.head cs) gridOrigin) p
+    normalizedTail = [ratio c p | c <- NE.tail cs]
+    curve = P.polynomial (normalizedStart:normalizedTail)
+    (low,high) = P.unitBounds curve
+    planes = [ceiling (low-1/2)..floor (high-1/2)]
+    candidates = sortBy (\(_,a) (_,b) -> P.compareRoots a b)
+        [(k,r) | k <- planes, let shifted = P.polynomial ((normalizedStart-fromInteger k-1/2):normalizedTail)
+               , r <- case P.roots shifted of P.Everywhere -> []; P.Finite rs -> rs
+               , P.lower r /= 1
+               , P.lower r == 0 && P.upper r == 0 || P.signBefore r /= P.signAfter r]
+    (events,final) = consume initial candidates
+    consume current [] = ([],current)
+    consume current@(StepIndex n) ((k,r):rest)
+        | P.signAfter r > 0 && n == k = emit Forward (StepIndex (k+1))
+        | P.signAfter r < 0 && n == k+1 = emit Backward (StepIndex k)
+        | otherwise = consume current rest
+      where
+        emit d next =
+            let narrow = until (\q -> scale (P.upper q-P.lower q) dt <= epsilon) P.refine r
+                target = add gridOrigin (scale (fromInteger k+1/2) p)
+                event = Crossing d next target (C.after (scale (P.lower narrow) dt) origin) (C.after (scale (P.upper narrow) dt) origin)
+                (following,lastIndex) = consume next rest
+            in (event:following,lastIndex)

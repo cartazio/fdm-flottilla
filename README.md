@@ -994,8 +994,8 @@ Regenerate with `uv run --no-project --with tzdata python tools/steps_reference.
 `Candidate.Path` now connects the finite compiler's floating timed phases to
 these crossings through the two explicit policies described below. Finite input
 shaping is connected by `Candidate.ShapedPath`; `Candidate.PressurePath` now
-connects nominal extrusion to pressure polynomial compilation. Its downstream
-crossing and admission contracts remain separate;
+connects nominal extrusion to pressure polynomial compilation and general
+polynomial crossings. Its admission contract remains separate;
 pressure-advance
 smoothing cannot simply be treated as another quadratic phase. The pulse-selection
 and quantization candidates below expose the next boundaries; their integration
@@ -1878,7 +1878,7 @@ admission for these quadratic paths. Endpoint preservation alone does not imply
 the shaped intermediate motion is admissible. Policy selection and any repair or
 retiming remain design work.
 The pressure polynomial compiler below remains a separate branch. Its joint
-schedule with Cartesian shaping, higher-degree crossing/admission, online
+schedule with Cartesian shaping, higher-degree admission, online
 publication, runtime waiting and hardware integration remain open boundaries.
 
 ## Exact admission of transformed quadratic motion
@@ -2022,8 +2022,71 @@ kernel-primitive identities; they do not prove the implementation's partition
 construction or whole-pipeline equivalence.
 
 Both implementations are finite exact references, not measured production hot
-paths. Quartic crossing isolation, extrema/admission, shared batch scheduling and
-online support/publication remain necessary downstream work.
+paths. The crossing candidate below supplies exact quartic root isolation;
+extrema/admission, shared batch scheduling and online support/publication remain
+necessary downstream work.
+
+## Polynomial crossings and pressure execution lowering
+
+`Candidate.Polynomial` is a scalar reference calculus on normalized time `[0,1]`.
+Its opaque polynomial stores rational coefficients in increasing powers, with
+trailing zeros removed. The zero polynomial has the root-set denotation
+`Everywhere`; a nonzero constant has `Finite []`. These cases must not be conflated
+when motion remains exactly on a half-step plane.
+
+Distinct roots are isolated through a square-free polynomial and its Sturm
+sequence. A root is either an exact rational point or a rational interval with
+nonroot endpoints containing exactly one distinct root. The original polynomial
+is retained to recover the signs immediately before and after that root, including
+even-multiplicity tangencies and odd-multiplicity stationary crossings. Explicit
+`refine` preserves the root. `compareRoots` checks a polynomial gcd for equality
+inside the interval intersection, then refines distinct roots until they separate.
+It does not equate overlapping enclosures or compare rounded representatives.
+The implementation is a new exact reference; the distinction between isolation,
+refinement and root counting is also documented in the
+[SymPy polynomial reference](https://docs.sympy.org/latest/modules/polys/reference.html).
+No SymPy dependency enters the Haskell library or these tests.
+
+`Candidate.Steps.polynomialPhase` accepts a positive duration and nonempty absolute
+position coefficients, each with length units. `advancePolynomial` checks that the
+initial coefficient equals the cursor position. It normalizes position to grid
+steps and time to `[0,1]`, then uses a Bernstein coefficient hull to bound the
+finite set of possible half-step planes. For each plane it isolates roots and
+orders them algebraically. Root-side signs and the current cell implement the
+existing policy: interior tangent touches emit nothing; endpoint ties retain the
+cell; departure from a boundary can emit at the next phase's start. A constant
+boundary plateau creates no artificial roots or steps. This API handles finite
+polynomial degree generally; its intended current use is degree at most four.
+
+The resulting values use the existing opaque `Steps.Crossing` type. Their closed
+print-time enclosures satisfy the supplied physical time precision, and enter the
+existing `Pulse.quantize` boundary. Precision does not itself guarantee a unique
+rounded tick: a retained witness at 12 MHz has a 1 ns enclosure straddling adjacent
+ticks. Recompiling that finite output at 1 ps preserves the crossing sequence,
+narrows each enclosure, and resolves the fixture's ambiguity. This is explicit
+refinement evidence, not a claim that any fixed precision resolves every tick tie.
+
+`Candidate.PressurePath.steps` now lowers the pressure compiler's emitted pieces,
+attaching their source-region contributions to each crossing. Its print origin is
+the beginning of emitted pressure support, including the leading smoothing tail.
+The final cursor includes both tails and ends at the nominal final E coordinate.
+This origin convention is explicit; nominal barrier annotations still supply no
+joint synchronization or drain guarantee with Cartesian shaping.
+
+Tests cover 144 factored quartics with known rational roots and multiplicities,
+irrational quartic roots, equality of shared irrational roots across polynomials,
+27 comparisons against the independent quadratic crossing implementation, and
+36 quartic subdivision cases. A fourth-order tangent and a stationary cubic
+crossing exercise the distinction between touching and passing a plane. Pressure
+integration checks both earlier path lowerings, exact integral values at crossing
+enclosures, source attribution, empty tracks, and certified tick conversion.
+Three local SMT queries check quartic power-to-Bernstein conversion, nonnegative
+partition-of-unity weights, and the half-step enumeration inequality. They do not
+prove the root-isolation implementation or whole-pipeline execution.
+
+This enumeration and rational arithmetic form a finite correctness reference.
+Production costs, retained-root refinement instead of recompilation, transformed
+pressure limits, and joint scheduling remain design work.
 
 ## Remaining review and work
 

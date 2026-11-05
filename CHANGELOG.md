@@ -4,6 +4,13 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Add an exact scalar polynomial root-isolation reference and a general
+  polynomial step-crossing candidate. Preserve endpoint/plateau/tangency policy,
+  compare with quadratic crossings, and connect emitted pressure polynomials to
+  attributed crossings and existing tick quantization. Retain a coarse-enclosure
+  ambiguity witness and verify explicit refinement. This is provisional finite
+  reference work; quartic admission and joint scheduling remain open.
+
 * Preserve admitted pressure eligibility through scheduled motion and exact path
   lowering. Connect nominal extrusion to pressure compilation with source
   attribution and nominal barrier retention. Compare symbolic triangular-kernel
