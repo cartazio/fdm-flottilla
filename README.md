@@ -375,8 +375,9 @@ explicitly distinguished from a chain with a predecessor.
 
 The segment constructor accumulates independent invalid fields. Zero XYZ travel
 is rejected at this geometric boundary; it is not silently reinterpreted as an
-extrusion-only move. Machine admission, extrusion-only motion, tool transforms,
-extra-axis implementations and runtime ownership remain separate work.
+extrusion-only move. Machine admission and extrusion-only motion are separate
+passes described below; tool transforms, additional axis implementations and
+runtime ownership remain separate work.
 
 The geometry reference mode supplies raw displacements and policy values to the
 Haskell candidate. Upstream-derived constraints are used only as expected results.
@@ -487,10 +488,10 @@ A separate Haskell test feeds ordinary modal G-code through the library
 interpreter and a fixed-policy test adapter into mixed-motion lookahead. That
 adapter handles the motion-only test program, not dwell/barrier scheduling or
 the complete shared IR. The candidate remains a pure compiler pass, with no
-new execution monad or runtime ownership model selected. Machine admission,
-multiple extruders, timed trajectory lowering, pressure advance and hardware
-are outside this composition's evidence; the floating-to-exact trajectory
-contract mismatch above remains open.
+new execution monad or runtime ownership model selected. Its original reference
+corpus excludes machine admission, multiple extruders, timed trajectory lowering,
+pressure advance and hardware. The passes below extend some of those boundaries;
+the strict floating-to-exact trajectory mismatch remains separately observed.
 
 `Candidate.Envelope` is a separate exact whole-path alternative for the numeric
 contract mismatch. Proposed squared speeds are ceilings. Each positive-length
@@ -569,8 +570,9 @@ earlier dwell already caused an internal batch drain. Batch-level failures are
 located at the first statement of the affected batch, not attributed solely to
 that statement. Settings and thermal permission are explicit fixed inputs to this
 finite compiler run. This is not an implementation of live heater authorization,
-machine admission, configuration changes, bounded-memory streaming, or runtime
-submission. Selecting this candidate would also select its batch-envelope policy;
+configuration changes, bounded-memory streaming, or runtime submission.
+The Cartesian-space machine admission described below is now required explicitly
+by compiler settings. Selecting this candidate would also select its batch-envelope policy;
 neither choice has received Carter's design approval.
 
 Tests exercise native Haskell emission and G-code input, every fragment split of
@@ -580,6 +582,52 @@ zero motion and tentative failure after a prior drain. The reviewable input is
 `examples/mixed-timeline.gcode`; its emitted event observations are retained in
 the captured laws-test output. The existing CLI continues to emit its earlier
 frontend IR and does not execute this experimental timeline.
+
+`Candidate.Machine` separates configured axis intervals, caller-supplied reference
+knowledge, tool coordinates, actuator coordinates and motion ceilings. Cartesian
+and CoreXY share the inspected host's destination-admission rule. A moving axis
+must be referenced and its destination must lie within its configured interval;
+an unmoved unknown axis neither becomes known nor prevents an independent move.
+Failures on independent axes accumulate. This is explicitly destination checking:
+the source permits an already-out-of-range coordinate to move back into range,
+and ignores an out-of-range coordinate that remains unchanged. The candidate
+matches that surface rather than claiming whole-path containment or collision
+checking. Whether to retain or replace that policy remains a design decision.
+
+The opaque `Knowledge` value begins unknown. `establish` and `forget` update
+specific axes as pure caller-supplied observations; neither performs homing or
+proves a physical reference was acquired. Configured intervals never double as
+unknown-state sentinels. Homing procedures, loss of position, carriage activation
+and their runtime evidence remain outside this module.
+
+`ToolPosition` and `ActuatorPosition` are distinct scalar-polymorphic newtypes
+over coherent lengths. Cartesian is the identity map. CoreXY uses
+`A=X+Y`, `B=X-Y`, `Z=Z`, with the inverse half-sum/half-difference map. These are
+distance-coordinate transforms before step-count and rotation-distance conversion.
+Exact rational roundtrip tests accompany comparison with actual upstream inverse
+methods. The forward definitions were checked against the host-side C kinematics
+source; no C step-generation implementation is claimed here. `Vector3` now lives
+in a small shared module, so machine geometry does not depend on the planner.
+
+For Z travel, `path_distance / abs(delta_Z)` converts Z speed and acceleration
+ceilings into path ceilings. The compiler's settings require both a machine model
+and explicit reference knowledge. Machine and extrusion admission failures
+accumulate before dependent limiting and junction analysis; extrusion notices
+survive a simultaneous machine failure. Limits intersect the prepared motion
+while preserving the original auxiliary acceleration ceiling. A vertical G-code
+test verifies the emitted profile's speed and 2.05-second duration for a 10 mm
+move under 5 mm/s and 100 mm/s² Z limits.
+
+`tools/machine_reference.py` captures actual `check_move`, `_check_endstops` and
+`calc_position` behavior for both inspected host kinematics classes. The 192
+admission cases span all eight reference-knowledge subsets, bounds, partial-axis
+movement and recovery destinations; 54 inverse-coordinate cases cover both maps.
+Acceptance and first-error classes agree, and path limits match at tolerance
+`1e-11 * max(1,abs(x),abs(y))`. The candidate additionally reports independent
+faults. The fixture mocks rails and limit application and excludes dual carriage,
+homing motion, calibration, C iteration, MCU and hardware. Regenerate with
+`uv run --no-project --with tzdata python tools/machine_reference.py ../upstream/klipper`.
+Machine APIs and the compiler's admission policy remain provisional.
 
 ## Remaining review and work
 

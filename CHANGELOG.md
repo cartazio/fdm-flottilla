@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Separate Cartesian-space admission, axis reference knowledge and Cartesian/CoreXY
+  actuator maps. Require machine context in the finite compiler, accumulate its
+  failures with extrusion failures, and apply Z path limits before planning.
+  Verify 192 host admission and 54 inverse-coordinate cases; homing remains separate.
+
 * Libraryify finite shared-IR compilation in an opaque newtyped Haskell monad.
   Emit relative motion, hold and completion-wait events with source locations;
   preserve fragment composition and tentative failure. Retain a mixed G-code

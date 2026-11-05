@@ -2,7 +2,7 @@
 -- Author: Carter Schonwald
 module Candidate.Motion
     ( Request (..), Problem (..), Assessment (..), Prepared, prepare
-    , pathLength, pathSpeed, pathAcceleration, extrusionOf
+    , pathLength, pathSpeed, pathAcceleration, extrusionOf, limitPrepared
     , Joined, preparedOf, constraintsOf, join
     ) where
 
@@ -22,7 +22,7 @@ data Request
     deriving (Eq, Show)
 
 data Problem = GeometryProblem J.Problem | ExtrusionProblem E.Problem
-    | InvalidRequestedSpeed | InvalidCruiseAcceleration | MissingFilamentLimits
+    | InvalidRequestedSpeed | InvalidCruiseAcceleration | InvalidAccelerationCeiling | MissingFilamentLimits
     | ConstraintProblem W.ConstraintProblem
     deriving (Eq, Show)
 
@@ -53,6 +53,20 @@ extrusionOf (Filament _ _ _ _ extrusion) = extrusion
 
 positive :: Double -> Bool
 positive x = not (isNaN x || isInfinite x) && x > 0
+
+limitPrepared :: Quantity Speed Double -> Quantity Acceleration Double -> Prepared
+    -> Either (NonEmpty Problem) Prepared
+limitPrepared speed acceleration movement = case faults of
+    p:ps -> Left (p :| ps)
+    [] -> case movement of
+        Spatial geometry extrusion -> (\g -> Spatial g extrusion) <$>
+            first (fmap GeometryProblem) (J.limitSegment speed acceleration geometry)
+        Filament distance oldSpeed oldAcceleration cruise extrusion ->
+            let clipped = min oldAcceleration acceleration
+            in Right (Filament distance (min oldSpeed speed) clipped (min cruise clipped) extrusion)
+  where
+    faults = [InvalidRequestedSpeed | not (positive (inMillimetresPerSecond speed))]
+        ++ [InvalidAccelerationCeiling | not (positive (inMillimetresPerSecondSquared acceleration))]
 
 prepare :: E.Policy -> E.Permission -> Request -> Assessment (Maybe Prepared)
 prepare policy permission request = case request of

@@ -1,0 +1,4438 @@
+{
+  "author": "Carter Schonwald",
+  "upstream_revision": "0cee841e31d701595b3e509a0b502f6e320f52a8",
+  "source_sha3_256": {
+    "klippy\\kinematics\\cartesian.py": "a376317bc077d74d192e0a6e4a5b9263714229daeed918e17eee7e94e2db51ec",
+    "klippy\\kinematics\\corexy.py": "54285ee8a285bd0fe70ee2251d2b0ea7708f801541a695223b1be86dbc37abcc"
+  },
+  "generator_sha3_256": "ba333ffd0aa0d6223c8a61b641605c1cbb586c90adee85bb13374bdd9cc58338",
+  "fixture": "research\\generated\\machine_reference_v1_20261105T003021NYC_2d11a7d066f1.txt",
+  "records": [
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        0.0,
+        5.416666666666666,
+        108.33333333333333
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        8.31745153277132,
+        166.34903065542642
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CartKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        -235.0,
+        0.0
+      ],
+      "expected": [
+        -235.0,
+        -235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        -235.0,
+        1.0
+      ],
+      "expected": [
+        -235.0,
+        -235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        -235.0,
+        250.0
+      ],
+      "expected": [
+        -235.0,
+        -235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        -235.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        0.0,
+        1.0
+      ],
+      "expected": [
+        -235.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        0.0,
+        250.0
+      ],
+      "expected": [
+        -235.0,
+        0.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        235.0,
+        0.0
+      ],
+      "expected": [
+        -235.0,
+        235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        235.0,
+        1.0
+      ],
+      "expected": [
+        -235.0,
+        235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        -235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        -235.0,
+        235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        -235.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        -235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        -235.0,
+        1.0
+      ],
+      "expected": [
+        0.0,
+        -235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        -235.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        -235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        0.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        235.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        235.0,
+        1.0
+      ],
+      "expected": [
+        0.0,
+        235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        0.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        -235.0,
+        0.0
+      ],
+      "expected": [
+        235.0,
+        -235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        -235.0,
+        1.0
+      ],
+      "expected": [
+        235.0,
+        -235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        -235.0,
+        250.0
+      ],
+      "expected": [
+        235.0,
+        -235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        235.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        0.0,
+        1.0
+      ],
+      "expected": [
+        235.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        0.0,
+        250.0
+      ],
+      "expected": [
+        235.0,
+        0.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        235.0,
+        0.0
+      ],
+      "expected": [
+        235.0,
+        235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        235.0,
+        1.0
+      ],
+      "expected": [
+        235.0,
+        235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CartKinematics",
+      "input": [
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        235.0,
+        235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 0,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 1,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 2,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 3,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 4,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 5,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 6,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Must home axis first"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        2.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        0.0,
+        5.0,
+        100.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        3.0,
+        4.0,
+        12.0
+      ],
+      "expected": [
+        0.0,
+        5.416666666666666,
+        108.33333333333333
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        8.31745153277132,
+        166.34903065542642
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        0.0,
+        236.0,
+        -1.0,
+        251.0
+      ],
+      "expected": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": "Move out of range"
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        236.0,
+        0.0,
+        0.0,
+        236.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "admission",
+      "model": "CoreXYKinematics",
+      "mask": 7,
+      "input": [
+        0.0,
+        0.0,
+        270.0,
+        1.0,
+        2.0,
+        270.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "upstream_error": ""
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        -235.0,
+        0.0
+      ],
+      "expected": [
+        -235.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        -235.0,
+        1.0
+      ],
+      "expected": [
+        -235.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        -235.0,
+        250.0
+      ],
+      "expected": [
+        -235.0,
+        0.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        -117.5,
+        -117.5,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        0.0,
+        1.0
+      ],
+      "expected": [
+        -117.5,
+        -117.5,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        0.0,
+        250.0
+      ],
+      "expected": [
+        -117.5,
+        -117.5,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        235.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        -235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        235.0,
+        1.0
+      ],
+      "expected": [
+        0.0,
+        -235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        -235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        -235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        -235.0,
+        0.0
+      ],
+      "expected": [
+        -117.5,
+        117.5,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        -235.0,
+        1.0
+      ],
+      "expected": [
+        -117.5,
+        117.5,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        -235.0,
+        250.0
+      ],
+      "expected": [
+        -117.5,
+        117.5,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        0.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        0.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        235.0,
+        0.0
+      ],
+      "expected": [
+        117.5,
+        -117.5,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        235.0,
+        1.0
+      ],
+      "expected": [
+        117.5,
+        -117.5,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        0.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        117.5,
+        -117.5,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        -235.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        235.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        -235.0,
+        1.0
+      ],
+      "expected": [
+        0.0,
+        235.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        -235.0,
+        250.0
+      ],
+      "expected": [
+        0.0,
+        235.0,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        117.5,
+        117.5,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        0.0,
+        1.0
+      ],
+      "expected": [
+        117.5,
+        117.5,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        0.0,
+        250.0
+      ],
+      "expected": [
+        117.5,
+        117.5,
+        250.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        235.0,
+        0.0
+      ],
+      "expected": [
+        235.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        235.0,
+        1.0
+      ],
+      "expected": [
+        235.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "kind": "inverse",
+      "model": "CoreXYKinematics",
+      "input": [
+        235.0,
+        235.0,
+        250.0
+      ],
+      "expected": [
+        235.0,
+        0.0,
+        250.0
+      ]
+    }
+  ],
+  "admission_inputs": [
+    "start_x",
+    "start_y",
+    "start_z",
+    "end_x",
+    "end_y",
+    "end_z"
+  ],
+  "admission_expected": [
+    "first_error_code",
+    "path_speed_ceiling",
+    "path_acceleration_ceiling"
+  ],
+  "scope": "actual check_move/_check_endstops and calc_position methods, mocked rails/move",
+  "excluded": [
+    "homing procedure",
+    "dual carriage",
+    "step-count calibration",
+    "C iteration",
+    "MCU",
+    "hardware"
+  ]
+}

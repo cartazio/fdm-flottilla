@@ -5,6 +5,7 @@ module CompileLaws (run) where
 import Candidate.Compile qualified as C
 import Candidate.Extrusion qualified as E
 import Candidate.Mechanics
+import Candidate.Machine qualified as Machine
 import Candidate.Trajectory qualified as T
 import Control.Monad (forM_, unless)
 import Data.Text (Text)
@@ -13,6 +14,7 @@ import Data.Void (Void)
 import Fleetholm.Diagnostic (Located (..), Report (..), Source (..), Span (..))
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.IR qualified as IR
+import MachineLaws qualified
 
 check :: String -> Bool -> IO ()
 check label ok = unless ok (fail label)
@@ -21,12 +23,17 @@ right :: Show e => Either e a -> IO a
 right = either (fail . show) pure
 
 settings :: E.Permission -> IO C.Settings
-settings permission = do
+settings = settingsWith (Machine.establish [Machine.X,Machine.Y,Machine.Z] Machine.unknown)
+
+settingsWith :: Machine.Knowledge -> E.Permission -> IO C.Settings
+settingsWith knowledge permission = do
     extruder <- right (E.policy (E.Spec (millimetres 0.4) (squareMillimetres 2.4)
         (squareMillimetres 0.6) (millimetresPerSecond 20)
         (millimetresPerSecondSquared 200) (millimetres 50) (millimetresPerSecond 1)))
+    model <- MachineLaws.machine Machine.Cartesian
     right (C.settings (C.SettingsSpec (millimetresPerSecond 300)
-        (millimetresPerSecondSquared 1000) (millimetres 0.1) 0.5 extruder permission))
+        (millimetresPerSecondSquared 1000) (millimetres 0.1) 0.5 extruder permission
+        model knowledge))
 
 program :: Text -> IO (IR.Program Void)
 program = programFrom "compile.gcode"
@@ -128,5 +135,27 @@ run = do
         case C.run cold IR.origin (C.emitProgram coldInput) of
             C.Compilation _ (Left _) -> True
             _ -> False
+    unknownCold <- settingsWith Machine.unknown E.Cold
+    independent <- program "G1 X.01 E.05"
+    check "independent machine and extrusion failures accumulate while notices survive" $
+        case C.run unknownCold IR.origin (C.emitProgram independent) of
+            C.Compilation notices (Left problems) ->
+                any (\(Located _ p) -> p == C.MachineFailure (Machine.MustReference Machine.X)) problems
+                    && length problems == 2 && any (\(Located _ n) -> n == C.ExtrusionNotice E.SmallDepositException) notices
+            _ -> False
+    outside <- program "G1 X236"
+    check "compiler cannot schedule a moving axis beyond its configured destination range" $
+        case C.run config IR.origin (C.emitProgram outside) of
+            C.Compilation _ (Left problems) -> any (\(Located _ p) -> p == C.MachineFailure (Machine.OutsideBounds Machine.X)) problems
+            _ -> False
+    vertical <- program "G1 Z10 F6000"
+    (_,verticalTrace) <- success (C.run config IR.origin (C.emitProgram vertical))
+    case C.events verticalTrace of
+        [Located _ (C.Motion move)] -> do
+            let timed = C.profile move
+            middle <- maybe (fail "vertical midpoint") pure (T.sample timed (scale 0.5 (T.totalTime timed)))
+            check "machine Z limits constrain emitted timed motion"
+                (T.pathSpeed middle <= millimetresPerSecond 5 && abs (inSeconds (T.totalTime timed)-2.05) < 1e-12)
+        _ -> fail "unexpected vertical trace"
     putStrLn "compile: embeddable newtyped computation, motion/dwell/wait timeline, fragment partition invariance, projection and tentative failure passed"
     putStrLn ("compile: mixed-timeline.gcode events (kind,start seconds,end seconds or hold duration,start XYZE,end XYZE)=" ++ show (observe trace))

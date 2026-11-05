@@ -7,11 +7,9 @@ module Candidate.Junction
     ) where
 
 import Candidate.Mechanics
+import Candidate.Vector (Vector3 (..))
 import Candidate.Window qualified as W
 import Data.List.NonEmpty (NonEmpty (..))
-
-data Vector3 a = Vector3 !a !a !a
-    deriving (Eq, Show, Functor, Foldable, Traversable)
 
 data Spec = Spec
     { displacement :: !(Vector3 (Quantity Length Double))

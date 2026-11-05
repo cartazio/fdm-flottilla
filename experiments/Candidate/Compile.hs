@@ -12,6 +12,7 @@ import Candidate.Envelope qualified as Envelope
 import Candidate.Extrusion qualified as E
 import Candidate.Junction qualified as J
 import Candidate.Mechanics
+import Candidate.Machine qualified as Machine
 import Candidate.Motion qualified as M
 import Candidate.Trajectory qualified as T
 import Candidate.Window qualified as W
@@ -21,6 +22,7 @@ import Control.Monad.Trans.Except (ExceptT, runExceptT, throwE)
 import Control.Monad.Trans.Reader (ReaderT, ask, runReaderT)
 import Control.Monad.Trans.State.Strict (StateT, get, gets, modify', runStateT)
 import Control.Monad.Trans.Writer.Strict (Writer, runWriter, tell)
+import Data.Bifunctor (first)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
@@ -35,7 +37,8 @@ data SettingsSpec = SettingsSpec
     , spatialAcceleration :: !(Quantity Acceleration Double)
     , junctionDeviation :: !(Quantity Length Double)
     , minimumCruiseRatio :: !Double
-    , extruderPolicy :: !E.Policy, extrusionPermission :: !E.Permission }
+    , extruderPolicy :: !E.Policy, extrusionPermission :: !E.Permission
+    , machineModel :: !Machine.Machine, referenceKnowledge :: !Machine.Knowledge }
     deriving (Eq, Show)
 newtype Settings = Settings SettingsSpec deriving (Eq, Show)
 data SettingsProblem = InvalidMaximumSpeed | InvalidAcceleration | InvalidDeviation | InvalidCruiseRatio
@@ -73,7 +76,7 @@ data Event = Motion !Scheduled | Hold !PrintOffset !(Quantity Time Double) | Awa
 data Trace = Trace { events :: [Located Event], finalPosition :: !IR.Position, duration :: !(Quantity Time Double) }
     deriving Show
 
-data Problem = MotionFailure M.Problem | LookaheadFailure W.AnalysisProblem
+data Problem = MotionFailure M.Problem | MachineFailure Machine.Problem | LookaheadFailure W.AnalysisProblem
     | EnvelopeFailure Envelope.Problem | TimingFailure T.TimingProblem | UnrepresentableTimeline
     deriving (Eq, Show)
 data Notice = ExtrusionNotice E.Notice | Reconciled Envelope.Reductions deriving (Eq, Show)
@@ -107,6 +110,13 @@ require loc convert result = Compile $ either
 
 requireOne :: Span -> (e -> Problem) -> Either e a -> Compile a
 requireOne loc convert = require loc convert . either (Left . (:| [])) Right
+
+-- These independent admission checks accumulate before dependent limiting/joining.
+both :: Either (NonEmpty e) a -> Either (NonEmpty e) b -> Either (NonEmpty e) (a,b)
+both (Left a) (Left b) = Left (a <> b)
+both (Left a) _ = Left a
+both _ (Left b) = Left b
+both (Right a) (Right b) = Right (a,b)
 
 notice :: Span -> Notice -> Compile ()
 notice loc value = Compile (lift (lift (lift (tell (Seq.singleton (Located loc value))))))
@@ -157,11 +167,18 @@ enqueue loc motion = do
                 (junctionDeviation config) (minimumCruiseRatio config)) amount
     when (any (/= 0) deltas) $ do
         let M.Assessment notices result = M.prepare (extruderPolicy config) (extrusionPermission config) request
+            toolPosition pos = let IR.XYZE x y z _ = IR.coordinates pos
+                               in Machine.ToolPosition (millimetres <$> J.Vector3 x y z)
+            admission = Machine.admit (machineModel config) (referenceKnowledge config)
+                (toolPosition (cursor s)) (toolPosition end)
         mapM_ (notice loc . ExtrusionNotice) notices
-        prepared <- require loc MotionFailure result
+        (prepared,limits) <- require loc id (both (first (fmap MotionFailure) result) (first (fmap MachineFailure) admission))
         case prepared of
             Nothing -> pure ()
-            Just movement -> do
+            Just unbounded -> do
+                movement <- case limits of
+                    Nothing -> pure unbounded
+                    Just (Machine.Limits velocity acceleration) -> require loc MotionFailure (M.limitPrepared velocity acceleration unbounded)
                 let previous = case Seq.viewr (pending s) of
                         Seq.EmptyR -> Nothing
                         _ Seq.:> Pending _ _ _ joined -> Just joined
