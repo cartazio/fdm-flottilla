@@ -255,7 +255,7 @@ def main() -> None:
             str(path.as_posix()): hashlib.sha3_256(path.read_bytes()).hexdigest()
             for path in sorted([
                 *Path("src").rglob("*.hs"), *Path("app").rglob("*.hs"),
-                *Path("tests-gcode").rglob("*.hs"), Path(__file__).relative_to(Path.cwd()),
+                *Path("test/frontend").rglob("*.hs"), Path(__file__).relative_to(Path.cwd()),
                 Path("functional-print-controller-fleetholm.cabal"),
             ])
         },

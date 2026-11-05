@@ -1,0 +1,31 @@
+-- Author: Carter Schonwald
+module OpacityLaws (run) where
+
+import Control.Monad (forM_, unless)
+import Data.List (isInfixOf)
+import System.Exit (ExitCode (..))
+import System.Process (readProcessWithExitCode)
+
+run :: IO ()
+run = do
+    (control,_,controlErrors) <- probe "Fleetholm.IR" "target"
+    unless (control == ExitSuccess) (fail ("public record positive control: " ++ controlErrors))
+    forM_ protected $ \(name,fields) -> forM_ fields $ \field -> do
+        (exit,_,errors) <- probe name field
+        unless (exit /= ExitSuccess && "does not export record field" `isInfixOf` errors
+                && field `isInfixOf` errors) (fail ("record-update boundary: " ++ name ++ "." ++ field ++ "\n" ++ errors))
+    putStrLn ("opacity: GHC rejects record updates through all " ++ show (sum (length . snd <$> protected))
+        ++ " audited candidate accessors; public record positive control compiles")
+  where
+    probe name field = readProcessWithExitCode "ghc"
+        ["-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-ireference",
+         "-DPROBE_MODULE=" ++ name,"-DPROBE_FIELD=" ++ field,"test/compile-fail/RecordUpdateProbe.hs"] ""
+    protected =
+        [ ("Fleetholm.Motion.Pressure.Advance",["halfWidth"])
+        , ("Fleetholm.Motion.Junction",["segmentLength","unitDirection","cruiseAcceleration","segmentOf","constraintsOf"])
+        , ("Fleetholm.Motion.Prepare",["preparedOf","constraintsOf"])
+        , ("Fleetholm.Motion.Machine",["transformOf"])
+        , ("Fleetholm.Motion.Trajectory",["phaseDurations","phaseStartTime","phaseDuration","phaseStartDistance","phaseStartSpeed","phaseAcceleration"])
+        , ("Fleetholm.Motion.Envelope",["entrySquared","exitSquared","trajectory","reductions","resolved"])
+        , ("Fleetholm.Motion.Compile",["offsetTime","startsAt","endsAt","startsFrom","endsAtPosition","profile","events","finalPosition","duration"])
+        ]

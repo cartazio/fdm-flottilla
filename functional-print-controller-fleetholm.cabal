@@ -1,122 +1,156 @@
-cabal-version:   3.0
-name:            functional-print-controller-fleetholm
-version:         0.1.0.0
-synopsis:        Haskell host controller for 3D printing
-description:     Experimental embeddable G-code frontend and host compiler/runtime designs.
-license:         NONE
-author:          Carter Schonwald
-maintainer:      carter.schonwald@gmail.com
-category:        Hardware
-build-type:      Simple
-extra-doc-files: CHANGELOG.md README.md
-extra-source-files: examples/*.gcode tools/*.py tools/*.c pyproject.toml research/generated/*.txt
-                    research/proofs/*.smt2 tests/compile-fail/*.hs
+cabal-version: 3.0
+name: functional-print-controller-fleetholm
+version: 0.1.0.0
+synopsis: Haskell host controller for 3D printing
+description: Experimental embeddable host compiler and runtime libraries.
+license: NONE
+author: Carter Schonwald
+maintainer: carter.schonwald@gmail.com
+category: Hardware
+build-type: Simple
+extra-doc-files: README.md CHANGELOG.md docs/*.md
+extra-source-files: examples/*.gcode tools/*.py tools/*.c pyproject.toml
+                    research/generated/*.txt research/proofs/*.smt2 test/compile-fail/*.hs
 
-common warnings
-    ghc-options: -Wall
-
-executable fleetholm
-    import:           warnings
-    main-is:          Main.hs
-    build-depends:    base >=4.22 && <4.23, text >=2.1 && <2.2,
-                      functional-print-controller-fleetholm
-    hs-source-dirs:   app
+common defaults
     default-language: GHC2024
+    ghc-options: -Wall
+    build-depends: base >=4.22 && <4.23
+
 
 library
-    import:           warnings
-    hs-source-dirs:   src
-    exposed-modules:  Fleetholm.Diagnostic
-                      Fleetholm.IR
-                      Fleetholm.GCode.Klipper
-    other-modules:    Fleetholm.GCode.Syntax
-                      Fleetholm.GCode.Decode
-                      Fleetholm.GCode.Interpret
-    build-depends:    base >=4.22 && <4.23, text >=2.1 && <2.2,
-                      containers >=0.8 && <0.9, transformers >=0.6 && <0.7
-    default-language: GHC2024
+    import: defaults
+    hs-source-dirs: src/core
+    exposed-modules: Fleetholm.Clock
+                     Fleetholm.Diagnostic
+                     Fleetholm.IR
+                     Fleetholm.Mechanics
+                     Fleetholm.Polynomial
+                     Fleetholm.Vector
+    build-depends: text >=2.1 && <2.2,
+                   containers >=0.8 && <0.9
+
+library frontend
+    import: defaults
+    hs-source-dirs: src/frontend
+    exposed-modules: Fleetholm.GCode.Klipper
+    other-modules: Fleetholm.GCode.Decode Fleetholm.GCode.Interpret Fleetholm.GCode.Syntax
+    build-depends: functional-print-controller-fleetholm,
+                   text >=2.1 && <2.2,
+                   containers >=0.8 && <0.9,
+                   transformers >=0.6 && <0.7
+
+library motion
+    import: defaults
+    hs-source-dirs: src/motion
+    exposed-modules: Fleetholm.Motion.Audit
+                     Fleetholm.Motion.Compile
+                     Fleetholm.Motion.Compression
+                     Fleetholm.Motion.Envelope
+                     Fleetholm.Motion.Extrusion
+                     Fleetholm.Motion.InputShaper
+                     Fleetholm.Motion.Junction
+                     Fleetholm.Motion.Machine
+                     Fleetholm.Motion.Path
+                     Fleetholm.Motion.Policy
+                     Fleetholm.Motion.Prepare
+                     Fleetholm.Motion.Pressure.Advance
+                     Fleetholm.Motion.Pressure.Audit
+                     Fleetholm.Motion.Pressure.Path
+                     Fleetholm.Motion.Pulse
+                     Fleetholm.Motion.ShapedPath
+                     Fleetholm.Motion.Steps
+                     Fleetholm.Motion.Trajectory
+                     Fleetholm.Motion.Window
+    build-depends: functional-print-controller-fleetholm,
+                   containers >=0.8 && <0.9,
+                   transformers >=0.6 && <0.7
+
+library backend
+    import: defaults
+    hs-source-dirs: src/backend
+    exposed-modules: Fleetholm.Backend.Klipper.StepperCommand
+                     Fleetholm.Backend.Klipper.Wire
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:motion,
+                   bytestring >=0.12 && <0.13
+
+library runtime
+    import: defaults
+    hs-source-dirs: src/runtime
+    exposed-modules: Fleetholm.Runtime.ClockBounds
+                     Fleetholm.Runtime.Delivery
+                     Fleetholm.Runtime.Dispatch
+                     Fleetholm.Runtime.History
+                     Fleetholm.Runtime.Link
+                     Fleetholm.Runtime.Reliable
+                     Fleetholm.Runtime.Replay
+                     Fleetholm.Runtime.Retry
+                     Fleetholm.Runtime.RoundTrip
+                     Fleetholm.Runtime.Stream
+                     Fleetholm.Runtime.Thermal.Control
+                     Fleetholm.Runtime.Thermal.Output
+                     Fleetholm.Runtime.Thermal.Types
+                     Fleetholm.Runtime.Transmission
+    other-modules: Fleetholm.Runtime.Internal.SlotPool
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:backend,
+                   containers >=0.8 && <0.9,
+                   bytestring >=0.12 && <0.13,
+                   transformers >=0.6 && <0.7
+
+library reference
+    import: defaults
+    hs-source-dirs: reference
+    exposed-modules: Fleetholm.Reference.Braking
+                     Fleetholm.Reference.Command
+                     Fleetholm.Reference.Composition
+                     Fleetholm.Reference.Diagnostic
+                     Fleetholm.Reference.Lookahead
+                     Fleetholm.Reference.Retaining
+                     Fleetholm.Reference.Transactional
+    build-depends: functional-print-controller-fleetholm,
+                   array >=0.5 && <0.6,
+                   containers >=0.8 && <0.9,
+                   transformers >=0.6 && <0.7
+
+executable fleetholm
+    import: defaults
+    hs-source-dirs: app/fleetholm
+    main-is: Main.hs
+    build-depends: functional-print-controller-fleetholm, functional-print-controller-fleetholm:frontend, text >=2.1 && <2.2
 
 test-suite gcode
-    import:           warnings
-    type:             exitcode-stdio-1.0
-    hs-source-dirs:    tests-gcode
-    main-is:          Main.hs
-    other-modules:    Extended Prepared
-    build-depends:    base >=4.22 && <4.23, text >=2.1 && <2.2,
-                      functional-print-controller-fleetholm
-    default-language: GHC2024
-
-library candidates
-    import:           warnings
-    hs-source-dirs:   experiments
-    exposed-modules:  Candidate.Lookahead
-                      Candidate.Mechanics
-                      Candidate.Braking
-                      Candidate.Trajectory
-                      Candidate.Window
-                      Candidate.Junction
-                      Candidate.Extrusion
-                      Candidate.Motion
-                      Candidate.Envelope
-                      Candidate.Compile
-                      Candidate.Path
-                      Candidate.ShapedPath
-                      Candidate.MotionAudit
-                      Candidate.MotionPolicy
-                      Candidate.Machine
-                      Candidate.Vector
-                      Candidate.PressureAdvance
-                      Candidate.PressureAudit
-                      Candidate.PressurePath
-                      Candidate.InputShaper
-                      Candidate.History
-                      Candidate.Clock
-                      Candidate.ClockBounds
-                      Candidate.Steps
-                      Candidate.Polynomial
-                      Candidate.Pulse
-                      Candidate.Compression
-                      Candidate.Wire
-                      Candidate.StepperCommand
-                      Candidate.Delivery
-                      Candidate.Dispatch
-                      Candidate.Transmission
-                      Candidate.Reliable
-                      Candidate.Stream
-                      Candidate.RoundTrip
-                      Candidate.Replay
-                      Candidate.Retry
-                      Candidate.Link
-                      Candidate.Composition
-                      Candidate.Thermal.Types
-                      Candidate.Thermal.Control
-                      Candidate.Thermal.Output
-                      Candidate.Diagnostic
-                      Candidate.Command
-                      Candidate.Transactional
-                      Candidate.Retaining
-    other-modules:    Candidate.Internal.SlotPool
-    build-depends:    base >=4.22 && <4.23, array >=0.5 && <0.6,
-                      transformers >=0.6 && <0.7, containers >=0.8 && <0.9, bytestring >=0.12 && <0.13,
-                      functional-print-controller-fleetholm
-    default-language: GHC2024
+    import: defaults
+    type: exitcode-stdio-1.0
+    hs-source-dirs: test/frontend
+    main-is: Main.hs
+    other-modules: Extended Prepared
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:frontend,
+                   text >=2.1 && <2.2
 
 test-suite laws
-    import:           warnings
-    type:             exitcode-stdio-1.0
-    hs-source-dirs:    tests
-    main-is:          Main.hs
-    other-modules:    DiagnosticLaws CompositionLaws ThermalLaws MechanicsLaws TrajectoryLaws WindowLaws JunctionLaws ExtrusionLaws MotionLaws EnvelopeLaws CompileLaws PathLaws ShapedPathLaws MotionAuditLaws MachineLaws PressureLaws PressurePolynomialLaws PressurePathLaws PressureAuditLaws PolynomialLaws PolynomialStepsLaws ShaperLaws HistoryLaws OpacityLaws ClockLaws ClockBoundsLaws StepsLaws PulseLaws CompressionLaws WireLaws DeliveryLaws DispatchLaws TransmissionLaws ReliableLaws StreamLaws RoundTripLaws ReplayLaws RetryLaws LinkLaws
-    build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates,
-                     functional-print-controller-fleetholm, process >=1.6 && <1.7, text >=2.1 && <2.2,
-                     bytestring >=0.12 && <0.13
-    default-language: GHC2024
+    import: defaults
+    type: exitcode-stdio-1.0
+    hs-source-dirs: test/unit
+    main-is: Main.hs
+    other-modules: ClockBoundsLaws ClockLaws CompileLaws CompositionLaws CompressionLaws DeliveryLaws DiagnosticLaws DispatchLaws EnvelopeLaws ExtrusionLaws HistoryLaws JunctionLaws LinkLaws MachineLaws MechanicsLaws MotionAuditLaws MotionLaws OpacityLaws PathLaws PolynomialLaws PolynomialStepsLaws PressureAuditLaws PressureLaws PressurePathLaws PressurePolynomialLaws PulseLaws ReliableLaws ReplayLaws RetryLaws RoundTripLaws ShapedPathLaws ShaperLaws StepsLaws StreamLaws ThermalLaws TrajectoryLaws TransmissionLaws WindowLaws WireLaws
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:frontend,
+                   functional-print-controller-fleetholm:motion,
+                   functional-print-controller-fleetholm:backend,
+                   functional-print-controller-fleetholm:runtime,
+                   functional-print-controller-fleetholm:reference,
+                   process >=1.6 && <1.7,
+                   text >=2.1 && <2.2,
+                   bytestring >=0.12 && <0.13
 
 test-suite numerics
-    import:           warnings
-    type:             exitcode-stdio-1.0
-    hs-source-dirs:    tests-numerics
-    main-is:          Main.hs
-    other-modules:    BrakingProbe
-    build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates
-    default-language: GHC2024
+    import: defaults
+    type: exitcode-stdio-1.0
+    hs-source-dirs: test/numerics
+    main-is: Main.hs
+    other-modules: BrakingProbe
+    build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:reference

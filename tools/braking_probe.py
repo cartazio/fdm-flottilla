@@ -44,10 +44,10 @@ def main() -> None:
         [str(solver), str(proof)], capture_output=True, text=True, check=False
     )
     sources = [
-        *Path("tests-numerics").glob("*.hs"),
-        Path("experiments/Candidate/Braking.hs"),
-        Path("experiments/Candidate/Lookahead.hs"),
-        Path("experiments/Candidate/Mechanics.hs"),
+        *Path("test/numerics").glob("*.hs"),
+        Path("reference/Fleetholm/Reference/Braking.hs"),
+        Path("reference/Fleetholm/Reference/Lookahead.hs"),
+        Path("src/core/Fleetholm/Mechanics.hs"),
         Path("functional-print-controller-fleetholm.cabal"),
         Path(__file__).relative_to(root), proof,
     ]

@@ -38,7 +38,7 @@ def main() -> None:
         Path("research/generated"), args.component + "_test", "txt", result.stdout.encode()
     )
     sources = [Path("functional-print-controller-fleetholm.cabal"), Path(__file__).relative_to(root)]
-    for directory in ["src", "experiments", "tests", "tests-gcode", "tests-numerics"]:
+    for directory in ["src", "reference", "test"]:
         sources.extend(Path(directory).rglob("*.hs"))
     fixtures = sorted({
         path for pattern in ["*_reference_*.txt", "lookahead_geometry_*.txt"]
