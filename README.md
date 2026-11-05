@@ -492,6 +492,51 @@ multiple extruders, timed trajectory lowering, pressure advance and hardware
 are outside this composition's evidence; the floating-to-exact trajectory
 contract mismatch above remains open.
 
+`Candidate.Envelope` is a separate exact whole-path alternative for the numeric
+contract mismatch. Proposed squared speeds are ceilings. Each positive-length
+segment supplies its unchanged distance and acceleration, hence an exact budget
+`b_i = 2*a_i*d_i`. The shared boundary ceiling is the minimum of the two adjacent
+proposals. A backward sweep computes `r_i = min(c_i,r_(i+1)+b_i)`; a forward sweep
+computes `u_(i+1) = min(r_(i+1),u_i+b_i)` beginning at `u_0=r_0`.
+
+The result is the greatest componentwise vector under the supplied ceilings
+with `abs(u_(i+1)-u_i) <= b_i`. Backward induction bounds every feasible competitor
+by `r`; forward induction bounds it by `u`. The forward step also preserves the
+backward inequality, establishing feasibility. Exact segment partition then
+chooses a peak no larger than the proposed one. No distance or acceleration is
+changed. Each resolution exposes entry/peak/exit reductions as squared-speed
+quantities. Optional fixed endpoints are commitments: if the greatest envelope
+cannot meet one, reconciliation reports failure instead of changing it.
+
+Tests compare 648 three-segment cases with an exhaustive integer oracle and
+check fixed endpoints, adjacent proposal disagreement, idempotence, exact shared
+boundaries and nonnegative distance partitions. Z3 verifies four local exact-real
+lemmas in `research/proofs/envelope-sweeps.smt2`; the induction above relates them
+to finite paths. This is an algebraic argument with implementation tests, not a
+machine-checked refinement proof of the Haskell code. `tools/verify_smt.py` archives
+solver/query hashes and rejects parser errors, stderr, wrong result counts and
+nonzero exits, even when some `unsat` results were printed.
+
+All 3,708 selected moves from the 120 complete lookahead paths lower through this
+alternative. It changes 312 moves, with maximum squared-speed reduction
+`1.1368683772161603e-12 mm^2/s^2` and maximum equivalent local stopping-distance
+reduction `5.684341886080802e-15 mm`. The separate 18-path mixed-motion corpus
+also lowers completely. Exact reductions and the worst witness are archived in
+the laws-test output. Timed final phases are integrated independently of the
+sampler's pinned endpoint and checked against length and exit speed using the
+existing numeric comparison tolerance. The G-code composition test now also
+passes through this envelope alternative to timed phases.
+
+This does not replace the strict constructor or silently repair its callers.
+It is a candidate policy for complete paths, not a selected runtime number type.
+The corpus reassembles lazy-release outputs before reconciliation; it therefore
+does not establish suitability for online emission with committed boundaries.
+It proves neither preservation of the exact minimum-cruise fraction nor device
+output equivalence, and has no performance claim. A streaming design must carry
+its commitment boundary explicitly and handle the documented infeasibility result.
+The original 86 strict-contract rejections remain tested as observations of the
+unmodified floating-to-exact interface.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

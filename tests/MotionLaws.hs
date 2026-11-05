@@ -3,12 +3,15 @@
 module MotionLaws (run) where
 
 import Candidate.Extrusion qualified as E
+import Candidate.Envelope qualified as Envelope
 import Candidate.Junction qualified as J
 import Candidate.Mechanics
 import Candidate.Motion qualified as M
 import Candidate.Window qualified as W
+import Candidate.Trajectory qualified as T
 import Control.Monad (foldM, unless)
 import Data.List (isPrefixOf)
+import Data.List.NonEmpty qualified as NE
 import Fleetholm.Diagnostic (Located (..), Report (..))
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.IR qualified as IR
@@ -145,4 +148,17 @@ run = do
     planned <- right (W.select W.Drain [(x,M.constraintsOf x) | x <- compiled])
     check "G-code frontend composes through mixed-motion lookahead"
         (IR.coordinates final == IR.XYZE 30 0 0 4 && length (W.released planned) == 5 && null (W.retained planned))
+    let exactBound = squareMillimetresPerSquareSecond . toRational . inSquareMillimetresPerSquareSecond
+        exactInput choice =
+            let movement = M.preparedOf (W.payload choice)
+            in right (Envelope.segment (millimetres (toRational (inMillimetres (M.pathLength movement))))
+                (millimetresPerSecondSquared (toRational (inMillimetresPerSecondSquared (M.pathAcceleration movement))))
+                (exactBound (W.entrySquared choice)) (exactBound (W.peakSquared choice)) (exactBound (W.exitSquared choice)))
+    exactPath <- traverse exactInput (W.released planned) >>= maybe (fail "empty G-code path") pure . NE.nonEmpty
+    envelope <- right (Envelope.reconcile (Envelope.Anchors (Just (squareMillimetresPerSquareSecond 0))
+        (Just (squareMillimetresPerSquareSecond 0))) exactPath)
+    profiles <- traverse (right . T.timePlan . Envelope.trajectory) (Envelope.resolved envelope)
+    check "G-code mixed motion lowers through exact envelopes to timed phases"
+        (length profiles == 5 && all ((> seconds 0) . T.totalTime) profiles)
     putStrLn ("motion: 18 scenarios / 396 events / " ++ show count ++ " mixed moves match upstream; G-code integration passed")
+    putStrLn "motion: G-code integration also lowers through the exact envelope alternative to timed phases"

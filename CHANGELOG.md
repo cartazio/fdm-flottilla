@@ -4,6 +4,12 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore a coordinated exact boundary envelope: two sweeps produce the greatest
+  feasible squared-speed vector below proposals, with explicit reductions and
+  fixed-endpoint failures. Check local lemmas with Z3 and complete-path lowering
+  against both lookahead corpora. Preserve the original strict-contract witnesses;
+  no rounding-repair or runtime representation policy is finalized.
+
 * Compose extrusion admission with geometric limiting and mixed spatial/filament
   lookahead. Preserve the original auxiliary acceleration ceiling when physical
   limits tighten. Check raw XYZE inputs against 18 upstream mixed-motion scenarios,
