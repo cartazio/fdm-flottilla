@@ -1,8 +1,9 @@
 -- Explicit synthetic machine profile for offline integration.
 -- Author: Carter Schonwald
-module Fleetholm.Host.Simulation (Device, Profile, cartesian, planner, lowering, grid, tags) where
+module Fleetholm.Host.Simulation (Device, Profile, cartesian, planner, lowering, grid, tags, compensation) where
 
 import Data.Bifunctor (first)
+import Data.List.NonEmpty (NonEmpty (..))
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Host qualified as Host
@@ -11,6 +12,10 @@ import Fleetholm.Motion.Compile qualified as Compile
 import Fleetholm.Motion.Compression qualified as Compression
 import Fleetholm.Motion.Extrusion qualified as Extrusion
 import Fleetholm.Motion.Machine qualified as Machine
+import Fleetholm.Motion.InputShaper qualified as Shaper
+import Fleetholm.Motion.Pressure.Advance qualified as Pressure
+import Fleetholm.Motion.Pressure.Audit qualified as PressureAudit
+import Fleetholm.Motion.Schedule qualified as Schedule
 import Fleetholm.Motion.Pulse qualified as Pulse
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
@@ -26,6 +31,18 @@ grid :: Profile -> Steps.Grid actuator
 grid (Profile _ _ pitch _) = Steps.grid pitch (millimetres 0)
 tags :: Profile -> Command.Tags Device
 tags (Profile _ _ _ commands) = commands
+
+-- Synthetic unequal supports exercise alignment: X has a 10 ms lead/tail,
+-- pressure smoothing 20 ms. Filament limits are declared simulation bounds;
+-- they are not inferred from the final E coordinate or measured on hardware.
+compensation :: Either String (Schedule.Transforms,PressureAudit.Limits)
+compensation = do
+    kernel <- first show (Shaper.kernel ((seconds 0,1) :| [(seconds (1/50),1)]))
+    window <- first show (Pressure.window (seconds (1/25)))
+    limits <- first show (PressureAudit.limits [PressureAudit.SpeedAtMost (millimetresPerSecond 20),
+        PressureAudit.AccelerationAtMost (millimetresPerSecondSquared 200)])
+    pure (Schedule.Transforms (Vector3 kernel mempty mempty) (seconds (1/20))
+        (Pressure.Smoothed window) Pressure.Symbolic,limits)
 
 -- No measured-printer claims: all axes start at zero and are assumed homed,
 -- extrusion is permitted, each motor uses 80 steps/mm, the clock is 1 MHz,

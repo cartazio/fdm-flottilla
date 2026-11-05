@@ -17,8 +17,11 @@ import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.IR qualified as IR
 import Fleetholm.Mechanics (inSeconds, inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared)
 import Fleetholm.Motion.Path qualified as Path
+import Fleetholm.Motion.Audit qualified as Audit
+import Fleetholm.Motion.Schedule qualified as Schedule
 import Fleetholm.Motion.Steps qualified as Steps
 import Numeric (showHex)
+import MotionDiagnostics qualified
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (Handle, IOMode (ReadMode), hIsEOF, stdin, stderr, withFile)
@@ -30,7 +33,10 @@ main = do
         ["--help"] -> usage
         ["compile-demo",path] -> do
             input <- if path == "-" then T.getContents else T.readFile path
-            compileDemo path input
+            compileDemo False path input
+        ["compile-demo","--compensated",path] -> do
+            input <- if path == "-" then T.getContents else T.readFile path
+            compileDemo True path input
         "klipper" : rest -> do
             let keepGoing = "--keep-going" `elem` rest
                 paths = filter (/= "--keep-going") rest
@@ -44,9 +50,9 @@ main = do
 usage :: IO ()
 usage = putStrLn $ unlines
     [ "fleetholm klipper [FILE|-] [--keep-going]"
-    , "fleetholm compile-demo FILE|-"
+    , "fleetholm compile-demo [--compensated] FILE|-"
     , "compile-demo emits an offline command listing for a synthetic Cartesian profile."
-    , "Nominal motion only: no shaping, pressure advance, or device I/O."
+    , "--compensated adds synthetic X shaping and pressure smoothing on a shared drained timeline."
     , "Interpret the experimental Klipper-dialect subset into shared IR (JSON lines)."
     , "Omit FILE to read stdin. Diagnostics go to stderr. No hardware is accessed."
     , "By default, stop on the first failed line; --keep-going resumes from the last accepted session."
@@ -54,18 +60,25 @@ usage = putStrLn $ unlines
     , "Extended: SAVE_GCODE_STATE RESTORE_GCODE_STATE SET_GCODE_OFFSET."
     ]
 
-compileDemo :: FilePath -> Text -> IO ()
-compileDemo name input = do
+compileDemo :: Bool -> FilePath -> Text -> IO ()
+compileDemo compensated name input = do
     profile <- either die pure Sim.cartesian
     let Host.Report notices result = Host.gcode (Sim.planner profile) Path.EndpointKnots name input
     forM_ notices (T.hPutStrLn stderr . renderNotice)
     (plan,_) <- either (die . show) pure result
+    compileChannel <- if compensated then do
+        (transforms,extrusionLimits) <- either die pure Sim.compensation
+        let Schedule.Report warnings scheduled = Host.schedule transforms Audit.WarnVelocityJumps mempty extrusionLimits plan
+        forM_ warnings (T.hPutStrLn stderr . MotionDiagnostics.notice)
+        compiled <- either (\problems -> mapM_ (T.hPutStrLn stderr . MotionDiagnostics.problem) problems >> exitFailure) pure scheduled
+        pure (\channel -> Host.scheduledChannel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) compiled)
+      else pure (\channel -> Host.channel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) plan)
     -- Compile all channels before writing any command output.
     outputs <- either (die . show) pure $ traverse (\(label,channel,oid) -> do
-        output <- Host.channel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) plan
+        output <- compileChannel channel
         pure (label,oid,output))
         [("A",Path.MotorA,0),("B",Path.MotorB,1),("Z",Path.MotorZ,2),("E",Path.Extruder,3)]
-    putStrLn "profile synthetic-cartesian nominal 1000000-Hz 80-steps-per-mm"
+    putStrLn $ "profile synthetic-cartesian " ++ (if compensated then "compensated" else "nominal") ++ " 1000000-Hz 80-steps-per-mm"
     forM_ outputs $ \(label,oid,output) -> do
         forM_ (Host.instructions output) $ \instruction -> case instruction of
             Host.Device command -> putStrLn $ unwords ["command",label,show oid,

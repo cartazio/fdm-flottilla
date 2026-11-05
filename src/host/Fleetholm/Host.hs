@@ -2,7 +2,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.Host
     ( Report (..), Notice (..), Problem (..), Plan, path, fromIR, gcode
-    , Lowering (..), ChannelProblem (..), channel
+    , Lowering (..), ChannelProblem (..), channel, schedule, scheduledChannel, Attribution (..)
     , Output, events, finalCursor, Event (..), Instruction (..), instructions
     ) where
 
@@ -13,14 +13,17 @@ import Data.Void (Void)
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Diagnostic qualified as D
-import Fleetholm.Diagnostic (Located (..))
+import Fleetholm.Diagnostic (Located (..), Span)
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.IR qualified as IR
 import Fleetholm.Motion.Compile qualified as Compile
+import Fleetholm.Motion.Audit qualified as Audit
 import Fleetholm.Motion.Compression qualified as Compression
 import Fleetholm.Motion.Machine qualified as Machine
 import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Pulse qualified as Pulse
+import Fleetholm.Motion.Pressure.Audit qualified as PressureAudit
+import Fleetholm.Motion.Schedule qualified as Schedule
 import Fleetholm.Motion.Steps qualified as Steps
 
 data Notice = FrontendNotice !D.Diagnostic
@@ -34,7 +37,7 @@ data Report a = Report [Notice] (Either (NonEmpty Problem) a) deriving (Show, Fu
 -- The kinematics used for admission must also be used to generate motor steps.
 -- Keeping them with the path prevents accidentally planning Cartesian motion
 -- and subsequently lowering it as CoreXY (or vice versa).
-data Plan = Plan !Machine.Transform !Path.Track deriving (Show)
+data Plan = Plan !Machine.Machine !Path.Track deriving (Show)
 
 path :: Plan -> Path.Track
 path (Plan _ track) = track
@@ -45,7 +48,7 @@ fromIR config mode start program = case Compile.run config start (Compile.emitPr
         Left problems -> Report (map PlanningNotice notices) (Left (fmap PlanningProblem problems))
         Right (_,trace) -> case Path.lower mode trace of
             Path.Report warnings lowered -> Report (map PlanningNotice notices ++ map PathNotice warnings)
-                (Plan (Machine.transformOf (Compile.configuredMachine config)) <$> first (fmap PathProblem) lowered)
+                (Plan (Compile.configuredMachine config) <$> first (fmap PathProblem) lowered)
 
 -- A fresh dialect session and its matching machine origin. Embedding clients
 -- with an existing session can interpret it themselves and call fromIR.
@@ -66,12 +69,13 @@ data Lowering device = Lowering
     , compressionTolerance :: !(Compression.ErrorLimit device)
     } deriving (Show)
 
-data ChannelProblem device = StepProblem !Steps.Problem
-    | QuantizationProblem !(Located (Pulse.QuantizationProblem device))
+data ChannelProblem device = StepProblem !Steps.Problem | ScheduleProblem !Schedule.StepProblem
+    | QuantizationProblem !Attribution !(Pulse.QuantizationProblem device)
     | CompressionProblem !(Compression.Problem device)
     deriving (Eq, Show)
 
-type Run actuator device = Compression.Chunk actuator device (Located (Steps.Crossing actuator))
+data Attribution = Nominal !Span | Transformed !Schedule.Attribution deriving (Eq, Show)
+type Run actuator device = Compression.Chunk actuator device (Attribution,Steps.Crossing actuator)
 data Event actuator device = Run !(Run actuator device) | Await !(Located (Clock.Instant Clock.Print))
     deriving (Eq, Show)
 data Output actuator device = Output !(Clock.Tick device) [Event actuator device] !(Steps.Cursor actuator)
@@ -87,9 +91,38 @@ finalCursor (Output _ _ cursor) = cursor
 -- Every wait splits compression, so a run can never straddle a source barrier.
 channel :: Lowering device -> Path.Channel -> Steps.Grid actuator -> Steps.StepIndex actuator
     -> Plan -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
-channel config selected grid initial (Plan transform track) = do
+channel config selected grid initial (Plan model track) = do
     (crossings,cursor) <- first ((:| []) . StepProblem)
-        (Path.steps transform selected (crossingPrecision config) grid initial (printOrigin config) track)
+        (Path.steps (Machine.transformOf model) selected (crossingPrecision config) grid initial (printOrigin config) track)
+    lower config (map convert crossings) cursor
+  where
+    convert (Located loc event) = case event of
+        Path.Cross crossing -> Cross (Nominal loc) crossing
+        Path.Await time -> Marker (Located loc time)
+
+-- Workspace constraints come from the same machine that admitted the nominal
+-- path. Additional spatial and filament limits are explicit caller choices.
+schedule :: Schedule.Transforms -> Audit.JoinPolicy -> Audit.Limits -> PressureAudit.Limits
+    -> Plan -> Schedule.Report Schedule.Schedule
+schedule transforms joins spatial extrusion (Plan model track) = Schedule.compile transforms
+    (Schedule.Admission (Machine.transformOf model) (Audit.fromMachine model <> spatial) extrusion joins) track
+
+scheduledChannel :: Lowering device -> Path.Channel -> Steps.Grid actuator -> Steps.StepIndex actuator
+    -> Schedule.Schedule -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
+scheduledChannel config selected grid initial compiled = do
+    (crossings,cursor) <- first ((:| []) . ScheduleProblem)
+        (Schedule.steps selected (crossingPrecision config) grid initial (printOrigin config) compiled)
+    lower config (map convert crossings) cursor
+  where
+    convert (Schedule.Crossing sources crossing) = Cross (Transformed sources) crossing
+    convert (Schedule.Await marker) = Marker marker
+
+data CrossingEvent actuator = Cross !Attribution !(Steps.Crossing actuator)
+    | Marker !(Located (Clock.Instant Clock.Print))
+
+lower :: Lowering device -> [CrossingEvent actuator] -> Steps.Cursor actuator
+    -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
+lower config crossings cursor = do
     output <- batches (initialTick config) crossings
     pure (Output (initialTick config) output cursor)
   where
@@ -105,11 +138,11 @@ channel config selected grid initial (Plan transform track) = do
             Just (marker,more) -> (Await marker :) <$> batches nextAnchor more
         pure (map Run runs ++ rest)
     split [] = ([],Nothing)
-    split (Located loc event:rest) = case event of
-        Path.Await t -> ([],Just (Located loc t,rest))
-        Path.Cross crossing -> let (prefix,boundary) = split rest in (Located loc crossing:prefix,boundary)
-    quantize (Located loc crossing) =
-        fmap (Located loc) <$> first ((:| []) . QuantizationProblem . Located loc)
+    split (event:rest) = case event of
+        Marker marker -> ([],Just (marker,rest))
+        Cross sources crossing -> let (prefix,boundary) = split rest in ((sources,crossing):prefix,boundary)
+    quantize (sources,crossing) =
+        fmap (sources,) <$> first ((:| []) . QuantizationProblem sources)
             (Pulse.quantize (rounding config) (deviceClock config) crossing)
 
 -- Commands describe an offline initialized stepper. Reset is emitted once,

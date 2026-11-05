@@ -4,7 +4,8 @@ module Fleetholm.Motion.Audit
     ( Coordinate (..), Constraint (..), Limits, limits, constraints, fromMachine, LimitProblem (..)
     , Witness, localTime, value, Extrema, minimumAt, maximumAt, positionRange, velocityRange
     , Violation (..), checkPhase, JoinPolicy (..), Evidence (..), Finding (..), observedAt
-    , Report (..), Admitted, admittedTrack, admittedLimits, admittedTransform, admittedJoinPolicy, admit, steps
+    , JoinScope (..), Report (..), Admitted, admittedTrack, admittedLimits, admittedTransform
+    , admittedJoinPolicy, admittedJoinScope, admit, admitWith, steps
     ) where
 
 import Fleetholm.Clock qualified as K
@@ -192,22 +193,30 @@ observedAt (Finding base _ problem) = add base $ case problem of
     _ -> seconds 0
 
 data Report a = Report [Finding] (Either (NonEmpty Finding) a) deriving (Show, Functor)
-data Admitted = Admitted !JoinPolicy !Limits !M.Transform !H.Track deriving (Eq, Show)
+data JoinScope = SpatialCoordinates | AllCoordinates deriving (Eq, Show)
+data Admitted = Admitted !JoinScope !JoinPolicy !Limits !M.Transform !H.Track deriving (Eq, Show)
 admittedTrack :: Admitted -> H.Track
-admittedTrack (Admitted _ _ _ track) = track
+admittedTrack (Admitted _ _ _ _ track) = track
 admittedLimits :: Admitted -> Limits
-admittedLimits (Admitted _ ls _ _) = ls
+admittedLimits (Admitted _ _ ls _ _) = ls
 admittedTransform :: Admitted -> M.Transform
-admittedTransform (Admitted _ _ transform _) = transform
+admittedTransform (Admitted _ _ _ transform _) = transform
 admittedJoinPolicy :: Admitted -> JoinPolicy
-admittedJoinPolicy (Admitted policy _ _ _) = policy
+admittedJoinPolicy (Admitted _ policy _ _ _) = policy
+admittedJoinScope :: Admitted -> JoinScope
+admittedJoinScope (Admitted scope _ _ _ _) = scope
 
 -- Admission is relative to exactly these constraints, transform and join policy.
 -- It does not certify homing, collisions, physical tracking, jerk or MCU timing.
 -- WarnVelocityJumps checks piecewise acceleration only, not a global bound.
 admit :: JoinPolicy -> Limits -> M.Transform -> H.Track -> Report Admitted
-admit policy ls transform track = Report warnings $ case sortOn observedAt errors of
-    [] -> Right (Admitted policy ls transform track)
+admit = admitWith AllCoordinates
+
+-- A separately compiled extrusion branch has its own continuity obligation.
+-- Scope selects velocity joins only; every supplied constraint is still checked.
+admitWith :: JoinScope -> JoinPolicy -> Limits -> M.Transform -> H.Track -> Report Admitted
+admitWith scope policy ls transform track = Report warnings $ case sortOn observedAt errors of
+    [] -> Right (Admitted scope policy ls transform track)
     problem:rest -> Left (problem :| rest)
   where
     ps = H.pieces track
@@ -228,7 +237,10 @@ admit policy ls transform track = Report warnings $ case sortOn observedAt error
                 (P.phaseVelocity (H.polynomial next)) | (previous,next) <- zip ps rest]
             ++ let final = NE.last (first :| rest) in jump (H.duration track) (Just (H.contributions final)) Nothing
                     (velocityAt (H.polynomial final) (P.phaseDuration (H.polynomial final))) resting
-    jump t before after v w = [Finding t (Junction before after) (VelocityJump v w) | v /= w]
+    jump t before after v w = [Finding t (Junction before after) (VelocityJump v w) | not (same v w)]
+    same v@(IR.XYZE x y z _) w@(IR.XYZE a b c _) = case scope of
+        AllCoordinates -> v == w
+        SpatialCoordinates -> (x,y,z) == (a,b,c)
     warnings = case policy of WarnVelocityJumps -> jumps; RequireContinuousVelocity -> []
     errors = phaseFaults ++ emptyFaults ++ case policy of WarnVelocityJumps -> []; RequireContinuousVelocity -> jumps
 
@@ -236,5 +248,5 @@ admit policy ls transform track = Report warnings $ case sortOn observedAt error
 -- different actuator kinematics after admission. Grid/clock contracts are separate.
 steps :: P.Channel -> S.Precision -> S.Grid actuator -> S.StepIndex actuator
     -> K.Instant K.Print -> Admitted -> Either S.Problem ([H.StepEvent actuator],S.Cursor actuator)
-steps channel precision grid initial origin (Admitted _ _ transform track) =
+steps channel precision grid initial origin (Admitted _ _ _ transform track) =
     H.steps transform channel precision grid initial origin track

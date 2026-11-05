@@ -58,6 +58,7 @@ library motion
                      Fleetholm.Motion.Pressure.Audit
                      Fleetholm.Motion.Pressure.Path
                      Fleetholm.Motion.Pulse
+                     Fleetholm.Motion.Schedule
                      Fleetholm.Motion.ShapedPath
                      Fleetholm.Motion.Steps
                      Fleetholm.Motion.Trajectory
@@ -128,6 +129,7 @@ executable fleetholm
     import: defaults
     hs-source-dirs: app/fleetholm
     main-is: Main.hs
+    other-modules: MotionDiagnostics
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:host,
@@ -141,6 +143,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
+    other-modules: Schedule
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:host,

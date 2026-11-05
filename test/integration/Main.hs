@@ -20,6 +20,7 @@ import Fleetholm.Motion.Steps qualified as Steps
 import Numeric (showHex)
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
+import Schedule qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -29,6 +30,7 @@ right = either (fail . show) pure
 
 main :: IO ()
 main = do
+    Schedule.run
     profile <- right Sim.cartesian
     let source = "G1 X1 E0.02 F600\nM400\nG4 P20\nG1 X0 E0\nM400\nM400\nG4 P50\n"
         Host.Report _ result = Host.gcode (Sim.planner profile) Path.EndpointKnots "roundtrip.gcode" source

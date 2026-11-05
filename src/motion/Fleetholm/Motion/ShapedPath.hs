@@ -87,24 +87,13 @@ eventDuration :: P.Event -> TimeQ
 eventDuration (P.Travel p _) = P.phaseDuration p
 eventDuration (P.Hold dt) = dt
 eventDuration (P.Barrier _) = seconds 0
-endPosition :: Position -> [Located P.Event] -> Position
-endPosition = foldl' (\p (Located _ event) -> case event of P.Travel q _ -> P.endsAtPosition q; _ -> p)
-
 inputs :: Policy -> P.Track -> [Input]
 inputs ContinuousAnnotations track =
     [Input (seconds 0) (P.duration track) (P.initialPosition track) (P.finalPosition track) (P.events track) Nothing]
-inputs DrainAtBarriers track = split (seconds 0) (P.initialPosition track) (P.events track)
+inputs DrainAtBarriers track = map input (toList (P.splitAtBarriers track))
   where
-    split start pos remaining =
-        let (batch,rest) = break isBarrier remaining
-            dt = foldr add (seconds 0) (eventDuration . locatedValue <$> batch)
-            end = add start dt
-            lastPos = endPosition pos batch
-        in case rest of
-            [] -> [Input start dt pos lastPos batch Nothing]
-            Located loc _:following -> Input start dt pos lastPos batch (Just loc) : split end lastPos following
-    isBarrier (Located _ (P.Barrier _)) = True
-    isBarrier _ = False
+    input batch = let local = P.batchTrack batch in Input (P.batchOffset batch)
+        (P.duration local) (P.initialPosition local) (P.finalPosition local) (P.events local) (P.batchBarrier batch)
 
 -- A common offset table retains independent axis weights; kinematics comes later.
 impulseTable :: Vector3 I.Kernel -> [(TimeQ,IR.XYZE Rational)]

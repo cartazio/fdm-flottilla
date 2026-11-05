@@ -4,6 +4,12 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Connect shaping and pressure compensation through an offline drained schedule
+  and `compile-demo --compensated`. Share barrier partitioning and nominal time;
+  retain separate spatial/extrusion admission and source attribution. Check
+  identity preservation, unequal support placement, accumulated violations and
+  actual CLI output. Drained-batch timing is provisional, not native M400 parity.
+
 * Split frontend, motion, backend, runtime and reference experiments into Cabal
   sublibraries. Add a host composition library and `compile-demo`, connecting
   G-code to nominal motion, four motor streams and encoded stepper commands.

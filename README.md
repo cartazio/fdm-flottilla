@@ -12,6 +12,7 @@ cabal build all --offline
 cabal test all --offline --test-show-details=failures
 cabal run fleetholm --offline -- klipper examples/modal.gcode
 cabal run fleetholm --offline -- compile-demo examples/mixed-timeline.gcode
+cabal run fleetholm --offline -- compile-demo --compensated examples/compensated.gcode
 ```
 
 The `klipper` command currently interprets G-code into requested-motion IR. It
@@ -24,9 +25,23 @@ library agree and that decoding/decompressing preserves the requested ticks.
 The profile assumes a homed Cartesian machine at zero, permits extrusion, uses
 80 steps/mm on every motor and a 1 MHz clock, and supplies synthetic command IDs.
 It is an offline experiment, not a measured printer configuration or a transport.
-Input shaping, pressure advance and driver timing constraints are not composed
-into this entry point yet. All channels compile successfully before any command
-listing is printed. Warnings retain their source locations.
+All channels compile successfully before any command listing is printed.
+Warnings retain their source evidence.
+
+`--compensated` composes a synthetic two-pulse X shaper with pressure advance and
+triangular smoothing. Spatial and extrusion curves undergo their separate limit
+checks, share a nominal time origin, and retain source attribution through step
+compression. The profile's filament limits are 20 mm/s and 200 mm/s²; the faster
+`mixed-timeline.gcode` example exceeds the latter after compensation and is rejected.
+
+This finite experiment interprets each barrier as an independent rest-extended
+batch and waits through both transformed tails. That is a provisional scheduling
+choice, **not established Klipper M400 timing compatibility**. In the pinned
+[toolhead implementation](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/toolhead.py#L422),
+`wait_moves` flushes lookahead and waits against nominal print time. Scan support,
+flush progress and restart timing belong to
+[motion queuing](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/motion_queuing.py#L122).
+The online scheduler and driver timing constraints remain unfinished.
 
 ## Code organization
 

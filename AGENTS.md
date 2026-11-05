@@ -52,6 +52,14 @@ Carter's explicit architecture clarifications:
   economy of explanation, with Carter's judgment deciding whether we found it.
 - Git carries the history. Keep maintained code, tests and documents at stable
   paths; do not generate routine per-iteration review ZIPs or duplicate captures.
+- Klipper UI compatibility is chrome around internals that generalize beyond
+  Klipper. The current XYZE printer slice is not the target common ontology.
+- Use six-axis machine tools as the first generalization case. Robots and machine
+  tools share the core architecture; mechanism and task constraints, including
+  balance where relevant, belong in models rather than separate architecture families.
+- Carter grades abstraction and composition quality. Passing tests does not make
+  an awkward abstraction good. Distinguish defects introduced by this work,
+  missing implementation, proposed semantics, and demonstrated upstream behavior.
 
 Every analogue of the internal data structures, algorithms, and APIs must receive
 Carter's explicit approval before it is finalized. Competing API designs and

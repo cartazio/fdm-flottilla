@@ -6,6 +6,7 @@ module Fleetholm.Motion.Path
     , Track, events, initialPosition, finalPosition, duration, Event (..)
     , Phase, phase, phaseDuration, phaseVelocity, phaseAcceleration, startsFrom, endsAtPosition, sample
     , Channel (..), component, StepEvent (..), steps
+    , Batch, splitAtBarriers, batchOffset, batchTrack, batchBarrier
     ) where
 
 import Fleetholm.Clock qualified as K
@@ -66,6 +67,35 @@ initialPosition (Track p _ _ _) = p
 finalPosition (Track _ p _ _) = p
 duration :: Track -> TimeQ
 duration (Track _ _ t _) = t
+
+-- A batch has a local timeline and at most one closing barrier. Consecutive
+-- barriers and a trailing empty batch are retained; no elapsed time is invented.
+data Batch = Batch !TimeQ !Track !(Maybe Span) deriving (Eq, Show)
+batchOffset :: Batch -> TimeQ
+batchOffset (Batch t _ _) = t
+batchTrack :: Batch -> Track
+batchTrack (Batch _ track _) = track
+batchBarrier :: Batch -> Maybe Span
+batchBarrier (Batch _ _ barrier) = barrier
+
+splitAtBarriers :: Track -> NonEmpty Batch
+splitAtBarriers track = split (seconds 0) (initialPosition track) (events track)
+  where
+    split start pos remaining =
+        let (local,boundary) = prefix remaining
+            (dt,end) = foldl' advance (seconds 0,pos) local
+            batch marker = Batch start (Track pos end dt local) marker
+        in case boundary of
+            Nothing -> batch Nothing :| []
+            Just (loc,rest) -> batch (Just loc) :| toList (split (add start dt) end rest)
+    prefix [] = ([],Nothing)
+    prefix (Located loc (Barrier _):rest) = ([],Just (loc,rest))
+    prefix (event:rest) = let (es,boundary) = prefix rest in (event:es,boundary)
+    advance (time,pos) (Located _ event) = case event of
+        Travel p _ -> (add time (phaseDuration p),endsAtPosition p)
+        Hold dt -> (add time dt,pos)
+        Barrier _ -> (time,pos)
+
 phaseDuration :: Phase -> TimeQ
 phaseDuration (Phase dt _ _ _) = dt
 startsFrom :: Phase -> Position
