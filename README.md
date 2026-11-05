@@ -1,0 +1,137 @@
+# Functional Print Controller Fleetholm
+
+Author: Carter Schonwald
+
+A Haskell host compiler and runtime system, developed as an embeddable library.
+The current working slice is a Klipper-dialect G-code frontend that elaborates
+into shared IR. All API and representation designs remain provisional for
+Carter's review. Passing tests is not design approval.
+
+## Run the first slice
+
+From this directory, with native GHC 9.14.1 and Cabal:
+
+```powershell
+cabal build all --offline
+cabal run fleetholm --offline -- klipper examples/modal.gcode
+cabal test all --offline --test-show-details=direct
+```
+
+The client emits JSON lines for motion requests, dwell, synchronization and the
+final frontend state. It reads stdin when the file is omitted or `-`. Diagnostics
+include filename, line and column on stderr. Errors produce a nonzero exit code.
+Default execution stops at the first failed input line; `--keep-going` resumes
+from the last successfully accepted session and still exits nonzero.
+
+This is interpretation and IR emission, not physical execution. Nothing connects
+to a printer. Machine positions are virtual frontend coordinates initialized to
+zero, not measurements or assertions about a homed machine.
+
+## Library surface under review
+
+- `Fleetholm.GCode.Klipper`: source syntax, parsing, the opaque `GCode` implementation
+  monad, opaque sessions, session snapshots, interpretation and embedding lowering.
+- `Fleetholm.IR`: a small shared IR with an explicit extension parameter. This
+  slice provides motion requests, dwell, synchronization and embedded payloads.
+  `Program Block` can contain native operations and embedded G-code together;
+  lowering produces `Program Void`. G-code does not define the IR's vocabulary.
+- `Fleetholm.Diagnostic`: source locations, warnings, errors and an accumulating
+  `Validate` applicative. Its constructor is hidden and it has no `Monad` instance.
+
+For example, `run initial (interpretText "part.gcode" source)` returns a report
+containing either errors or `(Program Void, Session)`. The computation is pure.
+Applications can retain sessions between calls and consume IR without the CLI.
+`parseBlock` makes G-code syntax available independently of interpretation.
+
+The named `GCode` newtype hides a strict state/error/warning implementation.
+A failed `run` returns warnings and errors but no tentative session or emitted
+IR. Run per command to accept commands incrementally, or per block to expand a
+block atomically in frontend state. This is not a rollback mechanism for physical
+effects. Integration with a planner and live runtime still needs design work.
+
+## Dialect and coverage
+
+The reference is Klipper commit
+`0cee841e31d701595b3e509a0b502f6e320f52a8`, in the sibling reference checkout
+`../upstream/klipper`.
+
+Implemented in this slice:
+
+- `G0`, `G1`: XYZE modal motion, omitted coordinates, inherited feed, compact
+  words, lowercase spelling, ordinary signed decimal spellings, semicolon comments.
+- `G90`, `G91`, `M82`, `M83`: Klipper's coordinate/extrusion mode interaction.
+- `G92`: partial or all-axis logical origin changes without motion.
+- `M220`, `M221`: feed and extrusion override, including continuity of logical E.
+- `G21`: millimeter mode; `G20` is rejected, as in the reference dialect.
+- `G4 P...`: dwell in milliseconds; `M400`: synchronization request.
+- Traditional line-number/checksum syntax is retained. Checksums are not verified,
+  matching the reference dispatcher's behavior for this slice.
+- Duplicate words use the last value, with a warning. Unused parameters warn.
+  Independent numeric field failures accumulate; warnings survive failure.
+
+Named/extended commands, quoted extended parameters, macros, additional axes,
+homing, heaters, configuration linking, status requests, state-save commands,
+look-ahead integration and live runtime services are not implemented here.
+Unsupported commands are diagnosed explicitly. The lexer is for the traditional
+command subset; it is not a complete lexer for all Klipper extensions.
+
+The Haskell frontend rejects nonfinite values and arithmetic overflow. Diagnostic
+accumulation and warning emission are deliberate candidate behavior, not claims
+of exact upstream error-message or failure-state compatibility. Accepted-command
+comparison is separate from those choices.
+
+## Several denotations
+
+Frontend elaboration includes modal state and diagnostics. The shared IR contains
+requested motion, not an already planned velocity profile. `IR.geometry` yields
+ordered straight segments, erasing feed, dwell, barriers and source locations.
+Tests explicitly demonstrate that two programs can have the same geometric view
+and different temporal/execution information. Timed-trajectory and device-execution
+denotations are future work, not implied by geometric agreement.
+
+The four-component `XYZE` type and validated finite `Double` wrappers are initial
+representation candidates. They are not decisions about all-axis or final numeric
+representation. Native IR moves update the frontend's current position but retain
+its logical origin and modal feed; that embedding contract is also under review.
+
+## Evidence and reproducibility
+
+`tools/inventory.py` inventories every tracked `klippy/` file, hashes its bytes,
+extracts Python definitions, field writes and selected registration/lookup sites,
+and lists supporting scripts/test fixtures. C extraction is lexical only. The
+inventory records 214 host files and 3,797 Python definitions; this is syntactic
+coverage, not a claim of complete semantic review or completed analogue designs.
+
+`tools/gcode_oracle.py` executes upstream's actual `gcode.py` and
+`extras/gcode_move.py` against a captured motion sink, then compares the built
+Haskell client on 168 deterministic sequences. The oracle checks requested motion
+and final frontend state, not the planner, physical behavior or error recovery.
+The numeric comparison uses relative tolerance `1e-12`, absolute tolerance `1e-10`.
+Every generated case, expected result, actual result and stderr is archived.
+
+```powershell
+uvx ruff check tools
+uvx pyright
+uv run --no-project --with tzdata python tools/inventory.py ../upstream/klipper
+uv run --no-project --with tzdata python tools/gcode_oracle.py ../upstream/klipper
+```
+
+Generated artifacts live in `research/generated`, named with New York time and
+SHA3-256 content hashes. New reports preserve earlier reports.
+
+The private `candidates` library retains the earlier one-axis diagnostic/monad
+bake-off and three look-ahead boundary variants. Those experiments are separate
+from the working frontend. The look-ahead experiment covers only the scalar
+backward braking-bound recurrence, not Klipper's full planning algorithm.
+Its 22,143 path/terminal cases are bounded exhaustive tests, not a universal proof.
+
+## Remaining review and work
+
+Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
+API, transaction granularity, numeric types and four-axis starting representation.
+Then expand the dialect and connect the interpreter to planning/runtime services.
+The whole-host inventory remains the coverage reference for that larger effort.
+
+Licensing has not yet been selected (`license: NONE`), and no remote repository is
+configured. Consequently `cabal check` reports distribution metadata issues even
+though local builds and tests pass. No source has been published.

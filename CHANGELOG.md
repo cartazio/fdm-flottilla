@@ -5,3 +5,9 @@ Author: Carter Schonwald
 ## 0.1.0.0 -- Unreleased
 
 * Initialize the Cabal executable scaffold. Controller designs remain pending approval.
+* Inventory the complete pinned Klipper host source; semantic coverage remains open.
+* Add an experimental embeddable Klipper-dialect G-code frontend and shared IR.
+* Preserve source diagnostics, accumulating independent errors and retaining warnings.
+* Add a thin JSON-lines client, incremental sessions and embedded-language lowering.
+* Check accepted modal sequences against upstream Python handlers and test client error recovery.
+* Retain provisional newtyped monad and look-ahead representation bake-offs separately.
