@@ -995,9 +995,8 @@ Regenerate with `uv run --no-project --with tzdata python tools/steps_reference.
 these crossings through the two explicit policies described below. Finite input
 shaping is connected by `Candidate.ShapedPath`; `Candidate.PressurePath` now
 connects nominal extrusion to pressure polynomial compilation and general
-polynomial crossings. Its admission contract remains separate;
-pressure-advance
-smoothing cannot simply be treated as another quadratic phase. The pulse-selection
+polynomial crossings. `Candidate.PressureAudit` supplies transformed-curve admission.
+Pressure-advance smoothing can produce quartic phases. The pulse-selection
 and quantization candidates below expose the next boundaries; their integration
 with the complete upstream search/commit policy remains open. The compression
 candidate below covers arithmetic-progression runs; direction setup/hold and
@@ -1878,7 +1877,7 @@ admission for these quadratic paths. Endpoint preservation alone does not imply
 the shaped intermediate motion is admissible. Policy selection and any repair or
 retiming remain design work.
 The pressure polynomial compiler below remains a separate branch. Its joint
-schedule with Cartesian shaping, higher-degree admission, online
+schedule with Cartesian shaping, online
 publication, runtime waiting and hardware integration remain open boundaries.
 
 ## Exact admission of transformed quadratic motion
@@ -1987,9 +1986,10 @@ domain includes leading and trailing support, `[-h, nominalDuration+h]`, with
 explicit stationary exterior extension. Disabled mode emits nominal quadratic
 pieces without compensation or smoothing. Empty motion emits no pieces or padding.
 
-Each polynomial uses `u = (t-start)/duration`; every coefficient therefore has
-length units. Velocity and acceleration evaluation explicitly convert normalized
-derivatives using the positive physical duration. Coefficients are canonicalized
+Each polynomial uses `u = (t-start)/duration`; its nonempty coefficient sequence
+therefore contains only length quantities. Velocity and acceleration evaluation
+explicitly convert normalized derivatives using the positive physical duration.
+Coefficients are canonicalized
 by removing trailing zeros. A demonstrated quartic case prevents treating the
 result as another `Path.Phase`; the existing quadratic crossing and admission
 APIs cannot accept this distinct type directly.
@@ -2023,8 +2023,8 @@ construction or whole-pipeline equivalence.
 
 Both implementations are finite exact references, not measured production hot
 paths. The crossing candidate below supplies exact quartic root isolation;
-extrema/admission, shared batch scheduling and online support/publication remain
-necessary downstream work.
+the subsequent admission candidate checks bounds through exact nonnegativity.
+Shared batch scheduling and online support/publication remain downstream work.
 
 ## Polynomial crossings and pressure execution lowering
 
@@ -2085,8 +2085,70 @@ partition-of-unity weights, and the half-step enumeration inequality. They do no
 prove the root-isolation implementation or whole-pipeline execution.
 
 This enumeration and rational arithmetic form a finite correctness reference.
-Production costs, retained-root refinement instead of recompilation, transformed
-pressure limits, and joint scheduling remain design work.
+Production costs, retained-root refinement instead of recompilation, and joint
+scheduling remain design work. Pressure limits are checked by the candidate below.
+
+## Admission of pressure-transformed motion
+
+`Candidate.PressureAudit` admits the emitted pressure curve against explicit
+position intervals, absolute speed limits and absolute acceleration limits.
+Limits compose by conjunction; the empty collection is the identity. Independent
+malformed constraints accumulate, zero caps remain meaningful, and equality with
+a valid bound is accepted.
+
+The core question is polynomial nonnegativity on `[0,1]`. For a lower position
+bound `lo`, check `p-lo >= 0`; for an upper bound `hi`, check `hi-p >= 0`.
+An absolute derivative cap is the conjunction `cap+q >= 0` and `cap-q >= 0`.
+Derivatives use the physical duration, so coefficients are coherent lengths,
+speeds or accelerations before their same-dimension residual is passed to scalar
+root analysis. No rounded extrema or numerical tolerance enters admission.
+
+`Candidate.Polynomial.negativeWitness` first accepts a nonnegative Bernstein hull
+when available. Otherwise it isolates the residual's distinct roots. Nonroot
+endpoints of each isolating interval witness the signs on either side; rational
+midpoints cover the gaps between intervals and exact point roots. The closed
+domain endpoints are checked too. A negative result carries an exact rational
+point. A successful result permits tangent equality and the identically zero
+residual. The witness is a violating observation, with no promise of an attained
+extremum, earliest failure, or maximal violation.
+
+Findings retain physical time, the typed bound and actual value, and the original
+polynomial or neighboring pair. Times use the pressure curve's nominal coordinate,
+including negative leading support. Polynomial region indices can be resolved
+through `PressurePath.attribute` when frontend source spans are available. Empty
+stationary curves still check their coordinate.
+
+`Candidate.MotionPolicy.JoinPolicy` now holds the shared velocity-join meaning
+used by both motion audits. `WarnVelocityJumps` checks piecewise acceleration and
+retains jumps as warnings, including when independent bounds fail.
+`RequireContinuousVelocity` makes jumps admission errors. Both include the joins
+to exterior rest. This does not turn a piecewise acceleration bound into a jerk
+bound or certify other machine behavior.
+
+The opaque admission value retains the exact curve, limits and join policy.
+Its stepping operation lowers that retained curve. `PressurePath.stepsCompiled`
+is now the frontend-independent lowering layer and returns each crossing with its
+emitting polynomial; `PressurePath.steps` adds source-span attribution. Pressure
+polynomial coefficients are `NonEmpty`, removing the earlier adapter's impossible
+missing-coefficients branch. The audit can therefore operate on a library-created
+pressure compilation without G-code input.
+
+Verification includes 81 independent comparisons with the quadratic audit's
+attained-extrema calculation, exact replay of all violation witnesses, limit
+equality and conjunction, accumulated errors, retained warnings, exterior joins,
+stationary input and admitted stepping. A nominal 1 mm accelerating extrusion
+satisfies `[0,1]` mm, while the transformed curve reaches a witnessed
+`15877/15000` mm (about 1.05847 mm) at 0.98 s with 0.05 s advance and a 0.04 s
+smoothing window. This is a concrete transformed-bound failure. Scalar tests also
+check 144 known-factor quartic sign partitions, narrow negative intervals and
+negative gaps between exact endpoint roots. Three local SMT queries establish
+derivative scaling, signed-cap equivalence and the nonnegative Bernstein shortcut;
+they do not prove the entire decision procedure or Haskell implementation.
+
+Shared Cartesian/extruder placement, joint barrier semantics, online publication
+and measured production costs remain open. These admissions describe the emitted
+continuous trajectory; tick, pulse and physical execution contracts remain
+separate stages.
 
 ## Remaining review and work
 

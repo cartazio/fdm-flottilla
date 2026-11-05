@@ -10,6 +10,7 @@ module Candidate.MotionAudit
 import Candidate.Clock qualified as K
 import Candidate.Machine qualified as M
 import Candidate.Mechanics
+import Candidate.MotionPolicy (JoinPolicy (..))
 import Candidate.Path qualified as P
 import Candidate.ShapedPath qualified as H
 import Candidate.Steps qualified as S
@@ -175,7 +176,6 @@ checkPhase (Limits cs) transform phase = concatMap check cs
             let actual = xyz (P.phaseAcceleration phase)
             in [SpatialAccelerationExceeded cap actual | normExceeded cap actual]
 
-data JoinPolicy = WarnVelocityJumps | RequireContinuousVelocity deriving (Eq, Show)
 data Evidence = InitialPosition
     | PieceContributions !(NonEmpty H.Contribution)
     | Junction !(Maybe (NonEmpty H.Contribution)) !(Maybe (NonEmpty H.Contribution))

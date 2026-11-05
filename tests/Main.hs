@@ -21,6 +21,7 @@ import MachineLaws qualified
 import PressureLaws qualified
 import PressurePolynomialLaws qualified
 import PressurePathLaws qualified
+import PressureAuditLaws qualified
 import PolynomialLaws qualified
 import PolynomialStepsLaws qualified
 import ShaperLaws qualified
@@ -51,6 +52,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    PressureAuditLaws.run
     PolynomialLaws.run
     PolynomialStepsLaws.run
     PressurePathLaws.run

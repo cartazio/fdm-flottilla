@@ -1,9 +1,11 @@
 -- Exact scalar polynomial reference on the closed unit interval.
 -- Author: Carter Schonwald
 module Candidate.Polynomial
-    ( Polynomial, polynomial, coefficients, evaluate, derivative, unitBounds
+    ( Polynomial, polynomial, coefficients, evaluate, derivative, unitBounds, negativeWitness
     , Roots (..), Root, roots, lower, upper, refine, compareRoots, signBefore, signAfter
     ) where
+
+import Data.List (find)
 
 -- Increasing powers, with no trailing zero coefficients. This is scalar algebra;
 -- physical clients must explicitly choose their normalization and units.
@@ -148,3 +150,16 @@ unitBounds (Polynomial cs) = (minimum bs,maximum bs)
     n = length cs-1
     choose a b = product [toInteger (a-b+1)..toInteger a] `div` product [1..toInteger b]
     bs = [sum [c * fromInteger (choose k i)/fromInteger (choose n i) | (i,c) <- zip [0..k] cs] | k <- [0..n]]
+
+-- Nothing means nonnegative everywhere on [0,1], including equality. A witness
+-- is an exact point with negative value, not necessarily an extremum or the
+-- earliest failure. A root interval's two endpoints sample both local signs;
+-- rational midpoints cover the gaps, including gaps between exact point roots.
+negativeWitness :: Polynomial -> Maybe Rational
+negativeWitness p
+    | fst (unitBounds p) >= 0 = Nothing
+    | otherwise = case roots p of
+        Everywhere -> Nothing
+        Finite rs -> find ((< 0) . evaluate p)
+            ([0,1] ++ concatMap (\r -> [lower r,upper r]) rs
+                ++ [(a+b)/2 | (a,b) <- zip (0:map upper rs) (map lower rs ++ [1]), a < b])

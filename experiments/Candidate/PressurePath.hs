@@ -4,6 +4,7 @@ module Candidate.PressurePath
     ( Prepared, prepare, reference, Problem (..), Output, compile, compiled, barriers
     , Attribution (..), AttributionProblem (..), attribute
     , StepProblem (..), AttributedCrossing, crossing, contributions, steps
+    , CompiledCrossing, emittingPolynomial, compiledCrossing, stepsCompiled
     ) where
 
 import Candidate.Mechanics
@@ -76,7 +77,7 @@ attribute (Output (Prepared _ sources _) result) polynomial
     locate A.FinalRest = Right FinalRest
     locate (A.SourcePiece i) = maybe (Left (MissingSource i)) (Right . FromSource) (Map.lookup i sources)
 
-data StepProblem = StepProblem !S.Problem | AttributionFailure !AttributionProblem | MissingCoefficients
+data StepProblem = StepProblem !S.Problem | AttributionFailure !AttributionProblem
     deriving (Eq, Show)
 data AttributedCrossing actuator = AttributedCrossing [Attribution] !(S.Crossing actuator) deriving (Eq, Show)
 crossing :: AttributedCrossing actuator -> S.Crossing actuator
@@ -90,14 +91,30 @@ contributions (AttributedCrossing sources _) = sources
 steps :: S.Precision -> S.Grid actuator -> S.StepIndex actuator -> C.Instant C.Print -> Output
     -> Either StepProblem ([AttributedCrossing actuator],S.Cursor actuator)
 steps precision grid initial origin output = do
-    let result = compiled output
-    cursor <- first StepProblem (S.start grid initial origin (A.compiledSample result (A.compiledBegin result)))
+    (events,final) <- first StepProblem (stepsCompiled precision grid initial origin (compiled output))
+    attributed <- traverse attach events
+    pure (attributed,final)
+  where
+    attach (CompiledCrossing polynomial event) = do
+        sources <- first AttributionFailure (attribute output polynomial)
+        pure (AttributedCrossing sources event)
+
+data CompiledCrossing actuator = CompiledCrossing !A.Polynomial !(S.Crossing actuator) deriving (Eq, Show)
+emittingPolynomial :: CompiledCrossing actuator -> A.Polynomial
+emittingPolynomial (CompiledCrossing polynomial _) = polynomial
+compiledCrossing :: CompiledCrossing actuator -> S.Crossing actuator
+compiledCrossing (CompiledCrossing _ event) = event
+
+-- Library lowering independent of frontend source attribution. The polynomial
+-- accompanies each crossing; adapters can resolve its region indices to spans.
+stepsCompiled :: S.Precision -> S.Grid actuator -> S.StepIndex actuator -> C.Instant C.Print -> A.Compiled
+    -> Either S.Problem ([CompiledCrossing actuator],S.Cursor actuator)
+stepsCompiled precision grid initial origin result = do
+    cursor <- S.start grid initial origin (A.compiledSample result (A.compiledBegin result))
     (events,final) <- foldM consume (Seq.empty,cursor) (A.polynomials result)
     pure (toList events,final)
   where
     consume (events,cursor) polynomial = do
-        sources <- first AttributionFailure (attribute output polynomial)
-        cs <- maybe (Left MissingCoefficients) Right (NE.nonEmpty (A.coefficients polynomial))
-        phase <- first StepProblem (S.polynomialPhase (A.polynomialDuration polynomial) cs)
-        (next,final) <- first StepProblem (S.advancePolynomial precision phase cursor)
-        pure (events <> Seq.fromList (AttributedCrossing sources <$> next),final)
+        phase <- S.polynomialPhase (A.polynomialDuration polynomial) (A.coefficients polynomial)
+        (next,final) <- S.advancePolynomial precision phase cursor
+        pure (events <> Seq.fromList (CompiledCrossing polynomial <$> next),final)

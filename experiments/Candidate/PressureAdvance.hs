@@ -112,13 +112,13 @@ sample (Smoothed (Window h)) (Track initial final total pieces) time =
 -- length units. No hidden seconds powers live in untyped position coefficients.
 data Method = Symbolic | Interpolated deriving (Eq, Show)
 data Region = InitialRest | SourcePiece !Int | FinalRest deriving (Eq, Show)
-data Polynomial = Polynomial !TimeQ !TimeQ [LengthQ] [Region] deriving (Eq, Show)
+data Polynomial = Polynomial !TimeQ !TimeQ !(NonEmpty LengthQ) [Region] deriving (Eq, Show)
 data Compiled = Compiled !LengthQ !LengthQ !TimeQ !TimeQ [Polynomial] deriving (Eq, Show)
 
 polynomialStart, polynomialDuration :: Polynomial -> TimeQ
 polynomialStart (Polynomial t _ _ _) = t
 polynomialDuration (Polynomial _ dt _ _) = dt
-coefficients :: Polynomial -> [LengthQ]
+coefficients :: Polynomial -> NonEmpty LengthQ
 coefficients (Polynomial _ _ cs _) = cs
 regions :: Polynomial -> [Region]
 regions (Polynomial _ _ _ rs) = rs
@@ -128,10 +128,10 @@ compiledEnd (Compiled _ _ _ t _) = t
 polynomials :: Compiled -> [Polynomial]
 polynomials (Compiled _ _ _ _ ps) = ps
 
-evalLength :: [LengthQ] -> Rational -> LengthQ
+evalLength :: Foldable f => f LengthQ -> Rational -> LengthQ
 evalLength cs u = foldr (\c rest -> add c (scale u rest)) (millimetres 0) cs
-derivative :: [LengthQ] -> [LengthQ]
-derivative cs = zipWith scale [1..] (drop 1 cs)
+derivative :: Foldable f => f LengthQ -> [LengthQ]
+derivative cs = zipWith scale [1..] (drop 1 (toList cs))
 inPolynomial :: Polynomial -> TimeQ -> Bool
 inPolynomial p t = t >= seconds 0 && t <= polynomialDuration p
 evaluatePolynomial :: Polynomial -> TimeQ -> Maybe LengthQ
@@ -184,8 +184,8 @@ power :: Int -> [Rational] -> [Rational]
 power n p = foldl' timesScalar [1] (replicate n p)
 linearCombination :: [(LengthQ,[Rational])] -> [LengthQ]
 linearCombination = foldl' (combine add) [] . map (\(q,cs) -> (`scale` q) <$> cs)
-canonical :: [LengthQ] -> [LengthQ]
-canonical cs = case reverse (dropWhile (== millimetres 0) (reverse cs)) of [] -> [millimetres 0]; ys -> ys
+canonical :: [LengthQ] -> NonEmpty LengthQ
+canonical cs = case reverse (dropWhile (== millimetres 0) (reverse cs)) of [] -> millimetres 0 :| []; y:ys -> y :| ys
 
 -- Five exact values determine a degree-at-most-four polynomial. Both methods
 -- share the analytically established partition and provenance; their coefficient

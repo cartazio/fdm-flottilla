@@ -46,6 +46,10 @@ run = do
         check "root order is semantic" (and (zipWith (\a b -> P.compareRoots a b == LT) rs (drop 1 rs)))
         let (lo,hi) = P.unitBounds p
         forM_ [0,1/7,1/3,2/3,6/7,1] $ \u -> check "Bernstein bounds contain exact evaluation" (P.evaluate p u >= lo && P.evaluate p u <= hi)
+        let sites = sort (0:1:filter (\x -> x > 0 && x < 1) factors)
+            expectedNegative = any ((< 0) . P.evaluate p) (sites ++ zipWith (\a b -> (a+b)/2) sites (drop 1 sites))
+        check "negative witness agrees with independent known-factor sign partition"
+            (case P.negativeWitness p of Nothing -> not expectedNegative; Just u -> expectedNegative && P.evaluate p u < 0)
     irrational <- map narrow <$> finite (P.polynomial [-1/2,0,0,0,1])
     check "quartic irrational root isolated without rounded radicals" (case irrational of
         [r] -> P.lower r^ (4::Int) <= 1/2 && P.upper r^ (4::Int) >= 1/2 && P.signBefore r == -1 && P.signAfter r == 1
@@ -61,4 +65,12 @@ run = do
     check "all four irrational quartic roots isolated" (length four == 4
         && map P.signBefore four == [1,-1,1,-1] && map P.signAfter four == [-1,1,-1,1]
         && and (zipWith (\a b -> P.upper a < P.lower b) four (drop 1 four)))
+    let nonnegative = [P.polynomial [],P.polynomial [1],P.polynomial [0,1,-1],
+            P.polynomial [1/4,-1,1],P.polynomial [1/4,0,-1,0,1]]
+    forM_ nonnegative $ \p -> check "nonnegativity accepts zero and tangent equality" (P.negativeWitness p == Nothing)
+    forM_ [P.polynomial [-1],P.polynomial [0,-1,1],P.polynomial [7/400,-3/10,13/10,-2,1],
+            P.polynomial [1/4-1/100000000,-1,1]] $ \p -> case P.negativeWitness p of
+        Nothing -> fail "negative interval was missed"
+        Just u -> check "negative witness is an exact point in the domain" (u >= 0 && u <= 1 && P.evaluate p u < 0)
     putStrLn ("polynomial: " ++ show (length cases) ++ " factored quartics, endpoint/repeated roots, side signs, Bernstein bounds and irrational-root comparisons passed")
+    putStrLn "polynomial: exact nonnegativity agrees with known-factor sign partitions; equality, zero, narrow negative regions and endpoint-root gaps passed"

@@ -4,6 +4,12 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Add exact admission of pressure-transformed position, speed and acceleration
+  through polynomial nonnegativity, with physical violation witnesses, accumulated
+  errors and retained join warnings. Share the velocity-join policy, retain the
+  admitted curve for stepping, separate compiled-curve lowering from frontend
+  attribution, and encode pressure coefficient nonemptiness in the type.
+
 * Add an exact scalar polynomial root-isolation reference and a general
   polynomial step-crossing candidate. Preserve endpoint/plateau/tangency policy,
   compare with quadratic crossings, and connect emitted pressure polynomials to
