@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore typed quadratic-actuator compilation into half-step crossings with
+  exact root brackets. Check subdivision and 6,570 analytic crossings; compare
+  2,976 raw native solver requests. Retain endpoint, tangent and plateau tie-policy
+  differences explicitly, separately from pulse cancellation and command encoding.
+
 * Explore constant-rate clock bounds from explicit observation brackets and rate
   bands. Preserve feasible rate/offset regions, degeneracy and conflict provenance;
   check 495 projections against independent constraint intersections. Transport

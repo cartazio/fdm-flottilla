@@ -933,6 +933,71 @@ machine-checked proof. Rational geometry and retained observation histories are
 reference choices without a runtime cost claim; neither this API nor a clock
 estimation policy is finalized.
 
+`Candidate.Steps` explores the backend boundary from continuous actuator paths
+to discrete half-step crossings. It accepts positive-duration quadratic phases
+with signed velocity and acceleration. A cursor retains the continuous endpoint,
+print time and commanded step index on a positive-pitch actuator grid. Each phase
+continues the cursor's position exactly; velocity may change at its boundary.
+Initial position must lie within the commanded index's closed half-step cell.
+Grid, cursor, crossing and step index carry nominal actuator tags; GHC rejects
+coercion of step indices between different actuator types. Counts remain signed
+integers, distinct from MCU clock ticks and physical length quantities.
+
+The proposed tie semantics retain the current index at a half-step boundary.
+Only motion beyond that boundary creates a crossing. A stationary tangent touch
+therefore produces no event; a plateau at a boundary delays the event until its
+departure beyond the boundary. An event's time denotes the infimum of that
+departure, not a claim that the path has already exceeded the boundary at the
+exact infimum. This policy needs Carter's approval independently of any upstream
+compatibility choice.
+
+The implementation splits a quadratic at its exact stationary point, then walks
+the grid boundaries in each monotone part. Rational bisection returns closed root
+enclosures no wider than the supplied positive time precision. Ordinary accessor
+functions expose direction, destination index, boundary coordinate and earliest/
+latest print times. No midpoint or clock-rounding choice is hidden. Coarse
+precision can produce overlapping enclosures; list order preserves crossing
+order, but distinct hardware ticks and pulse spacing require later lowering.
+The Rational representation and per-root bisection are reference choices, with
+no hot-path performance claim.
+
+The tests enumerate roots independently with the quadratic formula for 162
+phases and 6,570 crossings, check exact polynomial sign certificates at each
+root bracket, and verify that subdivision preserves crossing sequences and
+final cursors. Cases use 80/160 steps per millimetre, signed velocities up to
+20 mm/s, accelerations up to 1,000 mm/s^2, 5/10/40 ms durations and initial
+quarter-step residuals. Separate exact examples exercise boundary endpoints,
+plateaus and tangency. A rounded independent root calculation is compared with
+an explicit 1e-10 second tolerance; the certificates use exact arithmetic.
+
+`tools/steps_oracle.c` includes the pinned `itersolve.c`, `trapq.c` and Cartesian
+kinematics, replacing only the stepcompress sink with a recorder. It observes
+actual raw calls to `stepcompress_append` and counts commit calls. Forty ordinary
+scenarios agree on all 2,976 crossing counts and directions; the maximum time
+discrepancy is about `2.59694e-10` seconds, below the checked `1e-8` second bound.
+This does **not** exercise stepcompress filtering, command compression or clocks.
+
+Three retained boundary witnesses expose the different tie policies:
+
+| Path | Native raw solver requests | Proposed crossing trace |
+| --- | --- | --- |
+| Stop exactly at the first half-step | One forward request on arrival | No crossing |
+| Quadratic tangent at the first half-step | Forward/backward requests about 3.79 microseconds apart | No crossing |
+| Arrive at the boundary, wait 10 ms, continue beyond | Forward request on arrival | Forward crossing on departure |
+
+In the inspected source, `stepcompress_append` can cancel a pending opposite
+pair separated by less than 750 microseconds; `itersolve` can also commit pending
+steps before cancellation. The recording sink does not implement either effect,
+so the table makes no claim about pulses emitted by the complete upstream host.
+Regenerate with `uv run --no-project --with tzdata python tools/steps_reference.py ../upstream/klipper C:/ghcup/ghc/9.14.1/mingw/bin/clang.exe`.
+
+This candidate is not yet connected to the finite compiler's floating timed
+phases, input shaping, or pressure advance. Their continuity, approximation and
+polynomial-degree contracts must be resolved at that boundary; pressure-advance
+smoothing cannot simply be treated as another quadratic phase. Pulse filtering,
+clock quantization, step compression, direction setup/hold and the firmware
+command boundary remain open, as do the non-Cartesian actuator laws.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
