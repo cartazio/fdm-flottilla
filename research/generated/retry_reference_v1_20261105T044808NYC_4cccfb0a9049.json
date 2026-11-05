@@ -1,0 +1,49 @@
+{
+  "author": "Carter Schonwald",
+  "upstream_revision": "0cee841e31d701595b3e509a0b502f6e320f52a8",
+  "source": "klippy\\chelper\\serialqueue.c",
+  "source_sha3_256": "733fd63ef2c4dc516adbefbd313cb64b3ab810adeb108dd9b31032810238f3aa",
+  "extracted_spans": {
+    "retry_constants.h": "#define MIN_RTO 0.025\n#define MAX_RTO 5.000\n",
+    "retry_ack.h": "        if (sq->last_ack_seq < rseq)\n            sq->last_ack_seq = rseq;\n        else if (rseq > sq->ignore_nak_seq && !list_empty(&sq->sent_queue))\n            // Duplicate Ack is a Nak - do fast retransmit\n            pollreactor_update_timer(sq->pr, SQPT_RETRANSMIT, PR_NOW);\n",
+    "retry_attempt.h": "    if (pollreactor_get_timer(sq->pr, SQPT_RETRANSMIT) == PR_NOW) {\n        // Retransmit due to nak\n        sq->ignore_nak_seq = sq->receive_seq;\n        if (sq->receive_seq < sq->retransmit_seq)\n            // Second nak for this retransmit - don't allow third\n            sq->ignore_nak_seq = sq->retransmit_seq;\n    } else {\n        // Retransmit due to timeout\n        sq->rto *= 2.0;\n        if (sq->rto > MAX_RTO)\n            sq->rto = MAX_RTO;\n        sq->ignore_nak_seq = sq->send_seq;\n    }\n    sq->retransmit_seq = sq->send_seq;"
+  },
+  "extracted_sha3_256": {
+    "retry_constants.h": "ec92de13691bb6619669b7fea3c700e3efe34a080a2ea1405495b3cd9bfc2d5f",
+    "retry_ack.h": "b3628d7274816079558ce1d7a6cb79f0db08a5872b2f66ecb06fc211b1980301",
+    "retry_attempt.h": "ec1059d1a2feed709ed5f793fb722d4e0036f6b3030c3be0f7abaf7085ad1f1f"
+  },
+  "harness_sha3_256": "fe9f8adb6f862f8d9d161f44c99730c2f928d772b9b7a765bbfcdb3e24c6372c",
+  "generator_sha3_256": "976f2930fce46a4e46ca9017605b8c784f5538edc2fea7f9842644fc9932b2a9",
+  "compiler": "C:\\ghcup\\ghc\\9.14.1\\mingw\\bin\\clang.exe",
+  "compiler_sha3_256": "8258979f28d755bbc0bf8b81e83e7ab5bbfa8b8e810600c47eefd2b34f1caab6",
+  "compiler_version": "clang version 20.1.7\nTarget: x86_64-w64-windows-gnu\nThread model: posix\nInstalledDir: C:/ghcup/ghc/9.14.1/mingw/bin\n",
+  "flags": [
+    "-std=c11",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-I",
+    "C:\\Users\\carte\\Documents\\fdm_flotilla_tools\\functional_print_controller_fleetholm\\dist-newstyle\\retry-reference\\1793872088337355200",
+    "-O2"
+  ],
+  "executable_sha3_256": "9f4b5617fe10cfa09da506429dc90d39506dd9463a963f9ae3b2a3a6e0dd3aaf",
+  "fixture": "research\\generated\\retry_reference_v1_20261105T044808NYC_8eadc9c70583.txt",
+  "scenarios": 48,
+  "transitions": 3840,
+  "scope": "actual native empty-ACK selection and retry suppression/backoff branches",
+  "modeled": [
+    "ledger counters",
+    "pending count",
+    "progress rearms/cancels timeout",
+    "timer kind"
+  ],
+  "excluded": [
+    "timestamp arithmetic",
+    "RTT sampling",
+    "wire sequence lifting",
+    "OS writes",
+    "event loop",
+    "devices"
+  ]
+}

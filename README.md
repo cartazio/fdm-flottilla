@@ -1607,8 +1607,59 @@ frames at 2.42 ms and 2.66 ms after the chosen origin; pacing starts them at
 0.66 ms and 2.66 ms. Both satisfy the supplied device windows. Three local SMT
 queries check interval translation, intersection and the greedy-prefix step;
 they do not prove Haskell refinement, live transport behavior or resource safety.
-Retry alarms, duplicate-NAK suppression and joint reservation maintenance remain
+Runtime integration of retry alarms and joint reservation maintenance remains
 open. Both replay policies and their API remain provisional.
+
+## Retry alarm generations and NAK suppression
+
+`Candidate.Retry` is a pure alarm/suppression component. `arm` creates a fresh
+generation even when the deadline is unchanged; `cancel` removes the active
+alarm. `due` requires both the current token and a host time at or after its
+deadline. Old callbacks remain stale after replacement, cancellation or retry
+consumption. Generations are unbounded local integers under a nominal link tag.
+The owner must use one continuous state history per connection lifetime: these
+types do not prevent forking a pure state or resetting to `empty` under the same
+tag and accidentally reusing a token identity.
+
+`requestFast` consumes the ledger receipt's duplicate-empty-ACK indication. It
+requires pending frames and a frontier beyond the suppressed range, and coalesces
+further NAKs while a fast-retry alarm is already pending. Suppression uses full
+ticket coordinates, so its order is preserved across four-bit wire sequence
+wraps. Recording a timeout attempt suppresses NAKs through the current issued
+frontier. Recording a fast attempt suppresses through the maximum of the current
+accepted frontier and the previous replay's issued frontier. This retains the
+native distinction between a first and a second fast retry of a batch.
+
+`attempted` checks that the callback is current and due, that the ledger still
+has unaccepted frames, and that the next wake is strictly later than the attempt.
+It consumes the old token, updates suppression, and installs a fresh timeout
+alarm. The caller performs replay admission before this transition and records
+the attempt immediately before output; partial or failed writes still count as
+attempts. Merely observing a due timer does not alter backoff, sampling or the
+ledger. A failed replay plan must be reported to the runtime owner, not converted
+into a pretend attempt or an unbounded immediate-callback loop.
+
+Rearm time remains an explicit input. Native contiguous replay uses first-frame
+completion plus RTO, which is not automatically a suitable policy for a paced
+batch with long gaps. The composition test chooses full-batch completion plus
+the timeout: it admits a replay, doubles the timeout for a timeout-triggered
+attempt, commits the alarm transition, and invalidates the old RTT probe. Fast
+retry does not double the timeout. Neither choice is finalized. The owner must
+also cancel or rearm on acknowledgement progress and reconcile queued writes;
+the helper does not own threads, clocks, a reactor, an OS handle or buffer slots.
+
+An oracle extracts the pinned native empty-ACK selection and retry
+suppression/backoff branches. Across 48 traces / 3,840 transitions, the candidate
+matches alarm kind and timeout backoff. The harness explicitly models ledger
+counters, pending counts, progress rearming/cancellation and timer kind; it does
+not execute native timestamp arithmetic, queues, the event loop or hardware.
+The fixture also retains native suppression and replay frontiers for inspection;
+those private fields are not directly compared against the opaque Haskell state.
+Separate tests cover 256 replacement/cancellation histories, identical-deadline
+replacement, early callbacks, stale callbacks, single consumption, empty-ledger
+rejection, a second-fast-retry suppression witness across wrap, and the
+replay/RTT composition. The API remains provisional, and a single runtime owner
+that enforces all these cross-component contracts is still required.
 
 ## Remaining review and work
 

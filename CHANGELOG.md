@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore generation-tagged retry alarms and duplicate-NAK suppression in full
+  ticket coordinates. Compare 48 native-branch traces / 3,840 transitions, check
+  256 alarm histories, and compose admitted replay with timeout backoff and RTT
+  invalidation. Live ownership, queued-write reconciliation and rearm policy stay open.
+
 * Explore contiguous and paced replay timing from original ledger entries and
   cached bytes. Add host-window translation/intersection and byte-level UART
   service; check 1,536 cases, a physical dispatch composition and three interval
