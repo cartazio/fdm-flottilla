@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore robust host-send windows by inverting correlated clock envelopes and
+  quantified latency bounds. Distinguish continuous coordinates from half-open
+  counter cells; check 864 dispatch cases, 495 inverse projections and three
+  local real-arithmetic obligations. Batch resource/transport integration remains open.
+
 * Separate fixed-order delivery admission into explicit arrival windows, slot
   occupancy and a structurally nonempty availability pool. Check 864 exhaustive
   schedules and 204 native synchronization commands; preserve earlier admission

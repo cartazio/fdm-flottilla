@@ -1,0 +1,16 @@
+{
+  "author": "Carter Schonwald",
+  "base_commit": "bd3e7dba085c516f957ae446c7b581468173f181",
+  "solver": "C:\\Users\\carte\\AppData\\Local\\uv\\cache\\archive-v0\\JHxyZk2GyFU0ab3R\\bin\\z3.exe",
+  "version": "Z3 version 5.3.3 - 64 bit - build hashcode 430d19e697e2ec9bad79ff210d41b4a7a5fcfa3e",
+  "solver_sha3_256": "42c25d1fa4c6aeb5592601e8e4ce9aa0608e993bce3eb722209de622560746ce",
+  "query": "research\\proofs\\dispatch-window.smt2",
+  "query_sha3_256": "9b8d144d75f8bb95fe525100a9034cf6249d3a9804825872bbeb59463b4b0ef9",
+  "verifier_sha3_256": "89ef0176e19f7a4d0eddd48ab1f641a49a298d5869b73268a8d9f2bb9c75adb0",
+  "expected_unsat_count": 3,
+  "returncode": 0,
+  "stdout": "unsat\nunsat\nunsat\n",
+  "stderr": "",
+  "passed": true,
+  "scope": "the supplied SMT queries; no claim of implementation refinement or floating-point equivalence"
+}

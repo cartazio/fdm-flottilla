@@ -5,11 +5,12 @@ module Candidate.ClockBounds
     , Observation, observation, counterObservation, earliest, latest, reading
     , Bounds, lower, upper
     , Envelope, begin, refine, predict
+    , TimeBounds, earliestTime, latestTime, timeAt
     , Conflict, rejected, prior, assumedRates
     ) where
 
 import Candidate.Clock qualified as C
-import Candidate.Mechanics (inSeconds)
+import Candidate.Mechanics (inSeconds, seconds)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
@@ -106,6 +107,21 @@ refine o (Envelope rates anchor vertices observations) = case NE.nonEmpty clippe
 predict :: Envelope device -> C.Instant C.Host -> Bounds device
 predict (Envelope _ anchor vertices _) t = Bounds (minimum positions) (maximum positions)
   where positions = fmap (at anchor t) vertices
+
+data TimeBounds = TimeBounds !(C.Instant C.Host) !(C.Instant C.Host) deriving (Eq, Show)
+
+earliestTime, latestTime :: TimeBounds -> C.Instant C.Host
+earliestTime (TimeBounds lo _) = lo
+latestTime (TimeBounds _ hi) = hi
+
+-- Invert the whole feasible set, retaining rate/offset correlation. Positive
+-- rates make (target-offset)/rate a linear-fractional function whose extrema
+-- occur at polygon vertices, including degenerate segments and points.
+timeAt :: Envelope device -> C.TickPosition device -> TimeBounds
+timeAt (Envelope _ anchor vertices _) target = TimeBounds (minimum times) (maximum times)
+  where
+    times = fmap inverse vertices
+    inverse (Vertex (Slope r) b) = C.after (seconds ((C.tickCoordinate target-C.tickCoordinate b)/r)) anchor
 
 at :: C.Instant C.Host -> C.Instant C.Host -> Vertex device -> C.TickPosition device
 at anchor t (Vertex (Slope r) b) = C.tickPosition (C.tickCoordinate b + r*inSeconds (C.elapsed t anchor))

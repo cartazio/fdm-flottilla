@@ -1262,6 +1262,73 @@ particular, the native `req_clock` is also used for priority; mapping it to a ha
 arrival deadline must be justified for each command family. This candidate's
 explicit windows and slot contracts remain subject to Carter's approval.
 
+## Conditional host dispatch windows
+
+`Candidate.ClockBounds.timeAt` inverts the entire feasible affine-clock envelope.
+For a target tick coordinate it returns the earliest and latest host times at
+which any feasible clock reaches that coordinate. It preserves the correlation
+between rate and offset. With strictly positive rate, the inverse
+`anchor + (target-offset)/rate` is linear-fractional on the feasible polygon and
+has extrema at its vertices; degenerate segments and points remain meaningful.
+For a mixture of two clocks, the inverse time is a mixture of their inverse
+times with weights proportional to their positive rates. Thus interpolation
+cannot create an inverse extremum beyond the endpoint values.
+The law suite compares 495 inverse projections against independently enumerated
+constraint intersections, as well as the existing 495 forward projections.
+
+`Candidate.Dispatch` combines that inverse with an explicit end-to-end latency
+interval. Latency measures host initiation through device command processing;
+the constructor validates nonnegative ordered durations but does not certify a
+channel's behavior. Sequential stage bounds compose by interval addition, with
+a zero-delay monoidal identity. This enclosure does not require independent
+delays, although correlations can make it conservative.
+
+For an arrival target `[L,U]` and delays `[dmin,dmax]`, the robust send bounds are:
+
+```text
+earliest send = latest feasible timeAt(L) - dmin
+latest send   = earliest feasible timeAt(U) - dmax
+```
+
+These quantify over every clock in the envelope and every delay in the supplied
+interval. A send that is too early can violate a resource/horizon lower bound;
+a send that is too late can miss the upper target. The resulting opaque window
+has an inclusive lower endpoint and an explicitly inclusive or exclusive upper
+endpoint. Empty intervals return both conflicting bounds. `notBefore` intersects
+the result with host availability, including a caller-supplied current time.
+
+Two interpretations remain explicit alternatives. `ContinuousCoordinate` asks
+for the continuous clock coordinate in closed `[L,U]`. `FloorCounter` asks for
+the integer floor-counter in inclusive `[L,U]`, corresponding to continuous
+`[L,U+1)`; its latest send is excluded. A single counter value therefore describes
+a nonzero half-open cell even when an exact continuous instant is a singleton.
+Uncertain latency can make the latter infeasible without making a wider counter
+window infeasible. No endpoint is silently rounded to hide that distinction.
+
+The dispatch laws cover 864 combinations of feasible-clock shapes, target bounds,
+delay intervals and interpretations. The independent forward oracle evaluates
+the clock at send plus delay, using vertices and interpolated clocks. Critical
+constraint boundaries partition the send line; tests check those boundaries,
+interiors and outer regions, along with availability intersections and latency
+composition. A separate 12 MHz example uses +/-10 ppm rate bounds, a one-tick
+observation interval, 0.5-1 ms latency and a nominal five-millisecond target window.
+Additional evidence only widens permissible sends, while additional latency
+uncertainty only narrows them, in the tested cases.
+
+`research/proofs/dispatch-window.smt2` checks closed/open containment under the
+inverted inequalities and that inverse times stay between their endpoint values
+along a convex segment of positive-rate clocks. Three negated obligations are
+UNSAT. These are local mathematical checks, not implementation refinement or
+evidence that an actual operating system/transport has bounded latency.
+
+This operation is a conditional single-command analysis. Applying it separately
+to the original windows of a `Delivery.plan` batch does not establish buffer
+safety: that plan selected exact ordered arrivals, while independent send
+uncertainty can change their realized times. Joint buffer reservations, FIFO
+transport behavior, packet service time and acknowledgement/retransmission state
+still need a shared runtime contract. All APIs and interpretations remain
+provisional; no device traffic is emitted.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

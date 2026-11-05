@@ -43,7 +43,7 @@ run = do
     check "reversed rate band" (B.rateBand high low == Left B.ReversedRates)
     degenerate
     counts <- mapM scenario [(drift,width) | drift <- [-25,0,25], width <- [1/2000,1/1000,1/250]]
-    putStrLn ("clock bounds: " ++ show (sum counts) ++ " independent vertex-oracle projections; narrowing, order, degeneracy and conflict provenance passed")
+    putStrLn ("clock bounds: " ++ show (sum counts) ++ " independent vertex-oracle projections and inverse projections; narrowing, order, degeneracy and conflict provenance passed")
 
 host :: Rational -> C.Instant C.Host
 host = C.hostTime . seconds
@@ -91,7 +91,10 @@ oracle cs t = case values of
     [] -> Nothing
     _ -> Just (minimum values,maximum values)
   where
-    values = [r*t+x | (a,b,c):rest <- tails cs, (d,e,f) <- rest
+    values = [r*t+x | (r,x) <- vertices cs]
+
+vertices :: [Constraint] -> [(Rational,Rational)]
+vertices cs = [(r,x) | (a,b,c):rest <- tails cs, (d,e,f) <- rest
                     , let det = a*e-b*d, det /= 0
                     , let r = (c*e-b*f)/det, let x = (a*f-c*d)/det
                     , all (\(g,h,j) -> g*r+h*x <= j) cs]
@@ -119,6 +122,15 @@ scenario (drift,width) = do
             check "true clock remains enclosed" (fst actual <= trueClock t && trueClock t <= snd actual)
             check "observation order preserves denotation" (B.predict backwards (host t) == bounds)
             check "repeated evidence preserves denotation" (B.predict duplicate (host t) == bounds)
+            let target = trueClock t
+                inverse = B.timeAt envelope (C.tickPosition target)
+                inverseValues = [(target-x)/r | (r,x) <- vertices (constraints rlo rhi prefix)]
+            case inverseValues of
+                [] -> fail "independent inverse oracle unexpectedly empty"
+                _ -> check "inverse agrees with independent constraint intersections"
+                    (B.earliestTime inverse == host (minimum inverseValues) && B.latestTime inverse == host (maximum inverseValues))
+            check "actual crossing remains enclosed" (B.earliestTime inverse <= host t && host t <= B.latestTime inverse)
+            check "inverse independent of observation order" (B.timeAt backwards (C.tickPosition target) == inverse)
     -- A conflicting reading after physically modest elapsed time must also
     -- give an empty independent feasible set, rather than evict old evidence.
     envelope <- assemble band observations
