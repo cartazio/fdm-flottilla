@@ -4,11 +4,13 @@
 -- Edward Kmett's linear informed the scalar parameter; this is not its API.
 -- No Num instance: multiplication can change dimension and must say which one.
 module Candidate.Mechanics
-    ( Quantity, Length, Speed, Acceleration, SquaredSpeed
+    ( Quantity, Length, Speed, Acceleration, SquaredSpeed, Time
     , millimetres, metres, millimetresPerSecond, millimetresPerSecondSquared
     , inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared
     , inSquareMillimetresPerSquareSecond
-    , add, scale, squareSpeed, brakingBudget, stoppingDistance
+    , seconds, inSeconds
+    , add, difference, scale, squareSpeed, rootSpeed, brakingBudget, stoppingDistance
+    , travelTime, advanceSpeed, acceleratedDistance
     , approximate, exactEncoding
     ) where
 
@@ -16,6 +18,7 @@ data Length
 data Speed
 data Acceleration
 data SquaredSpeed
+data Time
 
 type role Quantity nominal representational
 newtype Quantity dimension scalar = Quantity scalar deriving (Eq, Ord, Show)
@@ -47,14 +50,26 @@ inMillimetresPerSecondSquared (Quantity x) = x
 inSquareMillimetresPerSquareSecond :: Quantity SquaredSpeed a -> a
 inSquareMillimetresPerSquareSecond (Quantity x) = x
 
+seconds :: a -> Quantity Time a
+seconds = Quantity
+
+inSeconds :: Quantity Time a -> a
+inSeconds (Quantity x) = x
+
 add :: Num a => Quantity d a -> Quantity d a -> Quantity d a
 add (Quantity x) (Quantity y) = Quantity (x + y)
+
+difference :: Num a => Quantity d a -> Quantity d a -> Quantity d a
+difference (Quantity x) (Quantity y) = Quantity (x - y)
 
 scale :: Num a => a -> Quantity d a -> Quantity d a
 scale factor (Quantity x) = Quantity (factor * x)
 
 squareSpeed :: Num a => Quantity Speed a -> Quantity SquaredSpeed a
 squareSpeed (Quantity speed) = Quantity (speed * speed)
+
+rootSpeed :: Floating a => Quantity SquaredSpeed a -> Quantity Speed a
+rootSpeed (Quantity speed2) = Quantity (sqrt speed2)
 
 brakingBudget :: Num a => Quantity Acceleration a -> Quantity Length a -> Quantity SquaredSpeed a
 brakingBudget (Quantity acceleration) (Quantity distance) = Quantity (2 * acceleration * distance)
@@ -63,6 +78,16 @@ brakingBudget (Quantity acceleration) (Quantity distance) = Quantity (2 * accele
 -- positive braking acceleration. This is a unit-correct equation, not validation.
 stoppingDistance :: Fractional a => Quantity SquaredSpeed a -> Quantity Acceleration a -> Quantity Length a
 stoppingDistance (Quantity speed2) (Quantity acceleration) = Quantity (speed2 / (2 * acceleration))
+
+travelTime :: Fractional a => Quantity Length a -> Quantity Speed a -> Quantity Time a
+travelTime (Quantity distance) (Quantity speed) = Quantity (distance / speed)
+
+advanceSpeed :: Num a => Quantity Speed a -> Quantity Acceleration a -> Quantity Time a -> Quantity Speed a
+advanceSpeed (Quantity speed) (Quantity acceleration) (Quantity time) = Quantity (speed + acceleration * time)
+
+acceleratedDistance :: Fractional a => Quantity Speed a -> Quantity Acceleration a -> Quantity Time a -> Quantity Length a
+acceleratedDistance (Quantity speed) (Quantity acceleration) (Quantity time) =
+    Quantity ((speed + acceleration * time / 2) * time)
 
 approximate :: Quantity d Rational -> Maybe (Quantity d Double)
 approximate (Quantity x)

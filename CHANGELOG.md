@@ -33,3 +33,7 @@ Author: Carter Schonwald
   retain per-strategy exact witnesses and report stopping-distance and speed
   discrepancy bounds. Archive source/compiler provenance and a solver check of
   the speed-error reporting inequality. No runtime number type is selected.
+* Add a provisional scalar trajectory candidate: exact squared-speed distance
+  partition, typed floating phase lowering, and direct/phase-sequence sampling.
+  Connect braking bounds without intermediate square roots; compare 381 timing
+  cases with the actual upstream method and check phase continuity and integrals.

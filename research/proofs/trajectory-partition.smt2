@@ -1,0 +1,20 @@
+; Author: Carter Schonwald
+; Exact scalar segment partition; u,w,c are squared speeds, a acceleration,
+; d total distance. Validated endpoints can reach one another within d.
+(set-logic QF_NRA)
+(declare-const u Real)
+(declare-const w Real)
+(declare-const c Real)
+(declare-const a Real)
+(declare-const d Real)
+(assert (and (> d 0) (> a 0) (> c 0) (>= u 0) (>= w 0)
+             (<= u c) (<= w c) (<= (- u w) (* 2 a d)) (<= (- w u) (* 2 a d))))
+(define-fun triangular () Real (/ (+ (* 2 a d) u w) 2))
+(define-fun peak () Real (ite (< c triangular) c triangular))
+(define-fun up () Real (/ (- peak u) (* 2 a)))
+(define-fun down () Real (/ (- peak w) (* 2 a)))
+(define-fun coast () Real (- d up down))
+(assert (not (and (>= peak u) (>= peak w) (<= peak c) (> peak 0)
+                  (>= up 0) (>= down 0) (>= coast 0) (= (+ up coast down) d)
+                  (or (= coast 0) (= peak c)))))
+(check-sat)

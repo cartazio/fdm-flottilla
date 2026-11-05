@@ -1,0 +1,96 @@
+braking numerical probe: exact Rational reference versus native Double expressions
+scope: scalar backward braking bounds; no junction geometry, cruise ratio, clocks or device-step equivalence
+envelope: speeds <=300 mm/s, acceleration 100..3000 mm/s^2, total length <=235 mm, up to 4096 segments
+workloads=67
+packed-sequential and normalized-right inspect every suffix boundary; other groupings inspect each workload entry only
+strategy=all-observations; observations=202244; nonzero-exact-discrepancies=37749
+maximum-squared-speed-error/mm^2-s^-2=1.382431946694851e-10
+maximum-squared-speed-error/mm^2-s^-2/exact=19 % 137438953472
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/packed-sequential/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=6.912159733474255e-13
+maximum-equivalent-stopping-distance-error/mm/exact=19 % 27487790694400
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/packed-sequential/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=9.784986530268125e-12
+maximum-speed-error-upper-bound/mm-s^-1/exact=51900 % 5304044092391597
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=5 % 1/packed-sequential/boundary=0", expectedSquared = 4221 % 5, observedSquared = 3712830864674239 % 4398046511104, localAcceleration = 100 % 1})
+strategy=packed-sequential; observations=100921; nonzero-exact-discrepancies=18862
+maximum-squared-speed-error/mm^2-s^-2=1.382431946694851e-10
+maximum-squared-speed-error/mm^2-s^-2/exact=19 % 137438953472
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/packed-sequential/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=6.912159733474255e-13
+maximum-equivalent-stopping-distance-error/mm/exact=19 % 27487790694400
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/packed-sequential/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=9.784986530268125e-12
+maximum-speed-error-upper-bound/mm-s^-1/exact=51900 % 5304044092391597
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=5 % 1/packed-sequential/boundary=0", expectedSquared = 4221 % 5, observedSquared = 3712830864674239 % 4398046511104, localAcceleration = 100 % 1})
+strategy=normalized-right; observations=100921; nonzero-exact-discrepancies=18854
+maximum-squared-speed-error/mm^2-s^-2=1.382431946694851e-10
+maximum-squared-speed-error/mm^2-s^-2/exact=19 % 137438953472
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-right/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=6.912159733474255e-13
+maximum-equivalent-stopping-distance-error/mm/exact=19 % 27487790694400
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-right/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=9.021949853859907e-12
+maximum-speed-error-upper-bound/mm-s^-1/exact=650100 % 72057594037930103
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-right/boundary=0", expectedSquared = 4096 % 5, observedSquared = 7205759403793227 % 8796093022208, localAcceleration = 100 % 1})
+strategy=normalized-LeftAssociated; observations=67; nonzero-exact-discrepancies=6
+maximum-squared-speed-error/mm^2-s^-2=1.382431946694851e-10
+maximum-squared-speed-error/mm^2-s^-2/exact=19 % 137438953472
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-LeftAssociated/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=6.912159733474255e-13
+maximum-equivalent-stopping-distance-error/mm/exact=19 % 27487790694400
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-LeftAssociated/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=9.021949853859907e-12
+maximum-speed-error-upper-bound/mm-s^-1/exact=650100 % 72057594037930103
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-LeftAssociated/boundary=0", expectedSquared = 4096 % 5, observedSquared = 7205759403793227 % 8796093022208, localAcceleration = 100 % 1})
+strategy=normalized-Balanced; observations=67; nonzero-exact-discrepancies=3
+maximum-squared-speed-error/mm^2-s^-2=4.5474735088646414e-14
+maximum-squared-speed-error/mm^2-s^-2/exact=1 % 21990232555520
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Balanced/boundary=0", expectedSquared = 4096 % 5, observedSquared = 3602879701896397 % 4398046511104, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=2.2737367544323206e-16
+maximum-equivalent-stopping-distance-error/mm/exact=1 % 4398046511104000
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Balanced/boundary=0", expectedSquared = 4096 % 5, observedSquared = 3602879701896397 % 4398046511104, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=8.326672684688674e-15
+maximum-speed-error-upper-bound/mm-s^-1/exact=100 % 12009599006321323
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Balanced/boundary=0", expectedSquared = 4096 % 5, observedSquared = 3602879701896397 % 4398046511104, localAcceleration = 100 % 1})
+strategy=normalized-Chunked 1; observations=67; nonzero-exact-discrepancies=6
+maximum-squared-speed-error/mm^2-s^-2=1.382431946694851e-10
+maximum-squared-speed-error/mm^2-s^-2/exact=19 % 137438953472
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-Chunked 1/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=6.912159733474255e-13
+maximum-equivalent-stopping-distance-error/mm/exact=19 % 27487790694400
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-Chunked 1/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=9.021949853859907e-12
+maximum-speed-error-upper-bound/mm-s^-1/exact=650100 % 72057594037930103
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Chunked 1/boundary=0", expectedSquared = 4096 % 5, observedSquared = 7205759403793227 % 8796093022208, localAcceleration = 100 % 1})
+strategy=normalized-Chunked 7; observations=67; nonzero-exact-discrepancies=6
+maximum-squared-speed-error/mm^2-s^-2=8.367351256310939e-12
+maximum-squared-speed-error/mm^2-s^-2/exact=23 % 2748779069440
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Chunked 7/boundary=0", expectedSquared = 4096 % 5, observedSquared = 450359962737045 % 549755813888, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=4.18367562815547e-14
+maximum-equivalent-stopping-distance-error/mm/exact=23 % 549755813888000
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Chunked 7/boundary=0", expectedSquared = 4096 % 5, observedSquared = 450359962737045 % 549755813888, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=1.532107773982724e-12
+maximum-speed-error-upper-bound/mm-s^-1/exact=6900 % 4503599627370473
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Chunked 7/boundary=0", expectedSquared = 4096 % 5, observedSquared = 450359962737045 % 549755813888, localAcceleration = 100 % 1})
+strategy=normalized-Chunked 64; observations=67; nonzero-exact-discrepancies=6
+maximum-squared-speed-error/mm^2-s^-2=4.3655745685100555e-11
+maximum-squared-speed-error/mm^2-s^-2/exact=3 % 68719476736
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-Chunked 64/boundary=0", expectedSquared = 47000 % 1, observedSquared = 3229815406592003 % 68719476736, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=2.1827872842550277e-13
+maximum-equivalent-stopping-distance-error/mm/exact=3 % 13743895347200
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-Chunked 64/boundary=0", expectedSquared = 47000 % 1, observedSquared = 3229815406592003 % 68719476736, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=2.2065682614425001e-13
+maximum-speed-error-upper-bound/mm-s^-1/exact=15900 % 72057594037927883
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Chunked 64/boundary=0", expectedSquared = 4096 % 5, observedSquared = 7205759403792783 % 8796093022208, localAcceleration = 100 % 1})
+strategy=normalized-Chunked 257; observations=67; nonzero-exact-discrepancies=6
+maximum-squared-speed-error/mm^2-s^-2=1.382431946694851e-10
+maximum-squared-speed-error/mm^2-s^-2/exact=19 % 137438953472
+maximum-squared-speed-error/mm^2-s^-2/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-Chunked 257/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-equivalent-stopping-distance-error/mm=6.912159733474255e-13
+maximum-equivalent-stopping-distance-error/mm/exact=19 % 27487790694400
+maximum-equivalent-stopping-distance-error/mm/witness=Just (Witness {witnessName = "uniform/n=257/v=300 % 1/a=100 % 1/exit=0 % 1/normalized-Chunked 257/boundary=0", expectedSquared = 47000 % 1, observedSquared = 6459630813183981 % 137438953472, localAcceleration = 100 % 1})
+maximum-speed-error-upper-bound/mm-s^-1=5.703770789011731e-13
+maximum-speed-error-upper-bound/mm-s^-1/exact=13700 % 24019198012642691
+maximum-speed-error-upper-bound/mm-s^-1/witness=Just (Witness {witnessName = "short-lines/4096x0.001mm/exit=0 % 1/normalized-Chunked 257/boundary=0", expectedSquared = 4096 % 5, observedSquared = 7205759403792821 % 8796093022208, localAcceleration = 100 % 1})
+distance-error/as-XY-microstep-fraction=5.5297277867794034e-11

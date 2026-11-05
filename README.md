@@ -125,8 +125,9 @@ Frontend elaboration includes modal state and diagnostics. The shared IR contain
 requested motion, not an already planned velocity profile. `IR.geometry` yields
 ordered straight segments, erasing feed, dwell, barriers and source locations.
 Tests explicitly demonstrate that two programs can have the same geometric view
-and different temporal/execution information. Timed-trajectory and device-execution
-denotations are future work, not implied by geometric agreement.
+and different temporal/execution information. A scalar timed-trajectory candidate
+is explored below; it is not yet connected to shared IR lowering. Device-execution
+denotations remain future work, not implied by geometric agreement.
 
 The four-component `XYZE` type and validated finite `Double` wrappers are initial
 representation candidates. They are not decisions about all-axis or final numeric
@@ -274,6 +275,53 @@ This sampled evidence gives no engineering reason to reject these `Double`
 expressions at the inspected scale. Numeric representation remains a design
 choice for review; full trajectory, clock conversion and device observations
 still need their own analysis.
+
+`Candidate.Trajectory` connects squared-speed analysis to a single-segment
+time-indexed trajectory candidate. Its opaque request validates positive path
+length and acceleration, nonnegative squared endpoint speeds, a positive squared
+speed limit, and endpoint reachability. Independent field errors accumulate;
+dependent checks follow valid fields. A zero-length source operation belongs to
+the frontend/geometry adapter rather than this nonempty path-segment constructor.
+
+For length `d`, acceleration magnitude `a`, squared endpoint speeds `u,w`, and
+squared limit `c`, the exact reference partition uses:
+
+```text
+peak² = min(c, a*d + (u+w)/2)
+accel_distance = (peak²-u)/(2*a)
+decel_distance = (peak²-w)/(2*a)
+cruise_distance = d - accel_distance - decel_distance
+```
+
+The endpoint inputs are already squared-speed quantities: braking analysis can
+feed this boundary without an intermediate square root or velocity rounding.
+The plan is an exact reference representation, not a decision to use rational
+arithmetic in the runtime. Z3 returned `unsat` for the negated partition
+invariants in `research/proofs/trajectory-partition.smt2`: nonnegative phase
+lengths, total-distance conservation, valid peak bounds, and either zero cruise
+distance or reaching the speed limit.
+
+`timePlan` lowers the partition to typed `Double` phase durations, taking square
+roots at this boundary. Ramp duration uses distance divided by mean speed.
+The emitted `Phase` sequence carries local start time, duration, path offset,
+start speed and signed acceleration; zero-duration phases are omitted. Mechanical
+quantity operations now include time, distance integration and velocity advance.
+`sample` evaluates the three-part profile directly; `samplePhases` evaluates its
+explicit phase sequence. Both reject times outside the segment and define the
+final endpoint explicitly. Tests additionally integrate phases and check their
+endpoint velocities, so endpoint observations cannot conceal a bad integral.
+
+The laws suite compares 381 cases with actual pinned `Move.set_junction` timing
+calculations, using relative tolerance `1e-11` with the same absolute floor.
+The fixture generator compiles only that upstream method from its AST, supplies
+its distance/acceleration fields, and records its phase durations and velocities.
+Peak selection is the stated analytic scalar construction, not a comparison
+against Klipper's full lookahead or minimum-cruise-ratio selection. The suite also
+checks phase time/position/speed continuity, sampled path bounds, two evaluation
+forms, and direct braking-bound integration. Regenerate reference observations
+with `uv run --no-project --with tzdata python tools/trajectory_reference.py ../upstream/klipper`.
+This candidate does not yet project the scalar path onto axes, generate device
+steps, place segments on a runtime clock, or manage queue/history ownership.
 
 Units-library research remains provisional. The inspected sources include
 [linear's affine interface](https://raw.githubusercontent.com/ekmett/linear/master/src/Linear/Affine.hs)

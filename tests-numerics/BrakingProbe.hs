@@ -130,12 +130,12 @@ observe label acceleration expected observed (Stats count changed sqMax distance
         (not (isNaN observed || isInfinite observed) && observed >= 0 && observed <= 90000)
     check "reference speed envelope" (expected >= 0 && expected <= 90000 && acceleration > 0)
     let actual = toRational observed
-        difference = abs (actual - expected)
-        distanceError = difference / (2 * acceleration)
-        speedBound = if actual + expected == 0 then 0 else 300 * difference / (actual + expected)
+        discrepancy = abs (actual - expected)
+        distanceError = discrepancy / (2 * acceleration)
+        speedBound = if actual + expected == 0 then 0 else 300 * discrepancy / (actual + expected)
         witness = Witness label expected actual acceleration
-    pure $ Stats (count + 1) (changed + if difference == 0 then 0 else 1)
-        (increase difference witness sqMax) (increase distanceError witness distanceMax)
+    pure $ Stats (count + 1) (changed + if discrepancy == 0 then 0 else 1)
+        (increase discrepancy witness sqMax) (increase distanceError witness distanceMax)
         (increase speedBound witness speedMax)
 
 runWorkload :: Results -> Workload -> IO Results

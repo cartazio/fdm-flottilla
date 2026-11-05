@@ -7,6 +7,7 @@ import DiagnosticLaws qualified
 import CompositionLaws qualified
 import ThermalLaws qualified
 import MechanicsLaws qualified
+import TrajectoryLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -17,6 +18,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    TrajectoryLaws.run
     MechanicsLaws.run
     ThermalLaws.run
     CompositionLaws.run
