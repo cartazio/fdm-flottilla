@@ -226,7 +226,54 @@ queries in `research/proofs/braking-normal-form.smt2` returned `unsat` with
 Z3 5.3.3: normalization, composition denotation, canonical bounds and canonical
 associativity. Reproduce with `z3 research/proofs/braking-normal-form.smt2`.
 These are exact-arithmetic results, not floating-point, timing or full-planner
-equivalence. A physically scoped floating-point comparison remains open.
+equivalence.
+
+The numerical probe in `tests-numerics/BrakingProbe.hs` compares those exact
+braking bounds with native `Double` calculations. The workload scale comes from
+the pinned Ender 3 V2 configuration: speeds up to 300 mm/s, accelerations from
+100 to 3000 mm/s², and at most 235 mm total length in a workload. The generated
+67 workloads include uniform subdivisions, 4096 short segments, changing caps
+and accelerations, a decimal cap-equality case and an empty input. They are
+scalar recurrence inputs, not claims about feasible complete toolpaths.
+
+The packed sequential calculation and right-associated normalized summaries
+are checked at every suffix boundary. Left-associated, balanced and four
+chunked reductions are checked at each workload's entry boundary. Each grouped
+expression is also evaluated exactly and checked against `Candidate.Braking`.
+No floating `Semigroup` or `Monoid` instance is asserted.
+
+With GHC 9.14.1, all 202,244 numerical observations were finite and inside the
+speed envelope. Across these samples the largest equivalent stopping-distance
+discrepancy was approximately `6.91216e-13 mm`, and the largest conservative
+speed-error upper bound was approximately `9.78499e-12 mm/s`. The former is
+about `5.52973e-11` of the reference XY microstep distance, `0.0125 mm`. That
+comparison supplies physical scale; it does not prove equal step sequences.
+Results and exact worst-case witnesses are recorded separately for each strategy.
+The strategy sample sets differ as described above; their global maxima are not
+a uniform all-boundaries comparison or a performance benchmark.
+
+Discrepancies are calculated as exact rationals from the actual binary floating
+encodings, including input conversion and arithmetic. Equivalent stopping-distance
+error is `abs(delta(v²))/(2*a)` at the inspected segment's acceleration. For
+squared-speed bounds `x,y` in `[0,U²]`, the speed discrepancy is bounded by
+`U*abs(x-y)/(x+y)` when `x+y>0`; both zero gives zero error. The probe uses
+`U=300 mm/s`. `research/proofs/speed-error-bound.smt2` checks this inequality over
+exact reals; Z3 returned `unsat` for its negation. It is a bound on each observed
+discrepancy, not an a priori bound on all possible floating-point executions.
+
+Run `cabal test numerics --offline --test-show-details=direct` to reproduce the
+Haskell experiment. After building, `tools/braking_probe.py` captures its output,
+the solver result, compiler version, executable hash, source hashes and reference
+configuration hashes:
+
+```powershell
+uv run --no-project --with tzdata python tools/braking_probe.py ../upstream/klipper --solver PATH_TO_Z3
+```
+
+This sampled evidence gives no engineering reason to reject these `Double`
+expressions at the inspected scale. Numeric representation remains a design
+choice for review; full trajectory, clock conversion and device observations
+still need their own analysis.
 
 Units-library research remains provisional. The inspected sources include
 [linear's affine interface](https://raw.githubusercontent.com/ekmett/linear/master/src/Linear/Affine.hs)

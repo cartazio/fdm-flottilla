@@ -29,3 +29,7 @@ Author: Carter Schonwald
   prepared-block API. Accumulate independent whole-block diagnostics during
   preparation while retaining execution-time state obligations and the existing
   incremental interpreter's failure behavior.
+* Compare exact and floating braking expressions on printer-scale workloads;
+  retain per-strategy exact witnesses and report stopping-distance and speed
+  discrepancy bounds. Archive source/compiler provenance and a solver check of
+  the speed-error reporting inequality. No runtime number type is selected.

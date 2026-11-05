@@ -1,0 +1,33 @@
+{
+  "author": "Carter Schonwald",
+  "status": "sampled numerical evidence, not design approval or device equivalence",
+  "passed": true,
+  "upstream_revision": "0cee841e31d701595b3e509a0b502f6e320f52a8",
+  "upstream_files_sha3_256": {
+    "config/printer-creality-ender3-v2-2020.cfg": "5a4a89a686304618d514d2acd89a3a597ed31f0a436653ca72105e49cfeb5751",
+    "klippy/stepper.py": "619f147762a4e96c082066d81786c7e7e30f6e0c3994269b41235cb019cff6e6"
+  },
+  "sources_sha3_256": {
+    "experiments/Candidate/Braking.hs": "7cd1fe17e2a6dab4dae263015f43110a0bbd273f7cf240bb64fe7b97a05bb32f",
+    "experiments/Candidate/Lookahead.hs": "d50d87caa86a5c81fcc1d9142bad17be30e7e2bb3c2714d10bde5e75b261ec29",
+    "experiments/Candidate/Mechanics.hs": "3768d7d7d42258b6ba18b456d04a6da0dd9497f3273d9d0ce683f6dea920f1f5",
+    "functional-print-controller-fleetholm.cabal": "45b97e5a7981bc34c1db514694b7eef6ad8f776d748366883d36084ecd9c9ec6",
+    "research/proofs/speed-error-bound.smt2": "01b3cb6e6e1a834f6467bd6c9e8a987f80396266e5e213735a76b00aad957ffa",
+    "tests-numerics/BrakingProbe.hs": "ea94abce8047c71361fafa7e6fe559974ec083158ebd11f6e8c5e9b7a9ec220e",
+    "tests-numerics/Main.hs": "e6276a86760ac93d3c5bfe6673d23283da6174d50459b3f67229fe57e2320dbe",
+    "tools/braking_probe.py": "1be3bb702901d6fc2a044f640c56453399a1eacce25f462cd46c2b9de10da405"
+  },
+  "ghc": "9.14.1",
+  "executable": "C:\\Users\\carte\\Documents\\fdm_flotilla_tools\\functional_print_controller_fleetholm\\dist-newstyle\\build\\x86_64-windows\\ghc-9.14.1\\functional-print-controller-fleetholm-0.1.0.0\\t\\numerics\\build\\numerics\\numerics.exe",
+  "executable_sha3_256": "83d7401fdf2c089091deb8c73241e46a0958e18b2bafc5dfc294fac521321d4a",
+  "probe_returncode": 0,
+  "probe_stderr": "",
+  "output": "research\\generated\\braking_numerics_v1_20261104T231317NYC_6f271963efbf.txt",
+  "output_sha3_256": "6f271963efbff460ebb69193e07f9bd2b0de4e2c3ce650c97edc24bbfb2c04d0",
+  "solver": "C:\\Users\\carte\\AppData\\Local\\uv\\cache\\archive-v0\\JHxyZk2GyFU0ab3R\\bin\\z3.exe",
+  "solver_sha3_256": "42c25d1fa4c6aeb5592601e8e4ce9aa0608e993bce3eb722209de622560746ce",
+  "solver_version": "Z3 version 5.3.3 - 64 bit - build hashcode 430d19e697e2ec9bad79ff210d41b4a7a5fcfa3e",
+  "solver_returncode": 0,
+  "solver_stdout": "unsat\n",
+  "solver_stderr": ""
+}

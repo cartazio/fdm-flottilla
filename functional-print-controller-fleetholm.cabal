@@ -74,3 +74,12 @@ test-suite laws
     build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates,
                      functional-print-controller-fleetholm, process >=1.6 && <1.7
     default-language: GHC2024
+
+test-suite numerics
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:    tests-numerics
+    main-is:          Main.hs
+    other-modules:    BrakingProbe
+    build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates
+    default-language: GHC2024
