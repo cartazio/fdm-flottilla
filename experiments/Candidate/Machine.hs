@@ -3,6 +3,7 @@
 module Candidate.Machine
     ( Axis (..), Transform (..), ToolPosition (..), ActuatorPosition (..)
     , toActuators, fromActuators, actuatorComponents, Interval, interval, Machine, machine, transformOf
+    , intervalBounds, workspace, verticalLimits
     , Knowledge, unknown, establish, forget, isReferenced
     , Limits (..), Problem (..), admit
     ) where
@@ -32,6 +33,9 @@ fromActuators Cartesian (ActuatorPosition p) = ToolPosition p
 fromActuators CoreXY (ActuatorPosition (Vector3 a b z)) = ToolPosition (Vector3 (scale 0.5 (add a b)) (scale 0.5 (difference a b)) z)
 
 data Interval = Interval !(Quantity Length Double) !(Quantity Length Double) deriving (Eq, Show)
+
+intervalBounds :: Interval -> (Quantity Length Double,Quantity Length Double)
+intervalBounds (Interval lo hi) = (lo,hi)
 data Problem = InvalidLowerBound | InvalidUpperBound | ReversedInterval
     | InvalidZSpeed | InvalidZAcceleration | InvalidPosition Axis | UnrepresentableDisplacement
     | MustReference Axis | OutsideBounds Axis | UnrepresentableLimits
@@ -59,6 +63,12 @@ data Machine = Machine
 
 transformOf :: Machine -> Transform
 transformOf = machineTransform
+
+workspace :: Machine -> Vector3 Interval
+workspace = ranges
+
+verticalLimits :: Machine -> Limits
+verticalLimits model = Limits (zSpeed model) (zAcceleration model)
 
 machine :: Transform -> Vector3 Interval -> Quantity Speed Double -> Quantity Acceleration Double
     -> Either (NonEmpty Problem) Machine

@@ -4,6 +4,13 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Add exact admission of transformed quadratic motion with attained extrema,
+  Cartesian/actuator bounds, vector-norm limits and accumulated diagnostics.
+  Translate machine workspace/Z limits without duplicating configuration;
+  distinguish warning and strict velocity-join policies. Retain the checked
+  path/transform in an admitted-step adapter and demonstrate shaped overshoot
+  beyond a nominally valid 235 mm endpoint. Repair/retiming remains open.
+
 * Compile finite Cartesian input shaping into exact continuous quadratic pieces
   before actuator crossings. Retain weighted source contributions and source/output
   schedule placements; compare whole-program nominal barrier annotations with

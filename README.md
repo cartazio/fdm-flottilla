@@ -1872,10 +1872,82 @@ proper side of each emitted boundary. Three Z3 obligations check local polynomia
 translation, weighted-sum closure and translated-interval containment. They do not
 prove the implementation's partition construction or whole-program refinement.
 
-Machine-envelope and transformed-limit admission remain required design work;
-endpoint preservation does not imply the shaped intermediate motion is admissible.
+`Candidate.MotionAudit` below now supplies explicit workspace and transformed-limit
+admission for these quadratic paths. Endpoint preservation alone does not imply
+the shaped intermediate motion is admissible. Policy selection and any repair or
+retiming remain design work.
 Pressure advance and its potentially higher-degree polynomials, online publication,
 runtime waiting and hardware integration remain separate open boundaries.
+
+## Exact admission of transformed quadratic motion
+
+`Candidate.MotionAudit` checks the emitted geometry and piecewise dynamics after
+shaping. Its constraints independently specify coordinate position intervals,
+coordinate speed/acceleration caps, and XYZ spatial speed/acceleration norm caps.
+Coordinates include Cartesian tool axes, extrusion, and Cartesian/CoreXY actuator
+coordinates. Limits are coherent exact quantities; zero speed or acceleration
+limits are meaningful and malformed constraints accumulate before analysis.
+Validated collections form a conjunction monoid: composition retains all
+constraints, and the empty collection imposes no numerical constraints. This
+allows join-only analysis and independent assembly of machine, extrusion and
+motor policies without artificial bounds. Admission remains relative to exactly
+the supplied collection, including when it is empty.
+
+For a quadratic coordinate, extrema occur at its endpoints or at the interior
+zero of its affine velocity. The pass returns attained extrema with exact local
+time and value witnesses. Signed velocity extrema occur at endpoints, and maximum
+absolute speed selects the appropriate attained endpoint. Squared spatial speed
+is a convex quadratic, so its maximum also occurs at an endpoint. Acceleration is
+constant within a piece. Norm comparisons use exact squared quantities or
+same-dimension ratios; no floating square root or numerical sampling decides
+admission. Equality with a declared bound is admitted.
+
+The pass accumulates independent violations and retains their contributing source
+metadata. `observedAt` maps each local witness into the emitted timeline. Empty
+programs still check their initial position against any requested workspace
+constraints. This is an audit of represented coordinates, not evidence of homing
+or measured physical position.
+
+`fromMachine` translates the existing validated machine's Cartesian workspace and
+Z speed/acceleration limits to exact encodings. Ordinary read accessors expose the
+source intervals and vertical limits without exporting mutable record fields.
+This translation deliberately establishes a stronger geometric contract than
+nominal `Machine.admit`: all represented coordinates must remain inside their
+workspace intervals, including stationary coordinates. The source machine model
+does not contain general spatial, extrusion or motor limits, so the translation
+does not invent them. Callers validate additional constraints through `limits`
+and compose the resulting collections.
+
+Velocity joins are a separate choice:
+
+* `WarnVelocityJumps` reports exact jumps, including exterior-rest joins, while
+  admitting according to the other constraints. Acceleration caps under this
+  policy apply within pieces; they do not establish a global bounded-acceleration
+  trajectory. Warnings survive independent admission failures.
+* `RequireContinuousVelocity` turns the same joins into failures. It requires
+  exact continuity of XYZE velocity, with no epsilon suppression. A nominal
+  planner's nonzero-speed geometric corner can fail this contract even when each
+  adjacent phase satisfies its acceleration cap. This policy is not selected as
+  the default interpretation of upstream motion.
+
+An opaque `Admitted` value retains the exact path, limits, transform and join
+policy. Its `steps` adapter uses that retained transform, so an actuator mapping
+cannot be silently replaced between admission and crossing generation. This is
+relative admission under the supplied constraints, not an all-purpose safety
+certificate. Collision geometry, jerk, homing, physical tracking and MCU timing
+are outside this pass. It reports violations; it does not clip or automatically
+retime the transformed motion.
+
+`MotionAuditLaws` checks 81 scalar quadratic families with attained-extremum and
+independent interior-sample checks, an interior maximum whose endpoints both equal
+zero, exact vector-norm equality, zero limits, Cartesian/CoreXY differences,
+configuration/error accumulation, retained warnings and admission-to-step
+composition. A signed-kernel witness drives to the configured 235 mm X boundary:
+the nominal endpoint is admitted, but the shaped peak is approximately 235.075 mm
+and is rejected by the translated machine workspace. Join-policy tests distinguish
+a nonzero-speed corner from a continuously joined straight move. Three Z3 queries
+establish local quadratic range containment and the convex squared-speed argument;
+they do not prove Haskell refinement or physical execution.
 
 ## Remaining review and work
 

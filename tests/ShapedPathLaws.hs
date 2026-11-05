@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Author: Carter Schonwald
-module ShapedPathLaws (run) where
+module ShapedPathLaws (run, compile, compileMode) where
 
 import Candidate.Clock qualified as K
 import Candidate.Compile qualified as C
