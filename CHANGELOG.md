@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore an established-link frame ledger with separate acceptance and
+  notification frontiers, retained replay bytes, bounded frame/byte credit and
+  response preservation. Check 8,192 sequence cases and a 300-frame loss/replay
+  simulation; retain the stale-ACK alias across sequence reuse explicitly.
+
 * Compose clock/latency dispatch with link service and conservative slot
   reservations. Compare separated-arrival and FIFO-channel contracts, check
   ordered uncertain realizations, and share the nonempty slot pool with delivery

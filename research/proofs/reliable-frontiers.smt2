@@ -1,0 +1,35 @@
+; Author: Carter Schonwald
+; Local sequence and notification-frontier obligations, not implementation refinement.
+(set-logic QF_LIA)
+(declare-const base Int)
+(declare-const width Int)
+(declare-const a Int)
+(declare-const b Int)
+(push)
+(assert (and (<= 0 width) (< width 16)))
+(assert (and (<= base a) (<= a (+ base width)) (<= base b) (<= b (+ base width))))
+(assert (= (mod a 16) (mod b 16)))
+(assert (distinct a b))
+(check-sat)
+(pop)
+
+(declare-const ready Int)
+(declare-const seen Int)
+(declare-const next Int)
+(declare-const received Int)
+(declare-const dataFrame Bool)
+(define-fun proposed () Int (ite dataFrame (- received 1) received))
+(define-fun updatedReady () Int (ite (> ready proposed) ready proposed))
+(push)
+(assert (and (<= ready seen) (<= seen next) (<= (- seen ready) 1)))
+(assert (and (<= seen received) (<= received next)))
+(assert (not (and (<= ready updatedReady) (<= updatedReady received)
+                 (<= (- received updatedReady) 1)
+                 (<= (- next received) (- next seen)))))
+(check-sat)
+(pop)
+
+; Concrete stale-alias witness: neither CRC-valid framing nor local ordinals
+; adds a freshness bit to the wire sequence.
+(assert (not (and (= (mod 1 16) (mod 17 16)) (distinct 1 17))))
+(check-sat)

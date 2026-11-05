@@ -1393,8 +1393,72 @@ Four local real-arithmetic obligations in `research/proofs/transmission-bounds.s
 check separated order, nonempty FIFO continuation bounds, conservative slot-release
 reuse and the FIFO resource-bound implication. They do not establish implementation
 refinement or measured latency. Packet aggregation, multiple commands' simultaneous
-buffer demands, acknowledgement windows, retransmission, adaptive clock updates
-and a live transport adapter remain open. No ordering contract or API is finalized.
+buffer demands, coupling to the acknowledgement ledger below, retry scheduling,
+adaptive clock updates and a live transport adapter remain open. No ordering
+contract or API is finalized.
+
+## Established-link frame ledger
+
+`Candidate.Reliable` tracks outgoing frame identity and protocol progress separately
+from execution scheduling. Opaque link-tagged tickets have unbounded local ordinals;
+the wire sequence still has four bits. `start` requires an already established
+peer next-sequence value. It performs neither discovery nor bootstrap resynchronization.
+The pinned native host has a startup exception that can accept a sequence beyond
+its sent frontier; this established-link candidate deliberately rejects that case.
+
+Three positions describe the retained sequence: next issue, next unaccepted frame,
+and next notification. A validated incoming sequence is lifted into the inclusive
+interval from next-unaccepted to next-issue. The configured outstanding-frame
+limit is 1..15, so this interval has at most one representative of each wire value.
+The inspected native implementation uses 12 outstanding frames; the candidate
+makes that policy an input. A separate byte budget counts complete retained frames.
+Issue fails explicitly on exhausted frame or byte credit, without modifying state.
+
+Each entry retains its typed ticket, caller metadata, frame and encoded bytes.
+Encoding happens once at issue. `replayBytes` returns the original unaccepted
+frames in order, preceded by one synchronization byte; it returns nothing when
+there is no replay obligation. Issuing an entry does not perform an OS write, and
+a failed write does not silently remove the obligation. Retry timing remains a
+separate decision, which must also respect the commands' scheduling constraints.
+
+Acceptance and notification eligibility follow the inspected native distinction.
+An empty acknowledgement makes all accepted-prefix entries notification-ready.
+A data-bearing response conservatively leaves its last accepted frame pending
+notification, unless an earlier empty acknowledgement already made it ready.
+The ledger therefore retains that entry's metadata and byte reservation even when
+it no longer needs replay. This follows the `wake_seq` behavior in the pinned
+`serialqueue.c`; neither event establishes that scheduled motion has completed.
+
+Incoming response sequences describe the peer's next expected HOST frame, not
+unique response identities. Every data payload remains observable, including
+multiple data frames carrying the same sequence. Repeating a frontier produces
+no duplicate acceptance or notification events. Repeated empty acknowledgements
+with outstanding frames expose a retry hint; this is not the native fast-retry
+suppression/timer policy and does not itself initiate a retransmission.
+
+The sequence representative is unique only within the current window. The wire
+does not encode enough information to distinguish an arbitrarily stale ACK after
+sequence reuse. A test demonstrates an old sequence-one ACK aliasing the current
+ACK after sixteen advances. The live adapter must establish the fresh ordered
+receive-stream and connection-lifetime contract; nominal local ticket types do
+not manufacture evidence of wire freshness.
+
+Tests exercise all 16 starting sequences, outstanding lengths 0..15, all 16
+incoming sequence values and empty/data interpretations: 8,192 combinations.
+They check accepted/notification prefixes, repeated responses, credit retention,
+out-of-window rejection, and replay bytes. An independent peer model accepts only
+its expected wire sequence over 300 outgoing frames. Each batch loses an initial
+transmission, receives later frames out of order, recovers through replay, and
+then loses an ACK and receives a second replay. The simulated peer accepts each
+payload once in order, and every notification occurs once across repeated wraps.
+This is a model execution, not a native firmware run.
+
+Three local SMT obligations in `research/proofs/reliable-frontiers.smt2` check
+modulo uniqueness within the bounded window, notification-frontier preservation,
+and the concrete stale alias. They do not prove protocol freshness or Haskell
+refinement. Byte stream resynchronization, bootstrap negotiation, RTT/RTO policy,
+duplicate-NAK suppression, live writes and joint retry/deadline scheduling remain
+open. The ledger API and its notification policy remain provisional.
 
 ## Remaining review and work
 
