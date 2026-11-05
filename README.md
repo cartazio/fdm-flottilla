@@ -364,6 +364,33 @@ through the exact constructor. The relationship between the floating analysis
 contract and exact reference contract remains for design review; no tolerance,
 rounding repair or final runtime number type has been selected.
 
+`Candidate.Junction` independently derives those constraints from a nonzero XYZ
+displacement and physical policy. Its validated segment contains Euclidean length
+and a dimensionless direction, with typed speed, acceleration and junction-deviation
+limits. Joining a segment to a predecessor computes forward reachability, the
+corner-deviation constraint, the mid-segment contact constraint and the auxiliary
+cruise bound. Additional squared-speed ceilings are explicit inputs for other
+axes or machine-specific rules; zero can require a stop. A new pending chain is
+explicitly distinguished from a chain with a predecessor.
+
+The segment constructor accumulates independent invalid fields. Zero XYZ travel
+is rejected at this geometric boundary; it is not silently reinterpreted as an
+extrusion-only move. Machine admission, extrusion-only motion, tool transforms,
+extra-axis implementations and runtime ownership remain separate work.
+
+The geometry reference mode supplies raw displacements and policy values to the
+Haskell candidate. Upstream-derived constraints are used only as expected results.
+The replay carries our retained segments across flushes, derives newly appended
+segments from our predecessor state, and feeds our constraints into `Window`.
+All 144 scenarios, 3,312 append/flush events and 4,572 selected moves agree with
+the reference, including 3D turns and vertical reversals. Release identities and
+retained suffix identities are checked exactly; constraints and selected speeds
+use tolerance `1e-11 * max(1,abs(x),abs(y))`. Direct tests also cover normalized
+directions, axis permutation, short-segment contact limits and external stops.
+Regenerate with `uv run --no-project --with tzdata python tools/lookahead_reference.py ../upstream/klipper --geometry`.
+This extends independent Haskell coverage through geometry and lookahead; the
+floating-to-exact trajectory composition issue described above remains open.
+
 `tools/capture_test.py COMPONENT` archives the output of a built native Cabal test
 component, with compiler/executable, Haskell source and reference-fixture hashes.
 The window/trajectory witness is retained in the generated laws-test output as

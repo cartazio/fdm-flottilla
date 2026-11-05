@@ -40,7 +40,10 @@ def main() -> None:
     sources = [Path("functional-print-controller-fleetholm.cabal"), Path(__file__).relative_to(root)]
     for directory in ["src", "experiments", "tests", "tests-gcode", "tests-numerics"]:
         sources.extend(Path(directory).rglob("*.hs"))
-    fixtures = sorted(Path("research/generated").glob("*_reference_*.txt"))
+    fixtures = sorted({
+        path for pattern in ["*_reference_*.txt", "lookahead_geometry_*.txt"]
+        for path in Path("research/generated").glob(pattern)
+    })
     record = {
         "author": "Carter Schonwald", "component": args.component,
         "base_commit": git(root, "rev-parse", "HEAD"),

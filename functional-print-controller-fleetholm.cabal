@@ -54,6 +54,7 @@ library candidates
                       Candidate.Braking
                       Candidate.Trajectory
                       Candidate.Window
+                      Candidate.Junction
                       Candidate.Composition
                       Candidate.Thermal.Types
                       Candidate.Thermal.Control
@@ -72,7 +73,7 @@ test-suite laws
     type:             exitcode-stdio-1.0
     hs-source-dirs:    tests
     main-is:          Main.hs
-    other-modules:    DiagnosticLaws CompositionLaws ThermalLaws MechanicsLaws TrajectoryLaws WindowLaws
+    other-modules:    DiagnosticLaws CompositionLaws ThermalLaws MechanicsLaws TrajectoryLaws WindowLaws JunctionLaws
     build-depends:    base >=4.22 && <4.23, functional-print-controller-fleetholm:candidates,
                      functional-print-controller-fleetholm, process >=1.6 && <1.7
     default-language: GHC2024

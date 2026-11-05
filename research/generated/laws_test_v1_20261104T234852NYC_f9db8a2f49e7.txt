@@ -1,0 +1,17 @@
+junction: raw XYZ geometry and policy through lookahead; 144 scenarios / 3312 events / 4572 selected moves match upstream
+window: 120 scenarios / 2688 upstream events; released moves=3708, release events=1296, holds=1272, partial releases=1176
+window/trajectory: accepted exact lowerings=3622; strict reachability rejections=86
+window/trajectory: maximum equivalent reachability discrepancy/mm=5.684341886080802e-15
+window/trajectory: exact discrepancy=1 % 175921860444160; witness=Just ([2.0,9.999999999999432e-2,100.0,20000.2,90000.0,19.999999999998863,20000.2,19.999999999998863],[2.0,19999.8,19999.8,19979.8,0.0,-4.023382042337678e-17,7.072871845397912e-4])
+window/trajectory: strict exact and floating contracts remain distinct; no tolerance or repair has been selected
+trajectory: exact distance partitions, typed phase timing, dual evaluation, and domain validation passed
+trajectory: 381 actual upstream timing fixtures; phase integrals, continuity and sampled path/speed bounds passed
+mechanics: coherent 2ad/v^2 units, exact normalized braking, physical-scale inputs and partition laws
+mechanics: GHC rejects mixed dimensions and cross-dimension coerce; no floating-point equivalence claim
+thermal inhibition witness: coalescing=Nothing; emit-on-withdrawal=Just (Scheduled {scheduledAt = SampleTime 9.3, scheduledDuty = Duty 0.0})
+thermal: 53 sequences / 3887 observations match pinned control-state and scheduled-output fixtures
+thermal: typed boundaries and independent configuration errors checked; no thermal-plant or hardware claim
+composition: native/relative input interleaving, separate local states, fragment/emission agreement
+composition: warnings survive; tentative output fails atomically; accepted prefixes require separate runs
+diagnostics: accumulating validation, applicative laws, modal elaboration, warning retention and failure-state alternatives passed
+lookahead: algebra, 22143 path/terminal cases, all split points, rejection and propagation cases passed

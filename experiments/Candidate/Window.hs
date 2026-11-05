@@ -2,7 +2,7 @@
 -- Author: Carter Schonwald
 -- Geometry supplies the constraints. This pass owns no queue or runtime clock.
 module Candidate.Window
-    ( Spec (..), Constraints, ConstraintProblem (..), constraints
+    ( Spec (..), Constraints, ConstraintProblem (..), constraints, inspectConstraints
     , FlushMode (..), AnalysisProblem (..), Choice (..), Batch (..), select
     ) where
 
@@ -17,6 +17,9 @@ data Spec = Spec
     , cruiseEntryLimit :: !Bound, cruiseBudget :: !Bound
     } deriving (Eq, Show)
 newtype Constraints = Constraints Spec deriving (Eq, Show)
+
+inspectConstraints :: Constraints -> Spec
+inspectConstraints (Constraints spec) = spec
 
 data ConstraintProblem
     = InvalidEntryLimit | InvalidPeakLimit | InvalidAccelerationBudget

@@ -41,3 +41,6 @@ Author: Carter Schonwald
   annotations, forward peak propagation and explicit lazy-release suffixes.
   Compare 2,688 actual upstream queue events and retain the measured numeric
   contract mismatch between floating choices and strict exact trajectory inputs.
+* Derive junction constraints independently from typed XYZ geometry and physical
+  policy. Compose those constraints with lookahead across 3,312 upstream events,
+  including 3D paths, explicit external limits, and retained predecessor state.

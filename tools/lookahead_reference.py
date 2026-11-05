@@ -56,6 +56,8 @@ def paths() -> list[list[tuple[float, float, float]]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("upstream", type=Path)
+    parser.add_argument("--geometry", action="store_true",
+                        help="Include raw displacement/policy inputs for independent junction reconstruction")
     args = parser.parse_args()
     root = args.upstream.resolve(strict=True)
     if git(root, "rev-parse", "HEAD") != REVISION or git(root, "status", "--porcelain", "--untracked-files=no"):
@@ -65,7 +67,13 @@ def main() -> None:
     records: list[dict[str, Any]] = []
     lines = ["# Author: Carter Schonwald", "# Actual upstream queue decisions; geometry constraints are fixture inputs"]
     scenario = 0
-    for path_index, path in enumerate(paths()):
+    motion_paths = [[(x, y, 0., speed) for x, y, speed in path] for path in paths()]
+    if args.geometry:
+        motion_paths += [
+            [(0.5*(i+1), float(i % 2), 0.25*(i+1), 25.) for i in range(48)],
+            [(0., 0., 1. if i % 2 == 0 else 0., 5.) for i in range(24)],
+        ]
+    for path_index, path in enumerate(motion_paths):
         for acceleration in [100., 3000.]:
             for mcr in [0., 0.5, 0.9]:
                 for interval in [1, 3]:
@@ -83,6 +91,7 @@ def main() -> None:
                         before = [
                             [m.tag, m.move_d, m.accel, m.max_start_v2, m.max_cruise_v2,
                              m.delta_v2, m.max_mcr_start_v2, m.mcr_delta_v2]
+                            + (m.geometry_input if args.geometry else [])
                             for m in queue.queue
                         ]
                         chosen = queue.flush(lazy=lazy)
@@ -100,10 +109,12 @@ def main() -> None:
                         })
                         event += 1
 
-                    for tag, (x, y, speed) in enumerate(path):
-                        endpoint = (x, y, 0., 0.)
+                    for tag, (x, y, z, speed) in enumerate(path):
+                        endpoint = (x, y, z, 0.)
                         move = move_type(toolhead, origin, endpoint, speed)
                         move.tag = tag
+                        move.geometry_input = [*move.axes_d[:3], min(speed, toolhead.max_velocity),
+                                               acceleration, toolhead.junction_deviation, mcr]
                         original = move.set_junction
 
                         def record_junction(start: float, cruise: float, end: float,
@@ -120,20 +131,24 @@ def main() -> None:
                     capture(False)  # empty drain is observable, too
                     scenario += 1
     output = Path("research/generated")
-    fixture = write_artifact(output, "lookahead_reference", "txt", ("\n".join(lines) + "\n").encode())
+    artifact_name = "lookahead_geometry" if args.geometry else "lookahead_reference"
+    fixture = write_artifact(output, artifact_name, "txt", ("\n".join(lines) + "\n").encode())
     report = {
         "author": "Carter Schonwald", "upstream_revision": REVISION,
         "upstream_source_sha3_256": hashlib.sha3_256(source.read_bytes()).hexdigest(),
         "generator_sha3_256": hashlib.sha3_256(Path(__file__).read_bytes()).hexdigest(),
         "fixture": str(fixture), "scenarios": scenario, "events": len(records),
         "input_columns": ["tag", "distance_mm", "acceleration_mm_s2", "max_start_v2", "max_cruise_v2",
-                          "delta_v2", "max_mcr_start_v2", "mcr_delta_v2"],
+                          "delta_v2", "max_mcr_start_v2", "mcr_delta_v2"]
+                         + (["dx_mm", "dy_mm", "dz_mm", "speed_limit_mm_s", "acceleration_limit_mm_s2",
+                             "junction_deviation_mm", "minimum_cruise_ratio"] if args.geometry else []),
         "selected_columns": ["tag", "start_v2", "cruise_v2", "end_v2", "accel_seconds", "cruise_seconds", "decel_seconds"],
-        "scope": "actual Move junction constraints and actual LookAheadQueue.flush decisions; constraint snapshots feed candidate",
-        "excluded": ["candidate junction geometry", "extra axes", "reactor scheduling", "MCU", "hardware"],
+        "scope": ("raw geometry and policy inputs, actual Move junction constraints and LookAheadQueue.flush decisions"
+                  if args.geometry else "actual Move junction constraints and actual LookAheadQueue.flush decisions; constraint snapshots feed candidate"),
+        "excluded": ["extra axes", "reactor scheduling", "MCU", "hardware"],
         "records": records,
     }
-    evidence = write_artifact(output, "lookahead_reference", "json", (json.dumps(report, indent=2) + "\n").encode())
+    evidence = write_artifact(output, artifact_name, "json", (json.dumps(report, indent=2) + "\n").encode())
     print(json.dumps({"fixture": str(fixture), "report": str(evidence),
                       "scenarios": scenario, "events": len(records)}, indent=2))
 
