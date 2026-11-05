@@ -1,0 +1,21 @@
+cabal-version:   3.0
+name:            functional-print-controller-fleetholm
+version:         0.1.0.0
+synopsis:        Haskell host controller for 3D printing
+description:     Initial build scaffold for a Haskell rearchitecture of the Klipper host.
+license:         NONE
+author:          Carter Schonwald
+maintainer:      carter.schonwald@gmail.com
+category:        Hardware
+build-type:      Simple
+extra-doc-files: CHANGELOG.md
+
+common warnings
+    ghc-options: -Wall
+
+executable fleetholm
+    import:           warnings
+    main-is:          Main.hs
+    build-depends:    base >=4.22 && <4.23
+    hs-source-dirs:   app
+    default-language: GHC2024
