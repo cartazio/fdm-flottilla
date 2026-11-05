@@ -1,0 +1,43 @@
+{
+  "author": "Carter Schonwald",
+  "upstream_revision": "0cee841e31d701595b3e509a0b502f6e320f52a8",
+  "source": "klippy\\chelper\\serialqueue.c",
+  "source_sha3_256": "733fd63ef2c4dc516adbefbd313cb64b3ab810adeb108dd9b31032810238f3aa",
+  "extracted_spans": {
+    "roundtrip_constants.h": "#define MIN_RTO 0.025\n#define MAX_RTO 5.000\n",
+    "roundtrip_sample.h": "        double delta = eventtime - sq->last_receive_sent_time;\n        if (!sq->srtt) {\n            sq->rttvar = delta / 2.0;\n            sq->srtt = delta * 10.0; // use a higher start default\n        } else {\n            sq->rttvar = (3.0 * sq->rttvar + fabs(sq->srtt - delta)) / 4.0;\n            sq->srtt = (7.0 * sq->srtt + delta) / 8.0;\n        }\n        double rttvar4 = sq->rttvar * 4.0;\n        if (rttvar4 < 0.001)\n            rttvar4 = 0.001;\n        sq->rto = sq->srtt + rttvar4;\n        if (sq->rto < MIN_RTO)\n            sq->rto = MIN_RTO;\n        else if (sq->rto > MAX_RTO)\n            sq->rto = MAX_RTO;\n",
+    "roundtrip_backoff.h": "        sq->rto *= 2.0;\n        if (sq->rto > MAX_RTO)\n            sq->rto = MAX_RTO;\n"
+  },
+  "extracted_sha3_256": {
+    "roundtrip_constants.h": "ec92de13691bb6619669b7fea3c700e3efe34a080a2ea1405495b3cd9bfc2d5f",
+    "roundtrip_sample.h": "8d5838ae82cc83afad2842352ae1388385cf21e808ee30d4b9269c348a3e718e",
+    "roundtrip_backoff.h": "70205f73650a06783038dc1a3a32586017a529db5ce76b623d6e8b2e71de4b6e"
+  },
+  "harness_sha3_256": "fa976e52bfe6e9fa1da4d8466d082a0a46d71098e7932e2cb73609ad97177348",
+  "generator_sha3_256": "fcb5b6815964e2c8a2d5160139e87575376a0961284a2bd2843076a1ad47208b",
+  "compiler": "C:\\ghcup\\ghc\\9.14.1\\mingw\\bin\\clang.exe",
+  "compiler_sha3_256": "8258979f28d755bbc0bf8b81e83e7ab5bbfa8b8e810600c47eefd2b34f1caab6",
+  "compiler_version": "clang version 20.1.7\nTarget: x86_64-w64-windows-gnu\nThread model: posix\nInstalledDir: C:/ghcup/ghc/9.14.1/mingw/bin\n",
+  "flags": [
+    "-std=c11",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-I",
+    "C:\\Users\\carte\\Documents\\fdm_flotilla_tools\\functional_print_controller_fleetholm\\dist-newstyle\\roundtrip-reference\\1793870388250764300",
+    "-O2"
+  ],
+  "executable_sha3_256": "f2893fa5f35e34590d35e46abfe81e7917c17d4b50ef72776962f408c9418a9c",
+  "fixture": "research\\generated\\roundtrip_reference_v1_20261105T041948NYC_ab87ad86f690.txt",
+  "cases": 222,
+  "observations": 898,
+  "scope": "actual extracted native estimator and timeout-backoff arithmetic",
+  "excluded": [
+    "sample selection",
+    "ACK correlation",
+    "event loop",
+    "timer scheduling",
+    "device traffic"
+  ],
+  "zero_cases": "explicit witnesses for native zero-as-uninitialized behavior"
+}

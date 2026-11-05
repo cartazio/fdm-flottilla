@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore duration-valued RTT estimation with measured/tenfold first-sample
+  alternatives and separate ticket-correlated sampling. Check 222 native
+  arithmetic sequences / 898 observations, preserve zero-sentinel and cumulative
+  ACK attribution differences, and connect framing through ledger acceptance.
+
 * Explore chunk-independent incremental frame recovery with explicit partial EOF
   and corruption spans, bounded retained prefixes, and native recovered-frame
   comparison across 92 cases / 840 read partitions. Preserve the native parser's

@@ -1501,6 +1501,58 @@ projection matches this corpus. These finite tests are not a general refinement
 proof. OS reads, connection lifetime and integration with ledger/retry policy
 remain open, and the stream API remains provisional.
 
+## Round-trip estimation and sample correlation
+
+`Candidate.RoundTrip` separates duration estimation from selecting an eligible
+observation. Its policy takes positive minimum/maximum timeout and granularity
+durations, accumulating independent configuration faults. The numeric state uses
+exact rational quantities; it is a reference candidate, not a measured hot path.
+Absence of statistics is `Nothing`, so a zero-valued coarse-clock observation
+remains a measurement. Negative observed durations are rejected.
+
+For sample `r`, old mean `m` and old deviation `d`, the recurrence is
+`d' = (3*d + abs(m-r))/4` and `m' = (7*m+r)/8`. Both use the old mean. The timeout
+is `clamp minimum maximum (m' + max granularity (4*d'))`. Timeout backoff doubles
+the timeout up to the configured maximum without changing sample statistics.
+Two initialization policies remain in the bakeoff: `MeasuredFirst` starts the
+mean at `r`, while `TenfoldFirst` uses Klipper's `10*r`; both start deviation at
+`r/2`. With native 25 ms / 5 s bounds and 1 ms granularity, a 3 ms initial sample
+gives timeouts of 25 ms and 36 ms respectively. These are heuristics, not upper
+bounds on channel latency, arrival guarantees, or permission to retry a command
+whose scheduling window has expired.
+
+The separate opaque `Sampling link` retains one selected ledger ticket and its
+transmission-completion timestamp. `transmitted` requires the caller's evidence
+of an original transmission; allocating a ticket or scheduling a write is not
+that evidence. A timestamp must have a defined transmission-completion meaning;
+successful OS submission alone does not establish physical channel completion.
+`acknowledged` consumes the probe only when a ledger receipt newly accepts that
+ticket. A data-bearing response can do so; delayed notification eligibility and
+duplicate acknowledgements cannot produce another sample. `replayed` clears the
+probe before any replay attempt, including a partial or failed write. A subsequent
+original transmission can establish another probe. The eventual transport owner
+must enforce these calls and the ledger's fresh-connection contract; this pure
+API does not enforce linear use of state or perform I/O.
+
+For cumulative acknowledgements this candidate uses the selected ticket's own
+completion timestamp. The inspected native `update_receive_seq` instead uses
+the last newly accepted frame's completion timestamp once its sample threshold
+has been crossed. The test witness completes two original frames at 1 ms and
+2 ms and receives their cumulative ACK at 5 ms: selecting the first frame yields
+4 ms here, versus the native attribution's 3 ms. This is an explicit design
+alternative, not an assertion of native sample-selection equivalence.
+
+The native oracle extracts the actual estimator and backoff arithmetic from the
+pinned `serialqueue.c`, preserving the extracted spans and source/compiler hashes.
+It checks 222 sequences / 898 observations. Nonzero sample cases agree within
+1.78e-15 seconds across means, deviations and timeouts; two zero-sample cases
+preserve the native zero-as-uninitialized discrepancy. The oracle excludes the
+sampling guard, timestamp attribution, event loop and device traffic. Independent
+Haskell tests cover 512 exact sample sequences, bounded backoff, explicit zero
+initialization and the framing-to-ledger-to-sample path. Retry alarm ownership,
+duplicate-NAK suppression and admission of replay against command deadlines are
+still open. The estimator and sampling APIs remain provisional.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
