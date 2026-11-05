@@ -13,6 +13,8 @@ import Control.Monad.Trans.State.Strict (StateT, get, put, runStateT)
 import Control.Monad.Trans.Writer.Strict (Writer, runWriter, tell)
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
@@ -24,26 +26,33 @@ import Fleetholm.IR qualified as IR
 import Text.Read (readMaybe)
 
 data Mode = Absolute | Relative deriving (Eq, Show)
-data Session = Session
+-- The adapter's modal state is separate from its named-save environment.
+-- Saved values are finite records, not recursively captured interpreter sessions.
+data Modal = Modal
     { current :: !IR.Position, base :: !(IR.XYZE Double), mode :: !Mode
     , absoluteExtrusionAllowed :: !Bool, modalSpeed :: !Double
     , feedFactor :: !Double, extrusionFactor :: !Double
+    , homing :: !(IR.XYZE Double)
     } deriving (Eq, Show)
+data Session = Session { modal :: !Modal, savedStates :: !(Map Text Modal) }
+    deriving (Eq, Show)
 
 data Snapshot = Snapshot
     { machinePosition :: !(IR.XYZE Double), logicalPosition :: !(IR.XYZE Double)
     , basePosition :: !(IR.XYZE Double), coordinateMode :: !Mode
     , absoluteExtrusion :: !Bool, feedMillimetersPerSecond :: !Double
     , feedOverride :: !Double, extrusionOverride :: !Double
+    , homingPosition :: !(IR.XYZE Double)
     } deriving (Eq, Show)
 
 initial :: Session
-initial = Session IR.origin (pure 0) Absolute True 25 (1 / 60) 1
+initial = Session (Modal IR.origin (pure 0) Absolute True 25 (1 / 60) 1 (pure 0)) Map.empty
 
 snapshot :: Session -> Snapshot
-snapshot s = Snapshot (IR.coordinates (current s)) logical (base s) (mode s)
-    (absoluteExtrusionAllowed s) (modalSpeed s) (feedFactor s * 60) (extrusionFactor s)
+snapshot session = Snapshot (IR.coordinates (current s)) logical (base s) (mode s)
+    (absoluteExtrusionAllowed s) (modalSpeed s) (feedFactor s * 60) (extrusionFactor s) (homing s)
   where
+    s = modal session
     IR.XYZE x y z e = (-) <$> IR.coordinates (current s) <*> base s
     logical = IR.XYZE x y z (e / extrusionFactor s)
 
@@ -84,7 +93,7 @@ lower (IR.Program nodes) = mconcat <$> traverse lowerNode nodes
         IR.Embedded block -> interpretBlock block
         IR.Move motion -> do
             s <- GCode get
-            commit span' s {current = IR.target motion}
+            commit span' s {modal = (modal s) {current = IR.target motion}}
             pure (one span' (IR.Move motion))
         IR.Dwell d -> pure (one span' (IR.Dwell d))
         IR.Barrier -> pure (one span' IR.Barrier)
@@ -99,14 +108,25 @@ data Instruction
     | Origin !(IR.XYZE (Maybe Double))
     | CoordinateMode !Mode | AllowAbsoluteExtrusion !Bool
     | FeedOverride !Double | ExtrusionOverride !Double
+    | SaveState !Text | RestoreState !Text !Reposition
+    | Offset !(IR.XYZE OffsetChange) !Reposition
     | Millimeters | Pause !Double | Synchronize
+
+data Reposition = Stay | Reposition !(Maybe Double)
+data OffsetChange = KeepOffset | SetOffset !Double | AdjustOffset !Double
 
 interpretCommand :: Command -> GCode (IR.Program Void)
 interpretCommand command = do
     instruction <- consume (decode command)
-    s <- GCode get
+    session <- GCode get
     let span' = commandSpan command
-        change new = commit span' new >> pure mempty
+        s = modal session
+        change new = commit span' session {modal = new} >> pure mempty
+        moveTo proposed coords speedValue = do
+            target' <- required span' "numeric-overflow" "position is not finite" (IR.position coords)
+            speed' <- required span' "invalid-feed" "effective feed must be finite and positive" (IR.feedRate speedValue)
+            commit span' session {modal = proposed {current = target'}}
+            pure (one span' (IR.Move (IR.Motion target' speed')))
     case instruction of
         Linear words' feed -> do
             let IR.XYZE x y z e = words'
@@ -119,10 +139,7 @@ interpretCommand command = do
                 newCoordinates = coordinate <$> IR.coordinates (current s) <*> base s
                     <*> relative <*> scaled
                 newSpeed = maybe (modalSpeed s) (* feedFactor s) feed
-            target' <- required span' "numeric-overflow" "position is not finite" (IR.position newCoordinates)
-            speed' <- required span' "invalid-feed" "effective feed must be finite and positive" (IR.feedRate newSpeed)
-            commit span' s {current = target', modalSpeed = newSpeed}
-            pure (one span' (IR.Move (IR.Motion target' speed')))
+            moveTo s {modalSpeed = newSpeed} newCoordinates newSpeed
         Origin words' -> do
             let IR.XYZE x y z e = words'
                 scaled = IR.XYZE x y z ((extrusionFactor s *) <$> e)
@@ -142,6 +159,32 @@ interpretCommand command = do
                 IR.XYZE bx by bz be = base s
                 logicalE = (e - be) / extrusionFactor s
             in change s {extrusionFactor = factor, base = IR.XYZE bx by bz (e - logicalE * factor)}
+        SaveState name -> do
+            GCode (put session {savedStates = Map.insert name s (savedStates session)})
+            pure mempty
+        RestoreState name reposition -> do
+            saved <- required span' "unknown-state" ("unknown saved G-code state: " <> name)
+                (Map.lookup name (savedStates session))
+            let IR.XYZE _ _ _ nowE = IR.coordinates (current s)
+                IR.XYZE oldX oldY oldZ oldE = IR.coordinates (current saved)
+                IR.XYZE bx by bz be = base saved
+                restored = saved {current = current s, base = IR.XYZE bx by bz (be + (nowE - oldE))}
+            case reposition of
+                Stay -> change restored
+                Reposition speed' -> moveTo restored (IR.XYZE oldX oldY oldZ nowE)
+                    (maybe (modalSpeed restored) id speed')
+        Offset changes reposition -> do
+            let applyChange old alteration = case alteration of
+                    KeepOffset -> old
+                    SetOffset value -> value
+                    AdjustOffset value -> old + value
+                newHoming = applyChange <$> homing s <*> changes
+                delta = (-) <$> newHoming <*> homing s
+                adjusted = s {base = (+) <$> base s <*> delta, homing = newHoming}
+            case reposition of
+                Stay -> change adjusted
+                Reposition speed' -> moveTo adjusted ((+) <$> IR.coordinates (current s) <*> delta)
+                    (maybe (modalSpeed s) id speed')
         Millimeters -> pure mempty
         Pause milliseconds -> do
             delay <- required span' "invalid-duration" "dwell must be finite and nonnegative"
@@ -153,10 +196,12 @@ required :: Span -> Text -> Text -> Maybe a -> GCode a
 required span' code message = consume . maybe (failure span' code message) pure
 
 commit :: Span -> Session -> GCode ()
-commit span' s
-    | all finite (base s) && all finite (logicalPosition (snapshot s))
-      && all (\v -> finite v && v > 0) [modalSpeed s, feedFactor s, extrusionFactor s] = GCode (put s)
+commit span' session
+    | all finite (base s) && all finite (homing s) && all finite (logicalPosition (snapshot session))
+      && all (\v -> finite v && v > 0) [modalSpeed s, feedFactor s, extrusionFactor s] = GCode (put session)
     | otherwise = consume (failure span' "numeric-overflow" "modal arithmetic produced an invalid value")
+  where
+    s = modal session
 
 decode :: Command -> Validate Instruction
 decode command = case commandName command of
@@ -171,6 +216,12 @@ decode command = case commandName command of
     "G21" -> checked [] (pure Millimeters)
     "M220" -> checked ["S"] (FeedOverride <$> withDefault 100 "S" positive)
     "M221" -> checked ["S"] (ExtrusionOverride <$> withDefault 100 "S" positive)
+    "SAVE_GCODE_STATE" -> checked ["NAME"] (pure (SaveState stateName))
+    "RESTORE_GCODE_STATE" -> checked ["NAME","MOVE","MOVE_SPEED"]
+        (RestoreState stateName <$> reposition)
+    "SET_GCODE_OFFSET" -> checked
+        ["X","Y","Z","E","X_ADJUST","Y_ADJUST","Z_ADJUST","E_ADJUST","MOVE","MOVE_SPEED"]
+        (Offset <$> (IR.XYZE <$> offset "X" <*> offset "Y" <*> offset "Z" <*> offset "E") <*> reposition)
     "G4" -> checked ["P"] (Pause <$> withDefault 0 "P" nonnegative)
     "M400" -> checked [] (pure Synchronize)
     name -> failure span' "unsupported-command" (name <> " is outside this Klipper-dialect slice")
@@ -181,10 +232,23 @@ decode command = case commandName command of
     moving = checked ["X","Y","Z","E","F"] (Linear <$> axes <*> number "F" positive)
     axes = IR.XYZE <$> number "X" (const True) <*> number "Y" (const True)
         <*> number "Z" (const True) <*> number "E" (const True)
+    stateName = maybe "default" parameterValue (findParameter "NAME")
+    offset name = case findParameter name of
+        Just _ -> maybe KeepOffset SetOffset <$> number name (const True)
+        Nothing -> maybe KeepOffset AdjustOffset <$> number (name <> "_ADJUST") (const True)
+    reposition = case findParameter "MOVE" of
+        Nothing -> pure Stay
+        Just p -> case integer (parameterValue p) of
+            Just 0 -> pure Stay
+            Just _ -> Reposition <$> number "MOVE_SPEED" positive
+            Nothing -> failure (parameterSpan p) "invalid-integer" "MOVE requires an integer"
+    findParameter name = case reverse [p | p <- parameters command, parameterName p == name] of
+        p : _ -> Just p
+        [] -> Nothing
     withDefault fallback name predicate = maybe fallback id <$> number name predicate
-    number name predicate = case reverse [p | p <- parameters command, parameterName p == name] of
-        [] -> pure Nothing
-        p : _ -> case decimal (parameterValue p) of
+    number name predicate = case findParameter name of
+        Nothing -> pure Nothing
+        Just p -> case decimal (parameterValue p) of
             Just value | finite value && predicate value -> pure (Just value)
             _ -> failure (parameterSpan p) "invalid-number"
                 (name <> " has an invalid numeric value or range")
@@ -205,9 +269,24 @@ decimal raw =
             '+' : rest -> ("", rest)
             '-' : rest -> ("-", rest)
             _ -> ("", text)
+        (mantissa, suffix) = break (\c -> c == 'e' || c == 'E') body
         digits c = c >= '0' && c <= '9'
-        valid = not (null body) && any digits body && all (\c -> digits c || c == '.') body
-            && length (filter (== '.') body) <= 1
-        leading = case body of '.' : _ -> '0' : body; _ -> body
+        valid = not (null mantissa) && any digits mantissa && all (\c -> digits c || c == '.') mantissa
+            && length (filter (== '.') mantissa) <= 1
+            && case suffix of
+                [] -> True
+                _ : expDigits -> case expDigits of
+                    '+' : rest -> not (null rest) && all digits rest
+                    '-' : rest -> not (null rest) && all digits rest
+                    _ -> not (null expDigits) && all digits expDigits
+        leading = case mantissa of '.' : _ -> '0' : mantissa; _ -> mantissa
         trailing = case reverse leading of '.' : _ -> leading ++ "0"; _ -> leading
-    in if valid then readMaybe (sign ++ trailing) else Nothing
+    in if valid then readMaybe (sign ++ trailing ++ suffix) else Nothing
+
+integer :: Text -> Maybe Integer
+integer raw =
+    let stripped = T.unpack (T.strip raw)
+        value = case stripped of '+' : rest -> rest; _ -> stripped
+        digits = case value of '-' : rest -> rest; _ -> value
+    in if not (null digits) && all (\c -> c >= '0' && c <= '9') digits
+        then readMaybe value else Nothing

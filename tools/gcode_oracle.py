@@ -14,6 +14,7 @@ import importlib.util
 import json
 import math
 import random
+import shlex
 import subprocess
 import sys
 import threading
@@ -108,6 +109,7 @@ def reference(gcode: ModuleType, move_module: ModuleType, source: str) -> list[d
     state = {
         "kind": "state", "machine": frontend.last_position,
         "logical": frontend._get_gcode_position(), "base": frontend.base_position,
+        "homing": frontend.homing_position,
         "absolute": frontend.absolute_coord,
         "absolute_extrusion": frontend.allow_absolute_extrude,
         "speed": frontend.speed, "feed_override": frontend.speed_factor * 60.0,
@@ -137,7 +139,19 @@ def fixtures() -> list[str]:
         "N7 G1X+.5Y1.Z-0.25F60*42\r\n",
         "G1X1X2\nG1Q3\nG1F1200\nG21 ; no-op",
         "g0 x-10 y.5 f60\ng92x100\ng1x101",
+        "G1X10E5F600\nSAVE_GCODE_STATE NAME=\"Two words\"\nG91\nG1X2E1\nRESTORE_GCODE_STATE NAME='Two words'\nG1X20E7",
+        "G1X10E5F600\nSAVE_GCODE_STATE\nG91\nG1X2E1\nRESTORE_GCODE_STATE MOVE=1 MOVE_SPEED=5\nG1X11E6",
+        "G1X10E5\nSET_GCODE_OFFSET X=2 E=1\nG1X0E0\nSET_GCODE_OFFSET X_ADJUST=3 E_ADJUST=-1 MOVE=1 MOVE_SPEED=7",
+        "SET_GCODE_OFFSET X=4 X_ADJUST=ignored\nG1X0",
+        "SAVE_GCODE_STATE NAME=pre\" two \"post # comment\nG1X5\nRESTORE_GCODE_STATE NAME='pre two post' MOVE=1",
+        "N1 SAVE_GCODE_STATE NAME=Case*42\nN2 RESTORE_GCODE_STATE NAME=Case*43",
+        "SAVE_GCODE_STATE NAME=First NAME=Second\nRESTORE_GCODE_STATE NAME=Second",
+        "SET_GCODE_OFFSET X=1e-3\nG1X0",
+        "SAVE_GCODE_STATE\nRESTORE_GCODE_STATE MOVE=0 MOVE_SPEED=ignored",
     ]
+    for name in ["", "Two words", "semi;hash#inside", "slash\\q", "single'quote", 'double"quote', "a=b=c", "Case"]:
+        quoted = shlex.quote(name)
+        fixed.append("SAVE_GCODE_STATE NAME={}\nG1X5\nRESTORE_GCODE_STATE NAME={} MOVE=1".format(quoted, quoted))
     rng = random.Random(20261104)
     for _ in range(160):
         lines: list[str] = []
@@ -157,6 +171,29 @@ def fixtures() -> list[str]:
                 line = "G{}X{}Y{}Z{}E{}F{}".format(
                     rng.randrange(2), rng.randrange(-50, 51), rng.randrange(-50, 51),
                     rng.randrange(-5, 6), rng.randrange(-10, 11), rng.choice([60, 300, 600, 1200]))
+            lines.append(line)
+        fixed.append("\n".join(lines))
+    for _ in range(120):
+        lines = ["SAVE_GCODE_STATE NAME=s{}".format(i) for i in range(3)]
+        for _ in range(30):
+            choice = rng.randrange(8)
+            if choice == 0:
+                line = "SAVE_GCODE_STATE NAME=s{}".format(rng.randrange(3))
+            elif choice == 1:
+                line = "RESTORE_GCODE_STATE NAME=s{} MOVE={} MOVE_SPEED={}".format(
+                    rng.randrange(3), rng.randrange(2), rng.choice([5, 10, 25]))
+            elif choice == 2:
+                line = "SET_GCODE_OFFSET X={} E={} MOVE={}".format(
+                    rng.randrange(-5, 6), rng.randrange(-3, 4), rng.randrange(2))
+            elif choice == 3:
+                line = "SET_GCODE_OFFSET X_ADJUST={} Z_ADJUST={} MOVE={} MOVE_SPEED=3".format(
+                    rng.randrange(-3, 4), rng.randrange(-2, 3), rng.randrange(2))
+            elif choice == 4:
+                line = rng.choice(["G90", "G91", "M82", "M83", "M220S50", "M221S200"])
+            elif choice == 5:
+                line = "G92X{}E{}".format(rng.randrange(-10, 11), rng.randrange(-5, 6))
+            else:
+                line = "G1X{}E{}F{}".format(rng.randrange(-30, 31), rng.randrange(-5, 6), rng.choice([60, 300, 600]))
             lines.append(line)
         fixed.append("\n".join(lines))
     return fixed
@@ -223,7 +260,7 @@ def main() -> None:
             ])
         },
         "comparison": {"relative_tolerance": 1e-12, "absolute_tolerance": 1e-10},
-        "scope": "accepted modal command sequences; motion requests and final frontend state",
+        "scope": "accepted traditional and extended modal command sequences; motion requests and final frontend state including homing offset",
         "excluded": ["planner", "kinematics", "device execution", "macros", "failure-state compatibility"],
         "records": records,
         "candidate_behavior_checks": checks,

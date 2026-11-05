@@ -11,3 +11,7 @@ Author: Carter Schonwald
 * Add a thin JSON-lines client, incremental sessions and embedded-language lowering.
 * Check accepted modal sequences against upstream Python handlers and test client error recovery.
 * Retain provisional newtyped monad and look-ahead representation bake-offs separately.
+* Add quoted extended parameters, named modal state save/restore and G-code offsets.
+* Keep saved modal records separate from the frontend's named-state environment.
+* Expand upstream differential checks to 305 sequences and expose frontend homing offsets.
+* Record the distinction between frontend/backend compatibility surfaces and internals.

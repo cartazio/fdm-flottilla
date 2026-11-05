@@ -64,16 +64,22 @@ Implemented in this slice:
 - `M220`, `M221`: feed and extrusion override, including continuity of logical E.
 - `G21`: millimeter mode; `G20` is rejected, as in the reference dialect.
 - `G4 P...`: dwell in milliseconds; `M400`: synchronization request.
+- `SAVE_GCODE_STATE`, `RESTORE_GCODE_STATE`: named modal snapshots, optional
+  XYZ repositioning and continuity of extrusion across restoration.
+- `SET_GCODE_OFFSET`: direct/relative logical offsets with optional motion.
+- Extended `KEY=value` parameters preserve case-sensitive values, quoted spaces,
+  escaped characters and comments outside quotes. Extended numeric values admit
+  exponent notation; traditional word syntax retains its separate E word.
 - Traditional line-number/checksum syntax is retained. Checksums are not verified,
   matching the reference dispatcher's behavior for this slice.
 - Duplicate words use the last value, with a warning. Unused parameters warn.
   Independent numeric field failures accumulate; warnings survive failure.
 
-Named/extended commands, quoted extended parameters, macros, additional axes,
-homing, heaters, configuration linking, status requests, state-save commands,
+Macros, additional axes,
+homing, heaters, configuration linking, status requests,
 look-ahead integration and live runtime services are not implemented here.
-Unsupported commands are diagnosed explicitly. The lexer is for the traditional
-command subset; it is not a complete lexer for all Klipper extensions.
+Unsupported commands are diagnosed explicitly. Homing offsets in frontend state
+do not imply a homing implementation or knowledge of physical position.
 
 The Haskell frontend rejects nonfinite values and arithmetic overflow. Diagnostic
 accumulation and warning emission are deliberate candidate behavior, not claims
@@ -81,6 +87,13 @@ of exact upstream error-message or failure-state compatibility. Accepted-command
 comparison is separate from those choices.
 
 ## Several denotations
+
+Klipper's front and back chrome are distinct from the internals. G-code syntax,
+configuration and status presentation belong to frontend adapters; firmware
+schemas, wire formats and transports belong to backend adapters. Selected
+compatibility requirements constrain those boundaries without prescribing the
+internal representation. For example, saved G-code state is frontend bookkeeping;
+restoring with movement emits an ordinary shared motion request.
 
 Frontend elaboration includes modal state and diagnostics. The shared IR contains
 requested motion, not an already planned velocity profile. `IR.geometry` yields
@@ -104,8 +117,11 @@ coverage, not a claim of complete semantic review or completed analogue designs.
 
 `tools/gcode_oracle.py` executes upstream's actual `gcode.py` and
 `extras/gcode_move.py` against a captured motion sink, then compares the built
-Haskell client on 168 deterministic sequences. The oracle checks requested motion
-and final frontend state, not the planner, physical behavior or error recovery.
+Haskell client on 305 deterministic sequences, including named state restoration,
+offset adjustment and quoted parameters. The oracle checks requested motion
+and final frontend state (including homing offset), not the planner, physical
+behavior or error recovery. Five separate client checks exercise candidate
+diagnostics and error recovery without claiming upstream failure equivalence.
 The numeric comparison uses relative tolerance `1e-12`, absolute tolerance `1e-10`.
 Every generated case, expected result, actual result and stderr is archived.
 

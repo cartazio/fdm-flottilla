@@ -32,6 +32,11 @@ Carter's explicit architecture clarifications:
   observations each transformation preserves; do not force a single semantics.
 - Dialects are explicit. The first frontend is Fleetholm.GCode.Klipper,
   grounded in the pinned upstream revision, not a universal G-code definition.
+- Distinguish Klipper's front/back chrome from internals. Input syntax and
+  configuration/status presentation, and output firmware schemas/wire/transports,
+  are compatibility surfaces. They provide requirements where compatibility is
+  selected, but do not dictate internal IR, analyses, algorithms or runtime
+  ontology. Make boundary requirements versus inherited machinery explicit.
 
 Every analogue of the internal data structures, algorithms, and APIs must receive
 Carter's explicit approval before it is finalized. Competing API designs and

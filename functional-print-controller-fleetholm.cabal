@@ -39,6 +39,7 @@ test-suite gcode
     type:             exitcode-stdio-1.0
     hs-source-dirs:    tests-gcode
     main-is:          Main.hs
+    other-modules:    Extended
     build-depends:    base >=4.22 && <4.23, text >=2.1 && <2.2,
                       functional-print-controller-fleetholm
     default-language: GHC2024

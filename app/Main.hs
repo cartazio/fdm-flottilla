@@ -35,6 +35,7 @@ usage = putStrLn $ unlines
     , "Omit FILE to read stdin. Diagnostics go to stderr. No hardware is accessed."
     , "By default, stop on the first failed line; --keep-going resumes from the last accepted session."
     , "Supported: G0 G1 G4 G20(rejected) G21 G90 G91 G92 M82 M83 M220 M221 M400."
+    , "Extended: SAVE_GCODE_STATE RESTORE_GCODE_STATE SET_GCODE_OFFSET."
     ]
 
 process :: Bool -> FilePath -> Handle -> IO ()
@@ -84,6 +85,7 @@ renderState :: G.Snapshot -> Text
 renderState state = "{\"kind\":\"state\",\"machine\":" <> vector (G.machinePosition state)
     <> ",\"logical\":" <> vector (G.logicalPosition state)
     <> ",\"base\":" <> vector (G.basePosition state)
+    <> ",\"homing\":" <> vector (G.homingPosition state)
     <> ",\"absolute\":" <> boolean (G.coordinateMode state == G.Absolute)
     <> ",\"absolute_extrusion\":" <> boolean (G.absoluteExtrusion state)
     <> ",\"speed\":" <> shown (G.feedMillimetersPerSecond state)
