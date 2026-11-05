@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore nominally separated host/print/device clocks, exact anchored affine
+  conversion, explicit integer rounding and bounded 32-bit counter lifting.
+  Share the print domain with trajectory history. Retain one-tick differences
+  from upstream floating conversions as observations, not implicit compatibility.
+
 * Close record-update escapes through 29 exported accessors of opaque motion,
   timing, pressure, machine and compiler candidates. Preserve getter names/types
   while using ordinary functions; verify each boundary with an external GHC probe.

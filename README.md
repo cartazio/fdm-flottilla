@@ -836,6 +836,66 @@ compile. The concrete pre-fix examples are retained in
 tests continue to check behavior after this representation repair. This closes
 the audited construction escape; it does not finalize any candidate API.
 
+`Candidate.Clock` separates host and print instants with nominal domain tags, and
+device tick values with nominal device tags. It shares its print instant with
+`History.PrintTime`. These are small opaque representations with ordinary
+accessors; GHC checks reject `coerce` between host/print instants or between ticks
+of distinct device types. Device tags distinguish statically identified devices;
+dynamic identity assignment and validation remain an adapter responsibility.
+
+A positive rate is measured in device ticks per second. A `Clock domain device`
+is an anchored affine correspondence from a time domain to continuous tick
+coordinates. `toTicks` and `fromTicks` are exact inverses, and `reanchor` changes
+the chosen origin without changing the correspondence. `transfer` maps between
+devices through a shared time domain. `align` composes primary print-to-ticks,
+primary ticks-to-host and secondary host-to-ticks correspondences. It does not
+sample a clock or choose a regression/recalibration policy. The exact Rational
+representation is a reference choice, not the selected runtime numeric format.
+
+Continuous tick coordinates and integer ticks are distinct. Integer conversion
+requires an explicit `floorTick`, `ceilingTick` or `truncateTick`; the last matches
+the rounding direction of the pinned Python conversions. Integer clock
+coordinates are relative to an externally supplied epoch and are not a proof of
+nonnegative uptime. Wire values are typed 32-bit unsigned counters.
+
+The two upstream counter-lifting assumptions remain separate:
+
+- `forwardRepresentative` chooses the next modulo-2^32 representative. Its
+  interpretation requires ordered samples separated by less than a full period.
+- `nearestRepresentative` chooses a representative within the signed half-range,
+  with the earlier representative at the exact half-period tie. Its normal
+  interpretation requires a distance strictly smaller than half a period.
+- `resolve` accepts an explicit inclusive tick range and reports no candidate,
+  one candidate or ambiguity. Ambiguity retains the first/last candidate, with
+  known spacing 2^32, without enumerating an unbounded list. Its conclusion is
+  conditional on the supplied range; it does not manufacture a timing guarantee.
+
+The bounded resolver matches independently enumerated epochs for 252 ranges.
+The affine tests cover inverse laws, reanchoring, cross-device transfer,
+primary/secondary composition and directed integer-rounding bounds.
+`tools/clock_reference.py` extracts the actual pinned `ClockSync` and
+`SecondarySync` class definitions without starting the host application. It
+executes both counter-lifting paths and conversion methods on supplied estimates.
+The ordered path uses `_handle_clock`'s unknown-send-time return after counter
+extension, so it performs no regression or serialqueue effects.
+
+All 40 rollover cases agree exactly. The 300 affine cases use 12, 16, 72 and
+168 MHz nominal clocks, one-minute to six-hour uptimes, and host rate variations
+of -50, 0 and +50 ppm. Exact conversion and the source's floating evaluation
+produce different integer ticks in 38 cases, always by one tick; the first
+witness and maximum discrepancy are retained. Inverse-time discrepancies are
+checked below half a device tick; the largest observed absolute time discrepancy
+is `1.6858048288067085e-12` seconds. These differences include source floating
+arithmetic and integer quantization and are not claimed as bit-for-bit
+compatibility. No integer rounding or numeric representation has been finalized.
+
+Regenerate with `uv run --no-project --with tzdata python tools/clock_reference.py ../upstream/klipper`.
+Ordinary Cabal tests replay immutable observations. Clock querying, observation
+uncertainty, weighted regression, RTT/outlier policy, secondary synchronization
+transitions, connection epochs and actual device/transport integration remain
+open. In particular, exact affine composition is not a port of the upstream
+secondary clock's gradual recalibration policy.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

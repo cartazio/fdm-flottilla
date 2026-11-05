@@ -8,6 +8,7 @@ module Candidate.History
     , Problem (..)
     ) where
 
+import Candidate.Clock qualified as Clock
 import Candidate.Mechanics
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -16,18 +17,18 @@ import Data.Map.Strict qualified as Map
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 
--- Print timeline coordinates, not host monotonic times or device clock ticks.
--- Rational is the reference representation; epochs/clock conversion are external.
-newtype PrintTime = PrintTime (Quantity Time Rational) deriving (Eq, Ord, Show)
+-- The same print-clock domain used by clock correspondence; neither a host
+-- monotonic time nor a device tick. Rational remains a reference representation.
+type PrintTime = Clock.Instant Clock.Print
 
 printTime :: PrintTime -> Quantity Time Rational
-printTime (PrintTime t) = t
+printTime = Clock.timeCoordinate
 
 at :: Quantity Time Rational -> PrintTime
-at = PrintTime
+at = Clock.printTime
 
 shift :: Quantity Time Rational -> PrintTime -> PrintTime
-shift dt (PrintTime t) = PrintTime (add t dt)
+shift = Clock.after
 
 data Requirements = Requirements !(Quantity Time Rational) !(Quantity Time Rational) deriving (Eq, Show)
 

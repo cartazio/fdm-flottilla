@@ -19,6 +19,7 @@ import PressureLaws qualified
 import ShaperLaws qualified
 import HistoryLaws qualified
 import OpacityLaws qualified
+import ClockLaws qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -29,6 +30,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    ClockLaws.run
     OpacityLaws.run
     HistoryLaws.run
     ShaperLaws.run
