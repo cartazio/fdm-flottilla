@@ -4,6 +4,13 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Compile finite Cartesian input shaping into exact continuous quadratic pieces
+  before actuator crossings. Retain weighted source contributions and source/output
+  schedule placements; compare whole-program nominal barrier annotations with
+  independently drained batches. Check 288 lowering/program/kernel/policy cases, signed
+  reversals, barrier ordering and three local polynomial/interval obligations.
+  Machine admission, online history and physical execution remain open.
+
 * Connect the finite compiler to exact continuous XYZE phases and actuator
   crossings. Compare stored-coefficient integration with endpoint/timeline
   preservation through velocity knots; retain typed numerical changes, dwell

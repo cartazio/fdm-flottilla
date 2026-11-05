@@ -992,9 +992,10 @@ so the table makes no claim about pulses emitted by the complete upstream host.
 Regenerate with `uv run --no-project --with tzdata python tools/steps_reference.py ../upstream/klipper C:/ghcup/ghc/9.14.1/mingw/bin/clang.exe`.
 
 `Candidate.Path` now connects the finite compiler's floating timed phases to
-these crossings through the two explicit policies described below. Input shaping
-and pressure advance are not yet connected. Their continuity, approximation and
-polynomial-degree contracts remain open at that boundary; pressure-advance
+these crossings through the two explicit policies described below. Finite input
+shaping is connected by `Candidate.ShapedPath`; pressure advance remains separate.
+Its continuity, approximation and polynomial-degree contract remains open;
+pressure-advance
 smoothing cannot simply be treated as another quadratic phase. The pulse-selection
 and quantization candidates below expose the next boundaries; their integration
 with the complete upstream search/commit policy remains open. The compression
@@ -1810,6 +1811,71 @@ initial-cell rejection and an exact half-step endpoint touch. The three Z3 queri
 in `research/proofs/path-knots.smt2` check local integration, final-knot velocity
 and time-scaling identities. They do not prove the Haskell implementation,
 floating-point equivalence, transformed limits or cross-motion joins.
+
+## Finite input shaping compiled into polynomial pieces
+
+`Candidate.ShapedPath` compiles independent Cartesian kernels over a `Path.Track`.
+It merges their offsets into one table of XYZE weights; extrusion has an identity
+kernel. Every source phase boundary is shifted by every retained sampling offset.
+The resulting ordered partition has a fixed source polynomial for each contribution
+on each interval. Translating those polynomials to the interval origin and summing
+their position/velocity/acceleration coefficients yields another quadratic.
+Kinematics is applied after this Cartesian convolution, before step crossings.
+
+This is a finite exact reference compiler, not a runtime callback over a sample
+function. It uses the same `Path.Phase` representation and certified crossing
+solver. `Path` now exposes a positive-duration phase constructor and ordinary
+velocity/acceleration accessors. No new units framework or scalar representation
+has been selected.
+
+Rest extension is an explicit finite-batch semantics: positions before the batch
+equal its initial position, and positions after it equal its final position.
+This does not assert that the separate publication history contains those values.
+There is currently no online `History` adapter or device execution in this module.
+Zero-duration batches receive no support padding. Positive-duration batches receive
+the full declared support even when their coordinates happen to remain stationary.
+
+Two barrier policies are executable alternatives:
+
+| Policy | Shaping domain | Meaning of retained barrier |
+|---|---|---|
+| `ContinuousAnnotations` | Entire finite program, with one leading/trailing support interval | `NominalBoundary`: source annotation at shifted nominal time; may occur during shaped motion |
+| `DrainAtBarriers` | Each barrier-delimited batch independently rest-extended, padded and concatenated | `DrainedBoundary`: planned end of that batch's complete shaped tail |
+
+A drain marker is a planned boundary, not a report that a device has executed it.
+The step adapter preserves the marker kind; it never silently converts a nominal
+annotation into an execution-completion guarantee. The drained policy adds another
+lead/tail interval between positive-duration batches and can change the motion near
+their shared boundary. It is not claimed to reproduce native `wait_moves` timing.
+The pinned upstream `kin_shaper.c` supports the finite shifted-position convolution;
+its `toolhead.py` wait path also involves runtime clock/state behavior outside this
+finite compiler. These observations do not select either proposed policy.
+
+Each output piece carries nonempty weighted contributions: sampling offset,
+Cartesian XYZE weights, and either a source span or the identified batch's exterior
+rest boundary. A placement table maps source time `t` in each batch to
+`outputFrom + leadTime + (t - sourceFrom)`, with explicit source/output bounds and
+lead/tail durations. The print-clock origin supplied to the step adapter refers to
+the beginning of emitted output, not the nominal source start. Signed kernels are
+retained: their overshoot and direction reversals are not clipped.
+
+`ShapedPathLaws` checks 288 lowering/program/kernel/policy combinations, including both
+coefficient and endpoint-knot lowering and composed
+and signed kernels, XYZ motion, extrusion, dwells, reversals and repeated empty
+barriers. Every output interval is compared exactly with independent direct
+convolution at its endpoints and three interior points. Tests also check exact
+piece continuity, elapsed-time coverage, schedule placement, source attribution
+and reconstruction from weighted contribution metadata, CoreXY crossings,
+signed-kernel reverse crossings, and the distinction between moving nominal
+barriers and rest-separated drain boundaries. Crossing certificates remain on the
+proper side of each emitted boundary. Three Z3 obligations check local polynomial
+translation, weighted-sum closure and translated-interval containment. They do not
+prove the implementation's partition construction or whole-program refinement.
+
+Machine-envelope and transformed-limit admission remain required design work;
+endpoint preservation does not imply the shaped intermediate motion is admissible.
+Pressure advance and its potentially higher-degree polynomials, online publication,
+runtime waiting and hardware integration remain separate open boundaries.
 
 ## Remaining review and work
 

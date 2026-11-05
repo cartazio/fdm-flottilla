@@ -4,8 +4,8 @@
 module Candidate.Path
     ( Mode (..), Report (..), Notice (..), Problem (..), lower
     , Track, events, initialPosition, finalPosition, duration, Event (..)
-    , Phase, phaseDuration, startsFrom, endsAtPosition, sample
-    , Channel (..), StepEvent (..), steps
+    , Phase, phase, phaseDuration, phaseVelocity, phaseAcceleration, startsFrom, endsAtPosition, sample
+    , Channel (..), component, StepEvent (..), steps
     ) where
 
 import Candidate.Clock qualified as K
@@ -45,6 +45,15 @@ data Report a = Report [Located Notice] (Either (NonEmpty (Located Problem)) a)
 -- Local polynomial time is a duration, never a host timestamp or MCU tick.
 -- The constructor is private: every phase has positive duration.
 data Phase = Phase !TimeQ !Position !Velocity !AccelerationQ deriving (Eq, Show)
+
+phase :: TimeQ -> Position -> Velocity -> AccelerationQ -> Either Problem Phase
+phase dt p v a | dt > seconds 0 = Right (Phase dt p v a)
+               | otherwise = Left NonPositivePhase
+
+phaseVelocity :: Phase -> Velocity
+phaseVelocity (Phase _ _ v _) = v
+phaseAcceleration :: Phase -> AccelerationQ
+phaseAcceleration (Phase _ _ _ a) = a
 data Event = Travel !Phase | Hold !TimeQ | Barrier !TimeQ deriving (Eq, Show)
 data Track = Track !Position !Position !TimeQ [Located Event] deriving (Eq, Show)
 
@@ -223,6 +232,6 @@ steps transform channel precision grid initial origin track = do
                 | otherwise -> push loc es current dt (millimetresPerSecond 0) (millimetresPerSecondSquared 0)
         Travel (Phase dt _ v a) -> push loc es current dt (project v) (project a)
     push loc es current dt v a = do
-        phase <- S.phase dt v a
-        let (crossings,next) = S.advance precision phase current
+        stepPhase <- S.phase dt v a
+        let (crossings,next) = S.advance precision stepPhase current
         pure (es <> Seq.fromList (Located loc . Cross <$> crossings),next)
