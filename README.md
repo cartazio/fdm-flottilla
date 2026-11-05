@@ -1553,6 +1553,63 @@ initialization and the framing-to-ledger-to-sample path. Retry alarm ownership,
 duplicate-NAK suppression and admission of replay against command deadlines are
 still open. The estimator and sampling APIs remain provisional.
 
+## Replay timing: contiguous and paced alternatives
+
+`Candidate.Replay` plans the ledger's unaccepted suffix without allocating new
+tickets or re-encoding frames. Each entry's caller metadata supplies zero or
+more admissible frame-initiation windows. Multiple windows can represent the
+commands packed into one frame; they must all hold. No windows means no timing
+restriction. These windows must already account for the complete frame's service
+and downstream delay when derived from device-processing deadlines.
+
+Two policies remain explicit alternatives. `Contiguous` emits one sync-prefixed
+byte string. For frame `i`, let `o_i` be the sync byte's service plus the service
+of preceding frames. A permitted frame-start interval `W_i` becomes the burst
+start interval `W_i - o_i`; intersect all such intervals and host availability,
+then choose the earliest point. `Paced` emits the sync byte followed by individual
+original frames, allowing gaps. Each frame starts at the maximum of current link
+availability and all its lower bounds, provided that point respects every upper
+bound. The next frame becomes available when the previous frame finishes.
+
+`Candidate.Dispatch` now supplies translation and intersection with correct
+exclusive-upper-bound handling. `Candidate.Transmission.uart8N1Bytes` computes
+the service for arbitrary cached bytes, including the leading sync byte and an
+empty byte string. Frame service uses the same operation. The replay candidate
+assumes UART 8N1 with a supplied positive bit rate; it does not silently apply
+that serialization model to USB or CAN.
+
+The policies differ materially. A first frame permitted only early and a second
+permitted much later may admit a paced replay but no contiguous burst. Pacing's
+greedy prefix finishes no later than any other feasible prefix under these same
+independent windows and fixed service durations, so failure is decisive within
+that model. The burst policy instead solves one intersection of translated
+windows. Neither claim establishes that the caller's windows are valid. In
+particular, clock/latency windows alone do not prove shared device-buffer
+availability or preserve resource reservations from a previous send plan.
+
+The opaque plan exposes per-frame starts/finishes, original entries, constraints,
+and timestamped byte writes. It returns no plan when no unaccepted frames remain,
+so an empty ledger does not produce a synchronization-only retry. Partial
+acknowledgement causes a fresh plan to use only the remaining original suffix.
+A plan is a snapshot: the eventual event-loop owner must replan from the current
+ledger, current time and still-valid scheduling assumptions before executing it.
+The candidate neither initiates I/O nor flushes/cancels already queued output.
+An OS write's submission time does not by itself establish the proposed channel
+start time.
+
+Tests compare 1,536 policy/case combinations against an independently enumerated
+two-frame schedule oracle. They include multiple constraints, unrestricted frames,
+empty intersections, open endpoints, variable frame sizes, expired windows,
+sync service and partial ACKs. A composed 250 kbaud / 12 MHz example checks actual
+device arrival coordinates: with a 40 microsecond sync byte, 240 microsecond
+frames and 100..300 microseconds of post-frame latency, the burst starts its
+frames at 2.42 ms and 2.66 ms after the chosen origin; pacing starts them at
+0.66 ms and 2.66 ms. Both satisfy the supplied device windows. Three local SMT
+queries check interval translation, intersection and the greedy-prefix step;
+they do not prove Haskell refinement, live transport behavior or resource safety.
+Retry alarms, duplicate-NAK suppression and joint reservation maintenance remain
+open. Both replay policies and their API remain provisional.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

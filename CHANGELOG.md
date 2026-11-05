@@ -4,6 +4,11 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Explore contiguous and paced replay timing from original ledger entries and
+  cached bytes. Add host-window translation/intersection and byte-level UART
+  service; check 1,536 cases, a physical dispatch composition and three interval
+  obligations. Shared resource reservations and live retry ownership remain open.
+
 * Explore duration-valued RTT estimation with measured/tenfold first-sample
   alternatives and separate ticket-correlated sampling. Check 222 native
   arithmetic sequences / 898 observations, preserve zero-sentinel and cumulative

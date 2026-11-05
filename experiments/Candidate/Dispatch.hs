@@ -3,7 +3,7 @@
 module Candidate.Dispatch
     ( Latency, latency, minimumLatency, maximumLatency, Problem (..)
     , Meaning (..), Boundary (..), Window, earliest, latest, upperBoundary, contains
-    , Conflict (..), dispatch, notBefore
+    , Conflict (..), dispatch, notBefore, intersect, shift
     ) where
 
 import Candidate.Clock qualified as C
@@ -77,3 +77,16 @@ dispatch meaning clocks delays target = makeWindow lo hi boundary
 -- Availability of the host (including "now") is a separate lower constraint.
 notBefore :: C.Instant C.Host -> Window device -> Either Conflict (Window device)
 notBefore available (Window lo hi boundary) = makeWindow (max available lo) hi boundary
+
+-- Translation preserves endpoint openness and nonemptiness.
+shift :: Quantity Time Rational -> Window device -> Window device
+shift duration (Window lo hi boundary) = Window (C.after duration lo) (C.after duration hi) boundary
+
+intersect :: Window device -> Window device -> Either Conflict (Window device)
+intersect (Window alo ahi ab) (Window blo bhi bb) = makeWindow (max alo blo) upper boundary
+  where
+    upper = min ahi bhi
+    boundary | ahi < bhi = ab
+             | bhi < ahi = bb
+             | ab == Exclusive || bb == Exclusive = Exclusive
+             | otherwise = Inclusive

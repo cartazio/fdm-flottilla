@@ -1,7 +1,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Conditional ordered link/buffer planning. Author: Carter Schonwald
 module Candidate.Transmission
-    ( Service, service, serviceDuration, BitRate, bitRate, uart8N1Service, Problem (..)
+    ( Service, service, serviceDuration, BitRate, bitRate, uart8N1Service, uart8N1Bytes, Problem (..)
     , Ordering (..), Transfer, transfer, transferJob, transferService, transferDelay
     , State, start, availableAfter, nextSend, slotAvailability
     , Scheduled, scheduledTransfer, sentAt, earliestArrival, latestArrival
@@ -40,8 +40,14 @@ bitRate r | r > 0 = first (const NonPositiveBitRate) (BitRate <$> service (secon
 -- Explicit UART 8N1 model, including frame header, CRC and sync. USB/CAN and
 -- driver queues do not acquire this timing model merely by carrying these bytes.
 uart8N1Service :: BitRate -> W.Frame -> Service
-uart8N1Service (BitRate (Service perBit)) frame = Service (stimes bits perBit)
-  where bits = 10*BS.length (W.encodeFrame frame) -- Every frame has at least five bytes.
+uart8N1Service rate = uart8N1Bytes rate . W.encodeFrame
+
+-- Includes framing padding or a complete replay byte sequence. Empty service
+-- is explicit; stimes itself need not accept zero multipliers.
+uart8N1Bytes :: BitRate -> BS.ByteString -> Service
+uart8N1Bytes (BitRate (Service perBit)) bytes
+    | BS.null bytes = Service mempty
+    | otherwise = Service (stimes (10*toInteger (BS.length bytes)) perBit)
 
 data Ordering = SeparatedArrivals | FIFOChannel deriving (Eq, Show)
 
