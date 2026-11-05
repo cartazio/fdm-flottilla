@@ -14,6 +14,7 @@ import ExtrusionLaws qualified
 import MotionLaws qualified
 import EnvelopeLaws qualified
 import CompileLaws qualified
+import PathLaws qualified
 import MachineLaws qualified
 import PressureLaws qualified
 import ShaperLaws qualified
@@ -44,6 +45,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    PathLaws.run
     LinkLaws.run
     RetryLaws.run
     ReplayLaws.run

@@ -4,6 +4,13 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Connect the finite compiler to exact continuous XYZE phases and actuator
+  crossings. Compare stored-coefficient integration with endpoint/timeline
+  preservation through velocity knots; retain typed numerical changes, dwell
+  events and completion barriers. Share one Cartesian/CoreXY map across units.
+  Keep transformed limits, cross-motion velocities, shaping and pressure
+  advance integration open; neither lowering policy is finalized.
+
 * Integrate framing, ledger, sampling, retry alarms and replay under an opaque
   transport session and newtyped computation. Handle one active write, paced
   queue cancellation/revalidation, retained effects and deadline suspension;

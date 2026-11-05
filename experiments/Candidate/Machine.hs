@@ -2,7 +2,7 @@
 -- Author: Carter Schonwald
 module Candidate.Machine
     ( Axis (..), Transform (..), ToolPosition (..), ActuatorPosition (..)
-    , toActuators, fromActuators, Interval, interval, Machine, machine, transformOf
+    , toActuators, fromActuators, actuatorComponents, Interval, interval, Machine, machine, transformOf
     , Knowledge, unknown, establish, forget, isReferenced
     , Limits (..), Problem (..), admit
     ) where
@@ -20,8 +20,12 @@ newtype ActuatorPosition a = ActuatorPosition (Vector3 (Quantity Length a)) deri
 -- Algebraic maps in distance coordinates, before rotation-distance/step-count
 -- conversion. Numeric admissibility is separate from this scalar-polymorphic map.
 toActuators :: Num a => Transform -> ToolPosition a -> ActuatorPosition a
-toActuators Cartesian (ToolPosition p) = ActuatorPosition p
-toActuators CoreXY (ToolPosition (Vector3 x y z)) = ActuatorPosition (Vector3 (add x y) (difference x y) z)
+toActuators transform (ToolPosition p) = ActuatorPosition (actuatorComponents transform p)
+
+-- The same linear map acts on displacement, velocity and acceleration.
+actuatorComponents :: Num a => Transform -> Vector3 (Quantity d a) -> Vector3 (Quantity d a)
+actuatorComponents Cartesian p = p
+actuatorComponents CoreXY (Vector3 x y z) = Vector3 (add x y) (difference x y) z
 
 fromActuators :: Fractional a => Transform -> ActuatorPosition a -> ToolPosition a
 fromActuators Cartesian (ActuatorPosition p) = ToolPosition p

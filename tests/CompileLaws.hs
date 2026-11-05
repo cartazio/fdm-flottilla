@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Author: Carter Schonwald
-module CompileLaws (run) where
+module CompileLaws (run, settings, program, success) where
 
 import Candidate.Compile qualified as C
 import Candidate.Extrusion qualified as E

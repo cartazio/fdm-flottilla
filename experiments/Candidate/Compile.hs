@@ -5,7 +5,7 @@ module Candidate.Compile
     ( SettingsSpec (..), Settings, SettingsProblem (..), settings
     , Compile, run, position, emit, emitProgram, Compilation (..), Problem (..), Notice (..)
     , Trace, events, finalPosition, duration, Event (..), Scheduled
-    , PrintOffset, offsetTime, startsAt, endsAt, startsFrom, endsAtPosition, profile, samplePosition
+    , PrintOffset, offsetTime, startsAt, endsAt, startsFrom, endsAtPosition, direction, profile, samplePosition
     ) where
 
 import Candidate.Envelope qualified as Envelope

@@ -991,9 +991,10 @@ steps before cancellation. The recording sink does not implement either effect,
 so the table makes no claim about pulses emitted by the complete upstream host.
 Regenerate with `uv run --no-project --with tzdata python tools/steps_reference.py ../upstream/klipper C:/ghcup/ghc/9.14.1/mingw/bin/clang.exe`.
 
-This candidate is not yet connected to the finite compiler's floating timed
-phases, input shaping, or pressure advance. Their continuity, approximation and
-polynomial-degree contracts must be resolved at that boundary; pressure-advance
+`Candidate.Path` now connects the finite compiler's floating timed phases to
+these crossings through the two explicit policies described below. Input shaping
+and pressure advance are not yet connected. Their continuity, approximation and
+polynomial-degree contracts remain open at that boundary; pressure-advance
 smoothing cannot simply be treated as another quadratic phase. The pulse-selection
 and quantization candidates below expose the next boundaries; their integration
 with the complete upstream search/commit policy remains open. The compression
@@ -1743,6 +1744,72 @@ discovery, OS scheduling, physical timing evidence, dynamic clock/window revisio
 joint buffer-reservation maintenance, external cancellation of an active write,
 or the printer's shutdown/restart policy. It is an integrated executable design
 candidate, and remains subject to Carter's approval.
+
+## Floating profiles to continuous paths: two provisional denotations
+
+`Candidate.Path` supplies the missing finite-program bridge from `Compile.Trace`
+to continuous XYZE quadratics and then to `Steps` crossings. It is an exact
+reference boundary, not a decision to use Rational on the production hot path.
+Its private newtyped `Lower` computation retains warnings on failure and returns
+a track only after the dependent lowering succeeds. Source locations survive
+phase expansion and actuator crossing generation.
+
+The input compiler has floating coefficients, separately stored endpoints and
+an accumulated floating timeline. These observations need not describe exactly
+the same polynomial after conversion to exact arithmetic. Two alternatives
+make the choice explicit:
+
+* `IntegrateCoefficients` converts the stored finite phase coefficients, durations
+  and cached projection factors to their exact rational encodings. Each phase
+  starts at the preceding integrated endpoint. It never snaps to a source
+  endpoint; typed `EndpointResidual` and `TimelineResidual` notices expose drift.
+* `EndpointKnots` preserves the encoded source endpoints and accumulated schedule
+  by reconstructing velocity-knot phases. It reports changes in duration,
+  velocity and acceleration, with physical units and no epsilon suppression.
+
+For source durations `dt_i`, start-speed knots `v_i`, and the final explicit
+speed knot `v_n`, let `S = sum ((v_i + v_(i+1))/2 * dt_i)` and
+`alpha = (encodedEndTime - encodedStartTime) / sum dt_i`. Both denominators
+must be positive. For each axis let `r = (encodedEnd - encodedStart) / S`.
+The new phase has:
+
+```text
+duration     = alpha * dt_i
+velocity     = r * v_i / alpha
+acceleration = r * (v_(i+1) - v_i) / (dt_i * alpha^2)
+```
+
+Integrating gives displacement `r * (v_i + v_(i+1))/2 * dt_i`; summing gives
+the desired axis displacement. Durations sum to the requested compiled interval.
+Positions are evaluated by the same polynomial at interior points and endpoints;
+there is no endpoint special case. A dwell uses the difference between encoded
+floating schedule boundaries, preserving the compiler's accumulated timeline.
+Completion barriers remain explicit events at the current relative offset.
+
+This transformation does not automatically preserve earlier speed or acceleration
+limits. Nor does separate normalization of adjacent motions establish their
+velocity join. Revalidation/retiming and a joint boundary policy remain open;
+the reports do not claim those obligations are discharged. Coefficient integration
+also inherits any floating velocity disagreement between phase observations.
+
+`steps` takes an explicit print-clock origin, actuator grid and initial cell.
+`Machine.actuatorComponents` supplies the same Cartesian/CoreXY linear map for
+length, speed and acceleration; extrusion remains a separate channel. Holds
+advance time without manufacturing pulses, and barriers survive as `Await`.
+Input shaping, pressure advance, quantization, compression and transmission are
+separate from this adapter. In particular, pressure smoothing can produce higher
+polynomial degrees and cannot silently be passed to the quadratic step solver.
+
+`PathLaws` checks 34 programs in both modes, exact polynomial endpoints,
+continuous position joins, complete elapsed-time accounting, source locations,
+and normalized endpoint/timeline preservation. Its coefficient corpus has maximum
+endpoint residual about `6.0855e-15 mm`; this is a measured numerical distinction,
+not evidence of practical positioning error. Integration cases check Cartesian
+and CoreXY channels, reversal, extrusion, a nonzero initial position, invalid
+initial-cell rejection and an exact half-step endpoint touch. The three Z3 queries
+in `research/proofs/path-knots.smt2` check local integration, final-knot velocity
+and time-scaling identities. They do not prove the Haskell implementation,
+floating-point equivalence, transformed limits or cross-motion joins.
 
 ## Remaining review and work
 
