@@ -3833,10 +3833,12 @@ stopping is not simulated or claimed as tested.
 
 ## Owning a trigger activation
 
-`Runtime.Klipper.Trigger` composes the existing processed-publication owner with
-a monitoring stage. Exactly one of those stages holds the connection; no second
-replay ledger or I/O loop is introduced. Its implementation computation is a
-newtyped state monad. `Run.trigger` supplies the existing transport interpreter.
+`Runtime.Klipper.Trigger.Protocol` owns the lifecycle without owning a connection.
+Its implementation computation is a newtyped state monad. The exclusive
+`Runtime.Klipper.Trigger` adapter composes it with the existing publication owner;
+exactly one adapter stage holds the connection. `Run.trigger` supplies the existing
+transport interpreter. A shared machine service can embed that same lifecycle
+without maintaining a different trigger algorithm.
 
 The protocol has a useful sequence of effects:
 
@@ -3900,9 +3902,57 @@ The remaining host composition must admit setup against the motion start,
 integrate finite or streamed search motion, request completion when the search
 ends without a hit, query stopped positions, reconcile them with kinematics, and
 establish a reference. The lifecycle and its APIs remain provisional candidates.
-The current embedding owns the MCU connection exclusively for the activation.
-Integrating concurrent heater control or other unrelated traffic on that MCU
-requires a shared machine-service composition; this owner is not yet that service.
+The exclusive adapter remains available for finite operations. Shared machine
+services embed the protocol core instead, as described next. A complete machine
+service with heater-control arbitration is still unfinished.
+
+## Separating protocol progress from connection ownership
+
+An activation's state and a connection's obligations have different lifetimes.
+The activation can wait for a switch for seconds while the connection carries
+clock queries, heater commands or other admitted work. Keeping the connection
+inside that activation would prevent the required composition. Conversely,
+copying or rebuilding a connection for each operation would split its sequence,
+replay and callback history. The separation keeps one connection and several
+independently owned protocol states.
+
+The trigger core now emits firmware command batches. These are data for the wire
+boundary, not a language of Haskell implementation effects. `prepare` returns the
+initial batch and its waiting state together; subsequent `offer` calls transfer
+each available batch at most once. Each batch has an opaque ticket carrying the
+trigger-group and MCU type tags. A repeated receipt, or a receipt for an earlier
+batch while a newer one is waiting, fails without advancing the lifecycle.
+The tags prevent cross-type coercions; they do not manufacture fresh activation
+identity. Tickets belong to one prepared state lineage, and the driver must not
+mix independently prepared activations of the same types.
+
+The driver owns the batch after it is offered. To call `processed ticket`, it
+must establish that all issued commands in that batch finished firmware dispatch.
+An arming suffix may instead have been withdrawn before issue, in which case the
+driver retains it and waits for the issued prefix. This is an evidence obligation
+on the driver, not a fact established by possession of the ticket. In the exclusive
+adapter, `Publish.Processed` supplies that evidence after local callbacks settle.
+A shared driver associates the batch with its own `Link.NotificationReady`
+receipts; unrelated receipts or global queue emptiness are insufficient.
+
+Incoming report routing is independent of batch completion. The connection first
+validates monotone host time and consumes the entire wire input. Each relevant
+operation then observes the reports intended for it. In particular, a trigger
+report received while another service is querying the clock still advances the
+trigger protocol. Its cleanup batch can become ready while the query finishes;
+the connection owner arbitrates when that batch is published. Scheduling that
+traffic must respect the watchdog and other services' deadlines. The protocol
+core does not prescribe fairness, priority or physical transmission bounds.
+
+The composition witness uses one established connection and its real framing,
+receipt and callback machinery. It processes trigger setup, runs a clock query
+while the trigger has no outgoing work, delivers a switch-hit report and the
+clock response in one read, and then publishes cleanup. Both operations retain
+their respective observations. It also checks duplicate/stale batch receipts.
+The same core continues to pass the exclusive adapter's cancellation, withdrawal,
+watchdog, deadline and shutdown cases. This verifies the separation needed by a
+shared service; it does not claim an implemented thermal scheduler or a physical
+machine model. The batch interface and the embedding remain provisional.
 
 ## Remaining review and work
 

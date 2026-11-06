@@ -190,7 +190,11 @@ a coordinate reference. `Backend.Klipper.Trigger` now encodes trigger-group
 creation, start, motor-stop attachment, timeout and explicit firing, and decodes
 typed reports. Endstop sampling can target a group. `Runtime.Klipper.Trigger`
 owns one activation through start, attachment, sampling, watchdog renewal and
-cleanup; `Run.trigger` uses the shared I/O runner. The pipe fixture now cancels
+cleanup; `Run.trigger` uses the shared I/O runner. Its `Trigger.Protocol` core
+owns no connection: a machine service can route reports and processed batch
+receipts while interleaving other traffic. A composition test runs a clock query
+during trigger monitoring and routes both responses from the same input read.
+The pipe fixture cancels
 preloaded motion through this library operation. Report clocks do not identify
 the trigger instant, and unsolicited reports are not ordinary query replies.
 Clock/trajectory admission, search completion, position reconciliation and

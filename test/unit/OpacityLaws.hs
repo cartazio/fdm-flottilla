@@ -30,7 +30,7 @@ run = do
         unless (if variant == 0 then exit == ExitSuccess
             else exit /= ExitSuccess && "Couldn't match" `isInfixOf` errors)
             (fail ("query identity role probe " ++ show variant ++ ": " ++ errors))
-    forM_ [0..6 :: Int] $ \variant -> do
+    forM_ [0..10 :: Int] $ \variant -> do
         (exit,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/motion","-isrc/backend","-isrc/runtime",
              "-DPROBE=" ++ show variant,"test/compile-fail/TriggerOwnerIdentityProbe.hs"] ""
@@ -59,6 +59,7 @@ run = do
         , ("Fleetholm.Runtime.Klipper.UART",["failure"])
         , ("Fleetholm.Runtime.Klipper.Query",["failure"])
         , ("Fleetholm.Runtime.Klipper.Trigger",["failure","withdrawn"])
+        , ("Fleetholm.Runtime.Klipper.Trigger.Protocol",["failure","payloads","ticket"])
         , ("Fleetholm.Backend.Klipper.Query",["positionCount","reportedHoming","reportedNextClock","pinHigh"])
         , ("Fleetholm.Backend.Klipper.Endstop",["number"])
         , ("Fleetholm.Backend.Klipper.Trigger",["number","reasonCode","canTrigger","triggerReason","reportedClock"])
