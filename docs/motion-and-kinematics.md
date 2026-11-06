@@ -371,6 +371,98 @@ raw-matrix constructor. No performance conclusion has been drawn for this
 candidate. Global orientation interpolation and inverse-kinematics branch
 selection remain separate obligations.
 
+## What the joints permit at a path sample
+
+Geometry alone does not choose a time law. `Reference.JointLimits` is a
+provisional bridge: at one path sample and a proposed progress rate, it computes
+the progress accelerations consistent with symmetric joint speed and acceleration
+bounds. Linear joints carry length derivatives and linear limits; rotary joints
+carry angle derivatives and angular limits. We never add a millimetre to a radian
+or invent a common Euclidean norm for the six coordinates.
+
+Write \(u=\dot s\), \(a=\ddot s\). For joint \(i\), the chain rule gives
+
+\[
+\dot q_i=q'_i u,\qquad \ddot q_i=q'_i a+q''_i u^2.
+\]
+
+Its speed limit \(V_i\) first requires \(|q'_i u|\le V_i\).
+Its acceleration limit \(A_i\) then requires
+
+\[
+-A_i\le q'_i a+q''_i u^2\le A_i.
+\]
+
+For nonzero \(q'_i\), subtract the curvature term and divide by \(q'_i\).
+Sorting the two resulting endpoints handles both signs of the derivative:
+
+\[
+\ell_i=\min\left\{\frac{-A_i-q''_i u^2}{q'_i},
+                         \frac{ A_i-q''_i u^2}{q'_i}\right\},\qquad
+h_i=\max\left\{\frac{-A_i-q''_i u^2}{q'_i},
+                         \frac{ A_i-q''_i u^2}{q'_i}\right\}.
+\]
+
+Both endpoints have units of inverse seconds squared. If \(q'_i=0\), division
+is inappropriate: the joint either rejects this speed because
+\(|q''_i u^2|>A_i\), or imposes no constraint on \(a\) at this sample. This
+is a physical distinction. At an extremum of a slide's displacement, changing
+the progress acceleration cannot cancel its instantaneous curvature acceleration.
+
+Intersect the remaining intervals. The common lower endpoint is the maximum
+of their lower endpoints; the common upper endpoint is the minimum of their
+upper endpoints. An inverted pair demonstrates incompatibility. The result
+retains the joints responsible for both boundaries, including in the conflict
+diagnostic. If every joint is unconstraining, the result explicitly represents
+an unbounded range rather than substituting a large number. Independent input
+and joint violations accumulate; a nonfinite global rate prevents the query.
+
+This is the kinematic instance of a broader path-restricted constraint method.
+[Modern Robotics, section 9.4][time-scaling] derives acceleration bounds from
+actuator force and torque limits after substituting a path into the dynamics.
+Our candidate implements only the speed/acceleration inequalities above. It
+does not yet implement that dynamics model or solve the minimum-time problem.
+
+### A fixed tip can still require substantial joint motion
+
+Use the earlier 100 mm head, keep its tip at \((200,150,50)\) mm, and prescribe
+\(A=C=0\), \(B(s)=\pi s/2\). The compensating slides are
+
+\[
+X=200+100\sin(\pi s/2),\quad Y=150,\quad Z=50+100\cos(\pi s/2)
+\quad\text{(millimetres)}.
+\]
+
+At \(s=0\), \(X'=50\pi\), \(X''=0\), \(Z'=0\),
+\(Z''=-25\pi^2\), and \(B'=\pi/2\). Assume illustrative limits of
+100 mm/s on the slides; 200 mm/s² on X/Y and 100 mm/s² on Z; and 1 rad/s,
+0.5 rad/s² on each rotary joint. These are test assumptions, not a machine profile.
+
+At \(u=0.5\ \mathrm{s}^{-1}\), B supplies both limiting endpoints:
+\(a\in[-1/\pi,1/\pi]\ \mathrm{s}^{-2}\), approximately
+\([-0.3183,0.3183]\ \mathrm{s}^{-2}\). The earlier time-law sample with
+\(a=0.2\ \mathrm{s}^{-2}\) lies inside. At \(u=0.7\ \mathrm{s}^{-1}\),
+three failures accumulate: X speed, Z curvature acceleration, and B speed.
+In particular, Z exceeds its acceleration bound regardless of the chosen \(a\).
+
+`JointLimitLaws` checks this witness using the explicit derivative kernel. It
+also differentiates the value-only head with both AD methods at five path samples.
+For four rates and five accelerations, it compares interval admission with
+directly differentiating the composition with a quadratic time law: 200 checks
+connecting geometry, differentiation, and constraint evaluation. Another 1,200
+substitution checks cover signed slopes, zero slopes, and curvature in linear
+and rotary units. Compiler probes reject mixing angular limits with a slide or
+supplying length derivatives to a rotary joint.
+
+These are local numerical checks. Sampling does not establish behavior between
+samples; a feasible acceleration at one state does not establish a complete time
+law with feasible endpoints. Travel, jerk, load, and actuator dynamics remain
+outside this query. The implementation uses ordinary `Double` arithmetic, not
+directed interval arithmetic: its computed interval is not a numerical enclosure
+certificate. It rejects nonfinite inputs and unrepresentable intermediate results.
+The mathematics describes the chosen mechanism model, with physical accuracy
+still depending on its parameters and validity.
+
 ## Measuring the derivative interpretation
 
 The `head-kinematics` Cabal benchmark compares the explicit closed formula,
@@ -450,3 +542,4 @@ measured cost. Neither has been selected here.
 [sicm]: https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/9579/sicm_edition_2.zip/chapter001.html
 [ad]: https://github.com/ekmett/ad
 [angular-velocity]: https://modernrobotics.northwestern.edu/nu-gm-book-resource/3-2-2-angular-velocities/
+[time-scaling]: https://modernrobotics.northwestern.edu/nu-gm-book-resource/9-4-time-optimal-time-scaling-part-1-of-3/

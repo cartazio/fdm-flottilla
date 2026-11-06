@@ -111,6 +111,7 @@ library reference
                      Fleetholm.Reference.Frame
                      Fleetholm.Reference.HeadFunction
                      Fleetholm.Reference.HeadKinematics
+                     Fleetholm.Reference.JointLimits
                      Fleetholm.Reference.Lookahead
                      Fleetholm.Reference.PointPath
                      Fleetholm.Reference.PosePath
@@ -192,7 +193,7 @@ test-suite numerics
     type: exitcode-stdio-1.0
     hs-source-dirs: test/numerics test/support
     main-is: Main.hs
-    other-modules: BrakingProbe HeadKinematicsLaws FrameLaws MovingFrameLaws HeadFixture
+    other-modules: BrakingProbe HeadKinematicsLaws FrameLaws MovingFrameLaws JointLimitLaws HeadFixture
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
                    process >=1.6 && <1.7
