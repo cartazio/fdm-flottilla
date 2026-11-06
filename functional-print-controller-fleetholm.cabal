@@ -82,6 +82,7 @@ library backend
                      Fleetholm.Backend.Klipper.Configuration
                      Fleetholm.Backend.Klipper.Identify
                      Fleetholm.Backend.Klipper.StepperCommand
+                     Fleetholm.Backend.Klipper.StepperConfiguration
                      Fleetholm.Backend.Klipper.Wire
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:motion,
@@ -176,7 +177,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration ConfigurationStartup
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
@@ -187,6 +188,7 @@ test-suite integration
                    functional-print-controller-fleetholm:backend,
                    bytestring >=0.12 && <0.13,
                    process >=1.6 && <1.7,
+                   containers >=0.8 && <0.9,
                    filepath >=1.5 && <1.6,
                    text >=2.1 && <2.2,
                    zlib >=0.7.1 && <0.8

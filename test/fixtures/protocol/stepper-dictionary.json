@@ -5,6 +5,7 @@
     "get_config": 2,
     "allocate_oids count=%c": 3,
     "finalize_config crc=%u": 4,
+    "config_stepper oid=%c step_pin=%c dir_pin=%c invert_step=%c step_pulse_ticks=%u": 6,
     "queue_step oid=%c interval=%u count=%hu add=%hi": -32,
     "set_next_step_dir oid=%c dir=%c": 42,
     "reset_step_clock oid=%c clock=%u": 320

@@ -2,7 +2,7 @@
 -- A typed firmware-command language, separate from scheduling policy.
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.StepperCommand
-    ( Tag, tag, Tags, tags, TagProblem (..), ObjectId, objectId
+    ( Tag, tag, Tags, tags, TagProblem (..), ObjectId, objectId, objectIdValue
     , Command (..), encode, decode, Problem (..)
     ) where
 
@@ -37,6 +37,9 @@ newtype ObjectId actuator device = ObjectId Word8 deriving (Eq, Show)
 
 objectId :: Word8 -> ObjectId actuator device
 objectId = ObjectId
+
+objectIdValue :: ObjectId actuator device -> Word8
+objectIdValue (ObjectId value) = value
 
 type role Command nominal nominal
 data Command actuator device

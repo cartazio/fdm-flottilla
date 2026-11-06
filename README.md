@@ -93,11 +93,18 @@ failure. A caller-supplied startup deadline bounds identification even when the
 peer never acknowledges or a driver callback stalls. Its `discover` entry point
 learns an unknown peer sequence using empty command frames, then proceeds through
 identification without replacing the decoder or write owner. Connected tests
-exercise every initial peer sequence, lost probes/replies, a configuration-status
-query, and application traffic. `Backend.Klipper.Configuration` resolves the
-configuration control schemas and retains configured/shutdown state, the stored
-host identity token, and move capacity. Object setup, identity construction and
-attachment policy are still unfinished.
+exercise every initial peer sequence, lost probes/replies, stepper configuration
+with a lost setup acknowledgement, and application traffic.
+`Backend.Klipper.Configuration` resolves the configuration control schemas and
+retains configured/shutdown state, the stored
+host identity token, and move capacity. `Backend.Klipper.StepperConfiguration`
+resolves firmware pin enumerations and encodes stepper setup with explicit
+nominal pulse rounding. Pin identities retain 32 bits, including Linux GPIO
+numbers above 255. The connected test establishes a stepper object on an initially
+unconfigured peer and verifies its status before addressing that object.
+Configuration orchestration currently lives in that test driver; a runtime
+configuration owner, board capability selection, pin ownership, identity
+construction and attachment policy are still unfinished.
 Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 

@@ -2945,15 +2945,59 @@ commands. Another query checks configuration and supplies the move count from
 which reserved slots are deducted. Identity equality therefore does not erase
 the initialization phase or establish current motion state.
 
-The integration path now queries configuration after dictionary discovery in
-all 96 unknown-sequence cases. A separately encoded synthetic peer response
-supplies its configured state, stored token and 64 move slots; the host decodes
-them and preserves query acknowledgement metadata before subsequent application
-traffic. Command/status roundtrips, all truncated prefixes, field-domain failures
-and incompatible full schemas are checked separately. This observes a declared
-peer configuration; it does not claim to create one. Object-definition codecs,
-the configuration transaction, identity construction, restart handling and
-capacity admission remain unfinished.
+The integration path now configures an initially unconfigured peer after
+dictionary discovery in all 96 unknown-sequence cases. It queries status,
+allocates four object slots, defines stepper object three, finalizes with an
+explicit fixture token, and queries again. The peer's status follows its
+executed commands: initially unconfigured with zero capacity, then configured
+with the stored token and a fixture allocation of 64 move slots. Subsequent
+application traffic addresses the object that setup actually established.
+
+The setup ACK is lost after the peer executes the definition. Link replay must
+retain the original sequence: the peer suppresses re-execution, whereas a fresh
+allocation of the same object would fail. The test checks the exact object
+image, execution count, command metadata and released credit. Its peer is an
+independent model of this small control-language subset, using fixed fixture
+tags rather than the host setup decoder. It does not model GPIO timing, heap
+capacity or firmware execution generally. Configuration orchestration remains
+in the test driver; the runtime configuration owner, identity construction,
+restart handling and capacity admission are unfinished.
+
+### Stepper setup: names, wire values and nominal pulse timing
+
+`Backend.Klipper.StepperConfiguration` describes the canonical host forms of
+`config_stepper`: object identity, step/direction pins, rising/falling/both-edge
+selection, and pulse ticks. Its object identity is shared with subsequent
+stepper commands. Construction does not prove pin ownership, driver capability,
+homing or readiness to move.
+
+Firmware pin names are resolved through dictionary enumerations. A range such
+as `PA0: [0,16]` denotes `PA0` through `PA15`; lookup computes the offset without
+expanding the range. Numeric suffix origins and canonical decimal names follow
+the pinned [enumeration expansion](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/msgproto.py).
+Different names may denote the same numeric pin. Conflicting overlapping
+definitions are rejected; this deliberately differs from Python's iteration-order
+overwrite. Host board aliases, reservations and sharing rules are separate work.
+
+The `%c` spelling does **not** make a pin an eight-bit value. The firmware's
+[command decoder](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/command.c#L110)
+preserves 32-bit arguments, and `config_stepper` passes them to GPIO setup.
+In the [Linux pin numbering](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/linux/internal.h#L9),
+`gpiochip1/gpio3` is `1*288+3 = 291`. That concrete regression caught and removed
+an erroneous `Word8` narrowing in the candidate implementation. Similarly,
+the canonical both-edge discriminator is signed `-1` despite its `%c` schema;
+it cannot be represented by a Boolean inversion flag.
+
+Pulse quantization keeps two explicit candidates: truncate nominal ticks, or
+round upward at the supplied nominal frequency. At 12 MHz, 1.4 microseconds is
+16.8 ticks: these produce 16 and 17 respectively. Two microseconds is exactly
+24 nominal ticks under either rule. Truncation follows the pinned host's
+nonnegative conversion rule, without claiming identical floating-point input
+rounding. Upward rounding avoids shortening at that rate; neither variant
+establishes a physical minimum without frequency bounds and GPIO timing
+semantics. Both-edge eligibility and older firmware's zero-width conventions
+remain capability-selection work. The wire AST and both quantizers remain
+provisional candidates for Carter's approval.
 
 ## Remaining review and work
 

@@ -8,7 +8,6 @@ import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.Either (isLeft)
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
-import Fleetholm.Backend.Klipper.Configuration qualified as Configuration
 import Fleetholm.Backend.Klipper.Identify qualified as Codec
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.Wire qualified as Wire
@@ -23,6 +22,7 @@ import Fleetholm.Runtime.RoundTrip qualified as RoundTrip
 import Fleetholm.Runtime.Stream qualified as Stream
 import Fleetholm.Runtime.Transmission qualified as Transmission
 import IdentifyExchange qualified
+import ConfigurationStartup qualified
 
 data Connection
 data Device
@@ -90,7 +90,7 @@ run = do
             (identified,requests) <- exchange compressed expected 1 0 at synchronized
             check "unknown-sequence startup reaches the complete dictionary" (Connection.dictionary identified == Just dictionary)
             application dictionary expected requests identified
-    putStrLn "identify: 96 unknown-sequence startups through discovery, dictionary acquisition, configuration status and application replay passed"
+    putStrLn "identify: 96 unknown-sequence startups through discovery, dictionary acquisition, stepper configuration with lost ACK, and application replay passed"
 
 collect :: Int -> B.ByteString -> Either Identify.Problem Identify.Transfer
 collect size = go 0 Identify.start
@@ -193,17 +193,18 @@ exchange compressed initialSequence dropped count now session = case Connection.
 
 application :: Dictionary.Dictionary -> Int -> Int -> Session -> IO ()
 application dictionary initialSequence requests session = do
-    inspected <- inspectConfiguration dictionary initialSequence requests session
+    firstSequence <- right (Wire.sequenceNumber (fromIntegral ((initialSequence+requests) `mod` 16)))
+    (inspected,peer,now) <- ConfigurationStartup.run dictionary firstSequence (host 100) session
     tags <- right (Dictionary.stepperTags dictionary)
     let command = Command.ResetClock (Clock.wireTick 12000000) :: Command.Command Motor Device
         oid = Command.objectId 3
     body <- right (Wire.payload (Command.encode Wire.NativeBits tags oid command))
-    let (sent,writing) = Connection.run inspected (Connection.send (host 101) body [] "configured-command")
+    let (sent,writing) = Connection.run inspected (Connection.send now body [] "configured-command")
     output <- emitted sent
     (frame,suffix) <- right (Wire.decodeFrame (Link.bytes output))
     check "one application frame in the driver write" (B.null suffix)
     check "application traffic continues the identification sequence"
-        (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (initialSequence+requests+1) `mod` 16)
+        (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (initialSequence+requests+5) `mod` 16)
     (decoded,rest) <- right (Command.decode tags oid (Wire.payloadBytes (Wire.framePayload frame)))
     check "discovered command schema reaches the same connection" (decoded == command && B.null rest)
     completed <- complete writing output
@@ -214,43 +215,15 @@ application dictionary initialSequence requests session = do
     check "peer receives the same application frame after loss"
         ([value | Stream.Received _ value <- events] == [frame])
     ready <- complete replaying replayed
-    empty <- right (Wire.payload B.empty)
-    let ack = Wire.encodeFrame (Wire.frame (Wire.nextSequence (Wire.frameSequence frame)) empty)
+    (reply,executed) <- right (ConfigurationStartup.receive frame peer)
+    check "application command addresses the stepper established by configuration"
+        (ConfigurationStartup.stepClock 3 executed == Just 12000000)
+    let ack = Wire.encodeFrame reply
         (accepted,settled) = Connection.run ready (Connection.receive (Link.finishes replayed) ack)
     notices <- right accepted
     check "application metadata survives replay and acknowledgement"
         ([value | Connection.LinkNotice (Link.Accepted _ value) <- notices] == ["configured-command"]
             && Connection.inFlight settled == 0 && Connection.dictionary settled == Just dictionary)
-
-inspectConfiguration :: Dictionary.Dictionary -> Int -> Int -> Session -> IO Session
-inspectConfiguration dictionary initialSequence requests session = do
-    tags <- right (Configuration.resolve dictionary)
-    body <- right (Wire.payload (Configuration.encodeCommand tags Configuration.GetConfig))
-    let (sent,writing) = Connection.run session (Connection.send (host 100) body [] "config-query")
-    output <- emitted sent
-    (frame,rest) <- right (Wire.decodeFrame (Link.bytes output))
-    check "configuration query uses its discovered schema on the existing sequence"
-        (Wire.payloadBytes (Wire.framePayload frame) == B.singleton 2 && B.null rest
-            && fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (initialSequence+requests) `mod` 16)
-    completed <- complete writing output
-    -- Independent synthetic peer encoding: tag 5, ready, stored identity,
-    -- not shutdown, 64 move slots. This observes state; it does not configure it.
-    let statusBytes = B.singleton 5 <> B.concat (map (Wire.encodeWord32 Wire.NativeBits) [1,0x12345678,0,64])
-    responseBody <- right (Wire.payload statusBytes)
-    let reply = Wire.encodeFrame (Wire.frame (Wire.nextSequence (Wire.frameSequence frame)) responseBody)
-        at = Clock.after (seconds (1/1000)) (Link.finishes output)
-        (received,inspected) = Connection.run completed (Connection.receive at reply)
-    notices <- right received
-    check "query acknowledgement keeps application identity"
-        ([value | Connection.LinkNotice (Link.Accepted _ value) <- notices] == ["config-query"])
-    response <- case [bytes | Connection.Unparsed bytes <- notices] of
-        [bytes] -> pure bytes
-        _ -> fail "expected exactly one configuration response"
-    (status,suffix) <- right (Configuration.decodeStatus tags response)
-    check "firmware status reaches the host with exact identity and capacity"
-        (status == Configuration.Status True (Configuration.identity 0x12345678) False 64
-            && B.null suffix && Connection.inFlight inspected == 0)
-    pure inspected
 
 data ProbeLoss = NoLoss | LoseProbe | LoseReply deriving (Eq,Show)
 
