@@ -33,6 +33,7 @@ import Connection qualified
 import FirmwareConfiguration qualified
 import StepperConfiguration qualified
 import StepperSignal qualified
+import TMC2209 qualified
 import ConfigurationImage qualified
 
 check :: String -> Bool -> IO ()
@@ -50,6 +51,7 @@ main = do
     FirmwareConfiguration.run
     StepperConfiguration.run
     StepperSignal.run
+    TMC2209.run
     ConfigurationImage.run
     Identify.run
     Connection.run

@@ -79,12 +79,14 @@ library backend
     import: defaults
     hs-source-dirs: src/backend
     exposed-modules: Fleetholm.Backend.Klipper.Dictionary
+                     Fleetholm.Driver.TMC2209
                      Fleetholm.Backend.Klipper.Configuration
                      Fleetholm.Backend.Klipper.Configuration.Image
                      Fleetholm.Backend.Klipper.Identify
                      Fleetholm.Backend.Klipper.StepperCommand
                      Fleetholm.Backend.Klipper.StepperConfiguration
                      Fleetholm.Backend.Klipper.StepperSignal
+                     Fleetholm.Backend.Klipper.TMCUART
                      Fleetholm.Backend.Klipper.Wire
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:motion,
@@ -99,6 +101,7 @@ library runtime
     import: defaults
     hs-source-dirs: src/runtime
     exposed-modules: Fleetholm.Runtime.ClockBounds
+                     Fleetholm.Runtime.Driver.TMC2209
                      Fleetholm.Runtime.Identify
                      Fleetholm.Runtime.Identify.Exchange
                      Fleetholm.Runtime.Klipper.Connection
@@ -181,7 +184,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal ConfigurationStartup ConfigureChecks ConfigurationImage
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 ConfigurationStartup ConfigureChecks ConfigurationImage
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
@@ -195,6 +198,7 @@ test-suite integration
                    containers >=0.8 && <0.9,
                    filepath >=1.5 && <1.6,
                    text >=2.1 && <2.2,
+                   transformers >=0.6 && <0.7,
                    zlib >=0.7.1 && <0.8
 
 test-suite gcode

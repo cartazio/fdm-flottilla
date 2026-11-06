@@ -5,6 +5,7 @@ import Data.Coerce (coerce)
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
+import Fleetholm.Backend.Klipper.TMCUART qualified as UART
 data Primary
 data Secondary
 data Axis
@@ -21,7 +22,11 @@ probe :: Image.Build Primary () -> Image.Build Secondary ()
 probe :: Image.Image Primary () -> Image.Image Secondary ()
 #elif PROBE == 5
 probe :: Configure.Plan Primary -> Configure.Plan Secondary
-#else
+#elif PROBE == 6
 probe :: Signal.Selection Primary -> Signal.Selection Secondary
+#elif PROBE == 7
+probe :: UART.Bus Primary -> UART.Bus Secondary
+#else
+probe :: UART.Tags Primary -> UART.Tags Secondary
 #endif
 probe = coerce

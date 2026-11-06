@@ -123,8 +123,12 @@ The image compiler currently supports stepper objects. Its Klipper signal select
 combines declared driver capability, pin polarity and firmware metadata, and
 retains the required driver mode in each binding. Both-edge selection and nominal
 pulse rounding are separate choices; legacy zero-tick mode sentinels are explicit
-and diagnosed. Driver register programming, board aliases and the other firmware
-object families remain work.
+and diagnosed. `Runtime.Driver.TMC2209` now supplies a newtyped register operation
+over an embedding UART exchange service: update DEDGE, check IFCNT, then verify
+CHOPCONF readback. The Klipper UART adapter supplies bit-packed command payloads
+and validates response framing. Tests connect a compiled signal to this operation
+through a register peer. Live bus allocation, exchange ownership, full driver
+initialization, board aliases and other firmware object families remain work.
 Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 

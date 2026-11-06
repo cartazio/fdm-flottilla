@@ -3189,8 +3189,9 @@ encoding warnings survive the image compiler's validation. The embedding
 driver must program the returned mode before motion. This is a concrete
 unfinished dependency: upstream's
 [TMC connect handler](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/tmc.py#L497)
-sets `dedge` after learning the selection. Fleetholm has not yet implemented
-that register-programming path or an execution-readiness proof.
+sets `dedge` after learning the selection. The register operation below now
+implements that field update over an embedding exchange service; live execution
+ownership and a motion-readiness contract remain unfinished.
 
 Tests exercise 192 combinations of firmware profile, polarity, driver capability
 and nominal duration, plus explicit threshold and malformed-metadata cases.
@@ -3199,6 +3200,74 @@ legacy and fallback cases and checks the driver obligation retained by the
 binding. GHC rejects cross-device coercion of selections and record updates
 through their accessors. These witnesses support the executable candidate;
 they do not finalize its API or establish physical driver behavior.
+
+### Driver register operations and the UART boundary
+
+The TMC2209 candidate separates the chip's datagrams, Klipper's MCU envelope,
+and the Haskell computation that performs an operation. `Driver.TMC2209` lives
+in the backend sublibrary without importing Klipper modules. Its current
+vocabulary is deliberately small: reads of IFCNT/CHOPCONF and ordinary CHOPCONF
+assignment. `Runtime.Driver.TMC2209.Driver transport m` is a newtype over reader
+and error transformers, parameterized by the embedding effect `m`. Its request
+values describe chip transactions, not an AST of Haskell control flow.
+
+The [TMC2209 datasheet, revision 1.09](https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2209_datasheet_rev1.09.pdf)
+specifies the relevant observations: IFCNT increments for accepted writes and
+wraps modulo 256; CHOPCONF bit 29 is DEDGE. UART packets contain a node address,
+register discriminator, optional big-endian data and CRC8. Reply packets address
+the host (`0xff`), so they do not identify the originating node. That last fact
+is why response correlation and exclusive access belong to the exchange owner.
+
+`configureEdges` reads CHOPCONF, changes only bit 29, reads IFCNT, performs the
+assignment, reads IFCNT again and finally checks CHOPCONF against the desired
+word. For observed counters `before` and `after`, the calculation is
+`delta = after - before` in `Word8`. Under exclusive access, delta one observes
+the write; delta zero permits another assignment, up to five total attempts.
+Other deltas fail as inconsistent counter movement. This check is conditional:
+modulo counting cannot establish exclusive access or distinguish every reset
+or interfering-write history. The embedding service must provide ownership.
+Readback supplies an additional, different observation: the actual register word
+at that point equals the desired word. It is not a persistent motion permit or
+evidence that all other driver registers are initialized.
+
+The pinned host's
+[register-write routine](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/tmc_uart.py#L246)
+also uses IFCNT and five write attempts. This candidate deliberately adds
+CHOPCONF readback and stops on counter movement inconsistent with its ownership
+contract. Invalid chip replies permit five read attempts. Transport failures
+stop immediately, preserving the underlying effect history; a lost completion
+after an executed write neither rolls the write back nor yields verification.
+No generic retry facility is exported for OTP or write-to-clear registers.
+
+The callback supplied to `Driver.run` completes an entire UART exchange. It must
+bound its waits, serialize access for the whole operation, and prevent stale
+responses from satisfying later requests. The step source must be quiescent
+while the edge mode changes. These are embedding obligations, not properties
+established by the callback's Haskell type. The current tests instantiate the
+effect with state; a live connection-backed implementation remains work.
+
+`Backend.Klipper.TMCUART` resolves the exact `tmcuart_send` and `tmcuart_response`
+schemas, adds UART start/stop bits, and handles Klipper's length-prefixed buffer
+fields. Four/eight chip bytes become five/ten packed firmware bytes. The adapter
+uses the pinned host's extended sync byte `0xf5`; the chip CRC includes that
+byte. Incoming data must match the expected object and response length, and
+every character's framing is checked before chip header/CRC validation. A
+malformed MCU envelope is an adapter failure; it is not silently converted to
+an empty successful chip reply. As in
+[the firmware implementation](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/tmcuart.c#L190),
+a host-frame acknowledgement and UART completion are separate events.
+
+The integrated test starts with a compiled actuator signal, selects the matching
+chip edge mode, and executes the register operation through actual command and
+response codecs. A bit-list encoder independently checks the UART layout. The
+peer injects a dropped write and IFCNT rollover. Other tests cover every single
+bit corruption of representative chip replies, all UART framing bits, bounded
+read/write failures, wrong register readback, counter interference, and transport
+failure after a side effect. GHC checks bus/schema device roles and accessor
+opacity. The bus object in this witness is explicitly preconfigured; the test
+does not exercise `config_tmcuart`, shared-pin admission, bus/mux arbitration,
+live connection response ownership or physical driver timing. Those remain
+required integration work, along with the rest of the driver's initialization.
 
 ## Remaining review and work
 
