@@ -13,16 +13,18 @@ import Fleetholm.Backend.Klipper.Wire qualified as Wire
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Identify qualified as Identify
+import Fleetholm.Runtime.Identify.Exchange qualified as Exchange
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Runtime.RoundTrip qualified as RoundTrip
 import Fleetholm.Runtime.Stream qualified as Stream
 import Fleetholm.Runtime.Transmission qualified as Transmission
+import IdentifyExchange qualified
 
 data Connection
 data Device
-type Session = Link.Session Connection Device Codec.Request
+type Session = Link.Session Connection Device Exchange.Attempt
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -31,6 +33,7 @@ right = either (fail . show) pure
 
 run :: IO ()
 run = do
+    IdentifyExchange.run
     forM_ [0,96,16384,maxBound] $ \offset -> do
         let request = Codec.Request offset 40
             response = Codec.Response offset (B.pack [0,255,128,1])
@@ -69,13 +72,15 @@ run = do
     baud <- right (Transmission.bitRate 250000)
     timing <- right (RoundTrip.config RoundTrip.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
     let session = Link.start capacity initialSequence baud timing (host 0) :: Session
-    (collected,settled,requests) <- exchange compressed 0 (host 0) session Identify.start
-    check "identify response stream hands off the exact dictionary" (Identify.result collected == Just dictionary)
-    check "completed collector has no further request" (Identify.request collected == Nothing)
-    check "transfer crosses a sequence wrap and settles frame ownership"
-        (requests == (B.length compressed + 39) `div` 40 + 2 && null (Link.pending settled))
-    check "terminal collector rejects further data" (isLeft (Identify.receive (Codec.Response 0 "late") collected))
-    putStrLn "identify: bootstrap codecs and collection through link replay, ACK-only retry, sequence wrap and dictionary resolution passed"
+    forM_ [1,5] $ \dropped -> do
+        (collected,settled,requests) <- exchange compressed dropped 0 (host 0) session Exchange.start
+        check "identify response stream hands off the exact dictionary" (Exchange.result collected == Just dictionary)
+        check "completed exchange has no request or wake"
+            (Exchange.request (host 100) collected == Right Nothing && Exchange.nextWake collected == Nothing)
+        check "transfer crosses a sequence wrap and settles frame ownership"
+            (requests == (B.length compressed + 39) `div` 40 + 1 + dropped && null (Link.pending settled))
+        check "terminal collector rejects further data" (isLeft (Exchange.receive (Codec.Response 0 "late") collected))
+    putStrLn "identify: bootstrap codecs and collection through link replay, runtime response retries, sequence wrap and dictionary resolution passed"
 
 collect :: Int -> B.ByteString -> Either Identify.Problem Identify.Transfer
 collect size = go 0 Identify.start
@@ -100,17 +105,20 @@ complete session output = do
     _ <- right result
     pure next
 
--- Established transport fixture. Physical opening/synchronization and the
--- response-timeout policy are outside this loop; retry delay is explicit here.
-exchange :: B.ByteString -> Int -> Clock.Instant Clock.Host -> Session -> Identify.Transfer
-    -> IO (Identify.Transfer,Session,Int)
-exchange compressed count now session transfer = case Identify.request transfer of
+-- Established transport fixture. Link owns frame replay, Exchange owns fresh
+-- requests after ACK-only responses. The fixture merely services their wakes.
+exchange :: B.ByteString -> Int -> Int -> Clock.Instant Clock.Host -> Session -> Exchange.Exchange
+    -> IO (Exchange.Exchange,Session,Int)
+exchange compressed dropped count now session transfer = do
+  offered <- right (Exchange.request now transfer)
+  case offered of
     Nothing -> pure (transfer,session,count)
-    Just request -> do
-        check "identify fixture makes bounded progress" (count < (B.length compressed + 39) `div` 40 + 2)
+    Just (token,request) -> do
+        check "identify fixture makes bounded progress" (count < (B.length compressed + 39) `div` 40 + 1 + dropped)
         body <- right (Wire.payload (Codec.encodeRequest request))
-        let (sent,writing) = Link.run session (Link.send now body [] request)
+        let (sent,writing) = Link.run session (Link.send now body [] token)
         original <- emitted sent
+        submitted <- right (Exchange.submitted now token transfer)
         completed <- complete writing original
         (ready,output) <- if count == 0 then case Link.nextWake completed of
             Just (Link.RetryWake wake _) -> do
@@ -118,7 +126,8 @@ exchange compressed count now session transfer = case Identify.request transfer 
                 let (retried,replaying) = Link.run completed (Link.service wake Replay.Contiguous)
                 replayed <- emitted retried
                 finished <- complete replaying replayed
-                check "frame replay does not change the collector request" (Identify.request transfer == Just request)
+                check "frame replay cannot issue an application retry"
+                    (Exchange.request wake submitted == Right Nothing && Exchange.nextWake submitted == Nothing)
                 pure (finished,replayed)
             _ -> fail "lost request has no link retry obligation"
           else pure (completed,original)
@@ -136,7 +145,8 @@ exchange compressed count now session transfer = case Identify.request transfer 
             reply = Codec.Response offset (B.take (fromIntegral requested) (B.drop (fromIntegral offset) compressed))
             sequence' = Wire.nextSequence (Wire.frameSequence frame)
             at = Clock.after (seconds (1/1000)) (Link.finishes output)
-        responseBytes <- if count == 1 then pure B.empty else right (Codec.encodeResponse reply)
+        let loseResponse = count > 0 && count <= dropped
+        responseBytes <- if loseResponse then pure B.empty else right (Codec.encodeResponse reply)
         responseBody <- right (Wire.payload responseBytes)
         let responseFrame = Wire.encodeFrame (Wire.frame sequence' responseBody)
             (headResult,partial) = Link.run ready (Link.receive at (B.take 2 responseFrame))
@@ -144,14 +154,19 @@ exchange compressed count now session transfer = case Identify.request transfer 
         check "split response frame does not publish a partial response" (null headNotices)
         let (received,acknowledged) = Link.run partial (Link.receive at (B.drop 2 responseFrame))
         notices <- right received
-        next <- foldM accept transfer [payload | Link.Response payload <- notices]
-        if count == 1 then do
-            check "ACK without response releases link credit but does not advance identify"
-                (null (Link.pending acknowledged) && next == transfer && Identify.request next == Just request)
-            exchange compressed (count+1) (Clock.after (seconds (1/100)) at) acknowledged next
-          else exchange compressed (count+1) at acknowledged next
+        let accepted = foldl (\state acceptedToken -> Exchange.acknowledge at acceptedToken state)
+                submitted [acceptedToken | Link.Accepted _ acceptedToken <- notices]
+        -- Observe the whole receive batch before asking for another request:
+        -- even the final attempt may carry both its ACK and useful response.
+        next <- foldM accept accepted [payload | Link.Response payload <- notices]
+        if loseResponse then do
+            check "ACK without response releases link credit without an immediate application retry"
+                (null (Link.pending acknowledged) && Exchange.request at next == Right Nothing)
+            wake <- maybe (fail "ACK-only response has no application wake") pure (Exchange.nextWake next)
+            exchange compressed dropped (count+1) wake acknowledged next
+          else exchange compressed dropped (count+1) at acknowledged next
   where
     accept state payload = do
         (response,rest) <- right (Codec.decodeResponse (Wire.payloadBytes payload))
         check "one complete identify response in fixture payload" (B.null rest)
-        right (Identify.receive response state)
+        right (Exchange.receive response state)

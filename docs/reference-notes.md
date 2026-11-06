@@ -2755,16 +2755,45 @@ without embedding its delay/backoff policy in byte collection. The candidate
 collector has no timer or transport effects; it does not silently enqueue work
 when its current request is inspected.
 
+`Runtime.Identify.Exchange` supplies that application retry policy around the
+collector. Its selected schedule follows the pinned response waiter: an initial
+attempt and five fresh retries, with waits of 10, 20, 40, 80 and 160 milliseconds
+after acknowledgements without useful responses. The sixth unanswered ACK
+permits immediate exhaustion. This is a per-chunk policy; the whole connection's
+startup deadline remains a separate, unfinished responsibility.
+
+An offered request does not consume an attempt. The serial owner carries its
+opaque attempt identifier as link metadata and commits submission only when
+`Link.send` emits the original frame. Sending and recording submission belong
+to one owner turn, without intervening input processing. A blocked send leaves
+the offer available. Unacknowledged frames have no application response timer:
+the link owns their replay. Only an ACK for the current attempt arms its response
+deadline; duplicate and stale ACKs cannot move it. Response progress invalidates
+both the old deadline and any offered but unsubmitted retry, and resets the
+budget for the next offset. A late response from an earlier attempt remains
+useful when its offset matches: the firmware wire message has no attempt token.
+
+The owner processes an entire receive batch before inspecting the next request.
+This matters when the final permitted attempt delivers its ACK and response in
+one frame: inspecting exhaustion between those observations would reject a
+successful exchange. `nextWake` is a scheduling hint; waking the owner causes it
+to inspect current state, rather than authorizing a captured request to run.
+The component takes monotone host timestamps from that owner and performs no I/O.
+
 The integration harness begins with an established link and a synthetic peer.
-It loses the first request frame, exercises link replay, then drops a response
-while delivering its ACK. After an explicit fixture delay, a fresh request
-continues the same offset. Frame sequence numbers cross their wrap, fragmented
-responses pass through the stream decoder, and the completed dictionary matches
-the original uncompressed fixture. Separate checks cover every chunk size from
-one through forty, short-chunk progress, duplicates, out-of-order offsets,
-terminal behavior and binary response data. Physical opening/synchronization,
-connection lifetime ownership and the application timeout/backoff controller
-remain unfinished. These codecs and collector APIs are provisional.
+It loses the first request frame, exercises link replay, then loses one or five
+responses while delivering their ACKs. It services the exchange's deadlines;
+no fixture delay chooses when to retry. The five-loss case succeeds on the sixth
+attempt. Frame sequence numbers cross their wrap, fragmented responses pass
+through the stream decoder, and the completed dictionary matches the original
+uncompressed fixture. Separate checks cover retry exhaustion, stale ACKs and
+offers, every chunk size from one through forty, short-chunk progress, duplicate
+and out-of-order offsets, terminal behavior and binary response data. A
+regression witness caught and now checks invalidation of an unsubmitted retry
+offer when a delayed response advances the offset. Physical opening and
+synchronization, connection lifetime ownership, and a production owner composing
+these operations remain unfinished. These codecs, collector and exchange APIs
+are provisional.
 
 ## Remaining review and work
 

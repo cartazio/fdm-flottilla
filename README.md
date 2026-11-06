@@ -81,10 +81,12 @@ their full schemas and exposes numeric `CLOCK_FREQ` as a typed nominal tick rate
 An integration fixture uses different command IDs and a 12 MHz rate to encode
 and reconstruct compiled motion. `Runtime.Identify` collects matching-offset
 responses using the bootstrap codecs, then hands the complete stream to that
-reader. Integration tests connect it to the link with request loss and an
-acknowledged request whose response is lost. Physical connection setup and the
-application response-timeout policy remain unfinished; the CLI still uses its
-synthetic device.
+reader. `Runtime.Identify.Exchange` adds acknowledgement-relative response
+deadlines and a bounded fresh-request retry schedule, separately from link
+retransmission. Integration tests connect both layers with request loss and up
+to five lost responses whose requests were acknowledged. Physical connection
+setup and connection lifetime ownership remain unfinished; the CLI still uses
+its synthetic device. These APIs remain provisional.
 
 ## Code organization
 
