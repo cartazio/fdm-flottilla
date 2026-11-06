@@ -1,7 +1,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Exact half-step crossing reference. Author: Carter Schonwald
 module Fleetholm.Motion.Steps
-    ( Pitch, pitch, stepDistance, Grid, grid
+    ( Pitch, pitch, stepDistance, Grid, grid, gridPosition
     , StepIndex, stepIndex, stepCount, Direction (..)
     , Precision, precision, Phase, phase, Problem (..)
     , Cursor, start, index, position, time, commandedPosition
@@ -85,6 +85,9 @@ time (Cursor _ _ t _) = t
 commandedPosition :: Cursor dimension actuator -> Coordinate dimension
 commandedPosition (Cursor g n _ _) = gridPosition g n
 
+-- The commanded center of an indexed cell, in this grid's coordinate system.
+-- This also interprets reconciled stopped indices without manufacturing a
+-- trajectory cursor. It does not establish a physical reference or measurement.
 gridPosition :: Grid dimension actuator -> StepIndex actuator -> Coordinate dimension
 gridPosition (Grid (Pitch p) origin) (StepIndex n) = add origin (scale (fromInteger n) p)
 

@@ -93,7 +93,7 @@ right = either (fail . show) pure
 run :: IO ()
 run = do
     TriggerTimerChecks.run
-    finished <- timeout 45000000 $ do
+    finished <- timeout 55000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
             observed <- withPeer "identify" $ do
@@ -170,7 +170,8 @@ run = do
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
             forM_ ["search","search-readback-shutdown","search-contact","search-contact-confirmation","search-contact-unreported","search-renew","search-timeout",
-                    "search-multi-contact","search-multi-readback-shutdown","probe-query-shutdown","probe-invalid-evidence"] $ \mode -> withPeer mode $ do
+                    "search-multi-contact","search-multi-readback-shutdown","probe-query-shutdown","probe-invalid-evidence",
+                    "probe-offset-grid"] $ \mode -> withPeer mode $ do
                 connection <- pendingIdentificationWithMetadata
                 now <- Port.now
                 discovered <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous)
@@ -300,7 +301,11 @@ searchMotion mode dictionary identified = do
                | mode == "search-contact-confirmation" = "G1 X1 F300\n"
                | otherwise = "G1 X1 F60\n"
     (profile,lowering,program) <- BufferedMotion.preparePlan source tracked setupBy settled
-    output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) program))
+    spacing <- liftIO (right (Steps.pitch (millimetres (1/100))))
+    let shifted = mode == "probe-offset-grid"
+        grid = if shifted then Steps.grid spacing (millimetres (1/5)) else Sim.grid profile
+        initial = Steps.stepIndex (if shifted then -20 else 0)
+    output <- liftIO (right (Host.channel lowering Path.MotorA grid initial program))
     (before,observed) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId binding)) settled
     expected <- liftIO (right (Position.expect binding output before))
     (trackedSecond,ready) <- case secondBinding hardware of
@@ -340,12 +345,13 @@ searchMotion mode dictionary identified = do
                 cutoff = Tracking.pastTick tracked (Preload.endTick batch)
             reconciled <- liftIO (right (Position.reconcile expected counters))
             liftIO (check "reconciliation retains the readback bracket and commanded step index"
-                (Steps.stepCount (QueryOwner.reading reconciled) == toInteger count
+                (Steps.stepCount (QueryOwner.reading reconciled) == Steps.stepCount initial+toInteger count
                     && QueryOwner.issuedAt reconciled == QueryOwner.issuedAt sample
                     && QueryOwner.receivedAt reconciled == QueryOwner.receivedAt sample))
             liftIO (check ("search termination and commanded counter: " ++ mode) (case mode of
                 "search-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-contact-confirmation" -> reason == TriggerCodec.endstopHit && count == 41 && QueryOwner.receivedAt sample < cutoff
+                "probe-offset-grid" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-multi-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-contact-unreported" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.issuedAt sample >= cutoff
                 "search-timeout" -> reason == TriggerCodec.commsTimeout && count > 0 && count < 80 && QueryOwner.receivedAt sample < cutoff
@@ -385,12 +391,15 @@ searchMotion mode dictionary identified = do
                 let firstIndex = Host.scheduledIndexAt output (Contact.firstSampleTick contact)
                     confirmingIndex = Host.scheduledIndexAt output (Contact.confirmationTick contact)
                 liftIO (check "compiled historical indices distinguish the candidate from the final sampled stop"
-                    (Steps.stepCount firstIndex == 40 && confirmingIndex == QueryOwner.reading reconciled))
+                    (Steps.stepCount firstIndex == Steps.stepCount initial+40 && confirmingIndex == QueryOwner.reading reconciled))
                 when (mode == "search-contact-confirmation") $ liftIO $ do
                     check "confirmation travel is retained rather than assigned to the first contact sample"
                         (Steps.stepCount confirmingIndex-Steps.stepCount firstIndex == 1)
                     putStrLn "probe timing: first sample at index 40, confirming sample and stopped readback at 41 (12.5 micrometres of commanded travel)"
-            when (mode == "search-contact") (retractMotion hardware (QueryOwner.reading reconciled) released)
+            when (mode == "search-contact" || shifted) $ do
+                when shifted $ liftIO (check "the shifted grid maps a stopped counter to its commanded coordinate"
+                    (Steps.gridPosition grid (QueryOwner.reading reconciled) == millimetres (2/5)))
+                retractMotion hardware grid (QueryOwner.reading reconciled) (if shifted then 25 else 20) released
         ("search-readback-shutdown",Probe.MotionRetained (Search.ReadbackRetained report _ 1
             (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner))) ->
             liftIO (check "failed readback retains the established stop report and the actual failed query owner"
@@ -425,47 +434,49 @@ searchMotion mode dictionary identified = do
         _ -> liftIO (fail (show result))
 
 -- Resume through the existing host API on the SAME configured connection.
--- This fixture's Cartesian grid is known to be zero-origin, 80 steps/mm.
--- The starting coordinate is commanded bookkeeping, not a physical reference.
-retractMotion :: Configured device -> Steps.StepIndex BufferedMotion.Motor
+-- The caller supplies its coordinate map. The expected reverse count is an
+-- independent fixture assertion, not used to compile the requested displacement.
+-- Starting coordinates remain commanded bookkeeping, not a physical reference.
+retractMotion :: Configured device -> Steps.Grid Length BufferedMotion.Motor -> Steps.StepIndex BufferedMotion.Motor -> Int32
     -> Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
-retractMotion hardware initial connection = do
+retractMotion hardware grid initial expectedReverse connection = do
     (pressed,observed) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) connection
     liftIO (check "a new operation does not erase the pressed switch"
         (not (QueryCodec.pinHigh (QueryOwner.reading pressed))))
-    (report,raw,after,retracted) <- moveFromIndex hardware initial
+    (report,raw,after,retracted) <- moveFromIndex hardware grid initial
         (millimetres (-0.25)) (millimetresPerSecond 1) TriggerRuntime.NoEndstop observed
     liftIO (check "post-stop clock reset preserves the counter and retraction starts from the reconciled index"
         (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime
-            && QueryOwner.reading raw == 20
-            && Steps.stepCount (QueryOwner.reading after) == Steps.stepCount initial-20))
+            && QueryOwner.reading raw == 40-expectedReverse
+            && Steps.stepCount (QueryOwner.reading after) == Steps.stepCount initial-toInteger expectedReverse))
     (released,ready) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) retracted
     liftIO (check "retraction releases the same switch before a second approach"
         (QueryCodec.pinHigh (QueryOwner.reading released)
             && QueryOwner.issuedAt released >= QueryOwner.receivedAt after))
     samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
-    (secondReport,secondRaw,secondIndex,reprobed) <- moveFromIndex hardware (QueryOwner.reading after)
+    (secondReport,secondRaw,secondIndex,reprobed) <- moveFromIndex hardware grid (QueryOwner.reading after)
         (millimetres 0.5) (millimetresPerSecond 0.5)
         (TriggerRuntime.OnEndstop (switchInput hardware) samples) ready
     (pressedAgain,_) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) reprobed
     liftIO (check "slower reprobe stops at the persistent switch threshold, not a per-batch pulse ordinal"
         (TriggerCodec.triggerReason secondReport == TriggerCodec.endstopHit
-            && QueryOwner.reading secondRaw == 40 && Steps.stepCount (QueryOwner.reading secondIndex) == 40
+            && QueryOwner.reading secondRaw == 40 && QueryOwner.reading secondIndex == initial
             && not (QueryCodec.pinHigh (QueryOwner.reading pressedAgain))))
 
-moveFromIndex :: Configured device -> Steps.StepIndex BufferedMotion.Motor -> Quantity Length Double -> Quantity Speed Double
+moveFromIndex :: Configured device -> Steps.Grid Length BufferedMotion.Motor -> Steps.StepIndex BufferedMotion.Motor
+    -> Quantity Length Double -> Quantity Speed Double
     -> TriggerRuntime.Detection LimitSwitch device
     -> Connection.Session link device (Either Configure.Attempt ())
     -> Port.Transport link (TriggerCodec.Report MotionStop device,QueryOwner.Sample Int32,
         QueryOwner.Sample (Steps.StepIndex BufferedMotion.Motor),Connection.Session link device (Either Configure.Attempt ()))
-moveFromIndex hardware initial displacement speed detection connection = do
+moveFromIndex hardware grid initial displacement speed detection connection = do
     (settled,tracked) <- queryClock connection
     now <- Port.now
     let setupBy = C.after (seconds 2) now
         options = Search.Options setupBy (C.after (seconds 5) now) Replay.Contiguous
         binding = motorBinding hardware
-        x = scale (fromInteger (Steps.stepCount initial)) (millimetres (1/80))
         location = Span (Source "probe-cycle" 1) 1 1
+    x <- liftIO (maybe (fail "unrepresentable commanded start") pure (approximate (Steps.gridPosition grid initial)))
     start <- liftIO (maybe (fail "invalid fixture start") pure (IR.position (IR.XYZE (inMillimetres x) 0 0 0)))
     target <- liftIO (maybe (fail "invalid fixture target") pure (IR.position (IR.XYZE (inMillimetres (add x displacement)) 0 0 0)))
     feed <- liftIO (maybe (fail "invalid fixture feed") pure (IR.feedRate (inMillimetresPerSecond speed)))
@@ -473,7 +484,7 @@ moveFromIndex hardware initial displacement speed detection connection = do
     let Host.Report _ compiled = Host.fromIR (Sim.planner profile) Path.EndpointKnots start
             (IR.Program [Located location (IR.Move (IR.Motion target feed))])
     program <- liftIO (right compiled)
-    output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) initial program))
+    output <- liftIO (right (Host.channel lowering Path.MotorA grid initial program))
     (before,ready) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId binding)) settled
     expected <- liftIO (right (Position.expect binding output before))
     batch <- liftIO (right (Preload.assemble (freeMoves hardware) (Preload.channel binding output :| [])))
@@ -494,7 +505,7 @@ timedPeer :: String -> Bool
 timedPeer mode = contactPeer mode || mode `elem` ["search-renew","search-timeout"]
 contactPeer :: String -> Bool
 contactPeer mode = multiPeer mode || mode `elem` ["search-contact","search-contact-confirmation","search-contact-unreported",
-    "probe-query-shutdown","probe-invalid-evidence"]
+    "probe-query-shutdown","probe-invalid-evidence","probe-offset-grid"]
 multiPeer :: String -> Bool
 multiPeer mode = mode `elem` ["search-multi-contact","search-multi-readback-shutdown"]
 data Configured device = Configured

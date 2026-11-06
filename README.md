@@ -224,6 +224,11 @@ reprobes to 40. `Trigger.Detection` separates `NoEndstop` from `OnEndstop input 
 both retain watchdog protection and motor stop cleanup. The scripted switch uses
 the persistent counter, so a reset or a new batch cannot manufacture release.
 This establishes command/protocol continuity, not homing accuracy.
+Continuation now uses `Steps.gridPosition` with the caller's grid instead of a
+fixed steps/mm conversion. A second connected case uses 100 steps/mm, origin
+0.2 mm and initial index -20: raw counter 40 maps to index 20 and commanded
+coordinate 0.4 mm. Retraction reaches counter 15/index -5 at 0.15 mm, and reprobe
+returns to counter 40/index 20. The grid is supplied, not calibrated by this test.
 `Host.Klipper.Contact` interprets a successful endstop cycle's retained
 `next_clock` using its sampling parameters and explicit clock bounds. It separates
 the first qualifying sample's scheduled tick from the confirming sample's tick,

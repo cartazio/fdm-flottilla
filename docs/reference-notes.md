@@ -4500,6 +4500,40 @@ prevent sensor/device coercion and replacement of the paired readback. The API
 remains provisional; successful acquisition still leaves homing policy, reference
 assignment and kinematic reconciliation to be designed and implemented.
 
+## Continuing from the caller's step grid
+
+Counter reconciliation yields an index; compiling another motion needs a
+coordinate. `Steps.gridPosition` exposes the existing map `x(n) = origin + n*pitch`
+used by the step generator. It preserves both the actuator identity and the
+coordinate dimension. The operation returns a commanded cell center, not the
+continuous trajectory's position within that cell or a physical measurement.
+An angular grid likewise denotes an unwrapped joint coordinate.
+
+The connected continuation previously duplicated this map as `n/80`, assuming
+zero origin. It now receives the caller's grid and uses the same grid to lower
+the subsequent motion. Conversion to the current planner's `Double` coordinates
+uses the existing checked `approximate` operation. It does not change the grid,
+the counter/index correspondence, or reference knowledge.
+
+A second connected case uses a 0.01 mm pitch and 0.2 mm origin. Its initial index
+is -20 although the initial firmware counter is zero. The scripted input still
+triggers at raw count 40; the fixture's expected values are:
+
+| Stage | Raw counter | Grid index | Commanded cell center |
+|---|---:|---:|---:|
+| Before approach | 0 | -20 | 0 mm |
+| First stop | 40 | 20 | 0.4 mm |
+| After 0.25 mm retraction | 15 | -5 | 0.15 mm |
+| Second stop | 40 | 20 | 0.4 mm |
+
+The retraction assertion expects 25 reverse steps independently of compilation.
+The same persistent switch must release and trigger again. Reusing `n/80` would
+start the next path at 0.25 mm while index 20's cell is centered on 0.4 mm, so it
+cannot satisfy the step compiler's initial-cell contract. The case checks removal
+of that fixed-grid assumption; the original zero-origin, 80 steps/mm case remains
+valid. An exact rational grid does not establish physical calibration. Kinematic reconstruction still
+has to map the resulting joint coordinates through the selected machine model.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
