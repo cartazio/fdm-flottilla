@@ -1,12 +1,15 @@
 -- Provisional I/O runners for the existing serial protocol owners.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Run
-    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, query, publish, trigger ) where
+    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, query, publish, trigger, acquire ) where
 
 import Control.Exception (IOException)
+import Control.Monad (foldM)
 import Data.ByteString (ByteString)
 import Data.Maybe (catMaybes)
 import Fleetholm.Backend.Klipper.Dictionary (Dictionary)
+import Fleetholm.Backend.Klipper.ADC qualified as ADCCodec
+import Fleetholm.Runtime.Klipper.ADC qualified as ADC
 import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Query qualified as Query
@@ -120,9 +123,33 @@ data Owner link state fault notice value = Owner
     , complete :: C.Instant C.Host -> Link.WriteId link -> Link.Completion -> state -> (Either fault (),state)
     }
 
+-- An exclusive acquisition scope, not a second connection writer. A sample
+-- callback can request an orderly stop; returning from a failed/expired scope
+-- does not assert that firmware sampling stopped. Callbacks must be bounded.
+acquire :: Options -> (Connection.Notice link a -> Port.Transport link ())
+    -> (ADCCodec.Report sensor device -> Port.Transport link ADC.Flow)
+    -> ADC.Session link sensor device a
+    -> Port.Transport link (Outcome (ADC.Session link sensor device a) (ADC.Problem link) ())
+acquire options notify sample = driveWith owner options observe
+  where
+    owner = Owner
+        { inspect = \state -> maybe (Right (ADC.result state)) Left (ADC.failure state)
+        , wake = ADC.nextWake
+        , service = \at mode state -> ADC.run state (ADC.service at mode)
+        , receive = \at bytes state -> ADC.run state (ADC.receive at bytes)
+        , complete = \at token outcome state -> ADC.run state (ADC.complete at token outcome) }
+    observe (ADC.ConnectionNotice notice) state = notify notice >> pure state
+    observe (ADC.Sample report) state = do
+        flow <- sample report
+        pure (case flow of ADC.Continue -> state; ADC.StopSampling -> snd (ADC.run state ADC.requestStop))
+
 drive :: Owner link state fault notice value -> Options -> (notice -> Port.Transport link ())
     -> state -> Port.Transport link (Outcome state fault value)
-drive owner options notify = loop
+drive owner options notify = driveWith owner options (\notice state -> notify notice >> pure state)
+
+driveWith :: Owner link state fault notice value -> Options
+    -> (notice -> state -> Port.Transport link state) -> state -> Port.Transport link (Outcome state fault value)
+driveWith owner options notify = loop
   where
     loop state = do
         at <- Port.now
@@ -148,7 +175,7 @@ drive owner options notify = loop
         case event of
             Port.Input bytes -> case receive owner at bytes state of
                 (Left problem,next) -> pure (Stopped (Protocol problem) next)
-                (Right notices,next) -> mapM_ notify notices >> loop next
+                (Right notices,next) -> foldM (flip notify) next notices >>= loop
             Port.Submitted token -> case complete owner at token Link.Submitted state of
                 (Left problem,next) -> pure (Stopped (Protocol problem) next)
                 (Right (),next) -> loop next

@@ -23,7 +23,7 @@ algorithm, and a running service are different deliverables.
 | Persistent planning | Finite compiler, lookahead selector, feasibility reconciliation, paths, shaping, pressure advance, typed steps and compression | Incremental compiler ownership, committed boundary conditions, transformed history across input batches, bounded backpressure and runtime parameter changes | Chunking input alone does not change motion; earlier output cannot be revised; sustained jobs use bounded retained work under an explicit admission policy |
 | Continuous device execution | Connection/replay/clock owners, outbox, finite publication and resource-accounting candidates | Continuous refill composed with planning and other device activity; execution completion, idle/restart and cancellation policy for a job | A job larger than MCU capacity runs continuously on one connection; barriers and failures preserve the distinction between accepted, dispatched and executed work |
 | Homing/probing | Bounded monitored moves, trigger stops, counter readback, contact evidence and tested retract/continuation compositions | Full approach/retract/re-approach procedures, reference assignment/invalidation, G-code binding, mesh and gantry-calibration workflows | A procedure produces a reference tied to its observations and machine geometry, and subsequent admitted motion uses it; failed/partial procedures retain what actually happened |
-| Thermal and auxiliary services | Configured sampled heater state composes PID/relay control, smoothing, authorization and output refresh; resolved heater selections and wait predicates; PWM and periodic ADC codecs/object declarations; beta thermistor conversion; encoded sensor report through heater regulation to PWM tested together | Live sensor acquisition and configuration/presets, other sensor curves, IO ownership and fault shutdown, heater verification, script-worker temperature waits/cancellation, shared move-slot and deadline admission for PWM, live extrusion permission, fans | Temperature commands affect a running service; waits and faults have defined outcomes; motion admission reads current permission rather than a synthetic constant |
+| Thermal and auxiliary services | Configured sampled heater state composes PID/relay control, smoothing, authorization and output refresh; resolved heater selections and wait predicates; PWM and periodic ADC codecs/object declarations; beta thermistor conversion; encoded sensor report through heater regulation to PWM tested together; exclusive periodic acquisition over the handle transport with an ordered disable barrier | Sensor configuration/presets, other sensor curves, shared thermal/motion IO ownership and fault shutdown, heater verification, script-worker temperature waits/cancellation, shared move-slot and deadline admission for PWM, live extrusion permission, fans | Temperature commands affect a running service; waits and faults have defined outcomes; motion admission reads current permission rather than a synthetic constant |
 | General machine planning | Linear/rotary joint-path admission and lowering; executable pose/head/derivative experiments | Common task-space program, frame/tool handling, kinematic branch selection, coordinated timing under joint constraints, spindle/tool/cycle semantics | A six-axis machine-tool program compiles through machine geometry into coordinated joint commands, including a case with a stationary tip and moving joints |
 | Multi-MCU and host lifecycle | Device-indexed clocks/connections and local shutdown/configuration handling | Cross-device timeline and stop coordination, subsystem arbitration, job/session restart/recovery and connection loss policy | Mixed-device execution and a one-device failure produce specified whole-job outcomes without inventing completion or reference knowledge |
 
@@ -48,6 +48,8 @@ Source anchors:
   [heater configuration](../src/host/Fleetholm/Host/Configuration/Heater.hs),
   [PWM command encoding](../src/backend/Fleetholm/Backend/Klipper/PWM.hs),
   [periodic ADC protocol](../src/backend/Fleetholm/Backend/Klipper/ADC.hs),
+  [periodic acquisition owner](../src/runtime/Fleetholm/Runtime/Klipper/ADC.hs),
+  [subprocess acquisition checks](../test/integration/Acquisition.hs),
   [beta thermistor conversion](../src/runtime/Fleetholm/Runtime/Thermal/Thermistor.hs),
   [encoded sensor-to-heater integration](../test/integration/ADC.hs),
   [firmware object construction](../src/backend/Fleetholm/Backend/Klipper/Configuration/Image.hs),
@@ -64,8 +66,20 @@ and the legacy schema retained by its host. Reports retain raw integer sums and
 the next-period device clock. Epoch resolution is supplied by the caller;
 reconstructed sample starts are nominal, because batched firmware reports have
 no per-sample timestamps or loss counter. Object construction leaves acquisition
-disabled, and attachment disables the previous acquisition. Routing, stale-report
-handling and starting the configured schedule still require the live owner.
+disabled, and attachment disables the previous acquisition. The provisional
+acquisition owner starts a configured schedule on an exclusively owned connection,
+delivers reports without retaining their history, and preserves other connection
+notices. Its precondition is a disabled input with previous reports drained;
+the protocol cannot prove a new acquisition generation from a receipt ACK.
+
+An orderly stop sends disable followed by an uptime query in the same command
+payload. Completion requires that query's response and settlement of the write;
+a receipt alone is insufficient. The subprocess checks exercise periodic reports,
+malformed input, timeout, resumed cleanup and a fresh query after release. A failed
+or expired runner retains state and does not claim to have disabled sampling.
+The owner is an exclusive acquisition scope, not the shared runtime for simultaneous
+motion, heaters and commands. That composition and thermal fault handling remain
+unfinished. The peer is a protocol fixture, not executed MCU firmware or a plant.
 
 The thermistor model uses a resistance at a reference temperature, beta in kelvin,
 and explicit pullup/inline resistances. It rejects rail or nonphysical conversions

@@ -9,6 +9,7 @@ import Fleetholm.Backend.Klipper.TMCUART qualified as UART
 import Fleetholm.Backend.Klipper.Pin qualified as Pin
 import Fleetholm.Backend.Klipper.PWM qualified as PWM
 import Fleetholm.Backend.Klipper.ADC qualified as ADC
+import Fleetholm.Runtime.Klipper.ADC qualified as Acquisition
 data Primary
 data Secondary
 data Axis
@@ -59,7 +60,13 @@ probe :: ADC.Report Axis Primary -> ADC.Report OtherAxis Primary
 probe :: ADC.Report Axis Primary -> ADC.Report Axis Secondary
 #elif PROBE == 22
 probe :: ADC.Observation Axis Primary -> ADC.Observation OtherAxis Primary
-#else
+#elif PROBE == 23
 probe :: ADC.Observation Axis Primary -> ADC.Observation Axis Secondary
+#elif PROBE == 24
+probe :: Acquisition.Session () Axis Primary () -> Acquisition.Session () OtherAxis Primary ()
+#elif PROBE == 25
+probe :: Acquisition.Session () Axis Primary () -> Acquisition.Session () Axis Secondary ()
+#else
+probe :: Acquisition.Session Primary Axis () () -> Acquisition.Session Secondary Axis () ()
 #endif
 probe = coerce

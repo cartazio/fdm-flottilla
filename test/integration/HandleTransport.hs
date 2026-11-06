@@ -11,6 +11,7 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.State.Strict qualified as State
 import ConfigurationStartup qualified as ConfigurationPeer
+import Acquisition qualified
 import ClockQuery qualified
 import PositionQuery qualified
 import PositionReconciliation qualified
@@ -100,6 +101,7 @@ right = either (fail . show) pure
 run :: IO ()
 run = do
     TriggerTimerChecks.run
+    mapM_ (\mode -> withPeer mode (Acquisition.run mode)) ["adc","adc-timeout","adc-malformed"]
     finished <- timeout 60000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
@@ -774,6 +776,7 @@ peerMain :: String -> IO ()
 peerMain mode = do
     mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) [stdin,stdout]
     case mode of
+        _ | mode `elem` ["adc","adc-timeout","adc-malformed"] -> Acquisition.peerMain mode
         _ | mode `elem` ["identify","shutdown-on-clock","search","search-readback-shutdown"] || timedPeer mode -> do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             peer mode (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout

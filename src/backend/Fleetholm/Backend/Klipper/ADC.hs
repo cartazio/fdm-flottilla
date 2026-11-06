@@ -4,7 +4,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.ADC
     ( Format (..), Parameters, parameters, Input, input, number
-    , Spec (..), Sampling, sampling, sampleTicks, reportTicks, fullScale
+    , Spec (..), Sampling, sampling, inputOf, sampleTicks, reportTicks, fullScale
     , encodeSetup, encodeStart, encodeDisable
     , Report, decode, nextClock, Observation, observations, nominalStart, rawSum, ratio
     , Problem (..)
@@ -40,6 +40,8 @@ data Spec = Spec
     , sumBounds :: !(Word16,Word16), rangeCheckCount :: !Word8 } deriving (Eq,Show)
 type role Sampling nominal nominal
 data Sampling sensor device = Sampling !(Input sensor device) !Spec !Word32 !Word32 !Word32 deriving (Eq,Show)
+inputOf :: Sampling sensor device -> Input sensor device
+inputOf (Sampling target _ _ _ _) = target
 sampleTicks, reportTicks, fullScale :: Sampling sensor device -> Word32
 sampleTicks (Sampling _ _ ticks _ _) = ticks
 reportTicks (Sampling _ _ _ ticks _) = ticks

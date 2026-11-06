@@ -1,6 +1,8 @@
 {
   "version": "fleetholm-adc-test-fixture",
   "commands": {
+    "identify offset=%u count=%c": 1,
+    "get_uptime": 12,
     "get_config": 2,
     "allocate_oids count=%c": 3,
     "finalize_config crc=%u": 4,
@@ -11,6 +13,10 @@
     "queue_pwm_out oid=%c clock=%u value=%hu": 54
   },
   "responses": {
+    "identify_response offset=%u data=%.*s": 0,
+    "uptime high=%u clock=%u": 13,
+    "shutdown clock=%u static_string_id=%hu": 18,
+    "is_shutdown static_string_id=%hu": 19,
     "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5,
     "analog_in_state oid=%c next_clock=%u value=%hu": 63,
     "analog_in_state oid=%c next_clock=%u values=%*s": 64

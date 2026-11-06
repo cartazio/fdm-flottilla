@@ -14,7 +14,7 @@ run = do
         (exit,_,errors) <- probe name field
         unless (exit /= ExitSuccess && "does not export record field" `isInfixOf` errors
                 && field `isInfixOf` errors) (fail ("record-update boundary: " ++ name ++ "." ++ field ++ "\n" ++ errors))
-    forM_ [0..23 :: Int] $ \variant -> do
+    forM_ [0..26 :: Int] $ \variant -> do
         (exit,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/motion","-isrc/backend","-isrc/runtime",
              "-DPROBE=" ++ show variant,"test/compile-fail/ConfigurationIdentityProbe.hs"] ""
@@ -58,6 +58,7 @@ run = do
         , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
         , ("Fleetholm.Runtime.Klipper.UART",["failure"])
         , ("Fleetholm.Runtime.Klipper.Query",["failure"])
+        , ("Fleetholm.Runtime.Klipper.ADC",["failure","connectionState"])
         , ("Fleetholm.Runtime.Klipper.Trigger",["failure","withdrawn","startTick","initialExpiry"])
         , ("Fleetholm.Runtime.Klipper.Trigger.Protocol",["failure","payloads","ticket","startTick","initialExpiry"])
         , ("Fleetholm.Backend.Klipper.Query",["positionCount","reportedHoming","reportedNextClock","pinHigh"])
