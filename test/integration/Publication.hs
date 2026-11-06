@@ -23,6 +23,7 @@ import Fleetholm.Runtime.ClockBounds qualified as ClockBounds
 import Fleetholm.Runtime.Delivery qualified as Delivery
 import Fleetholm.Runtime.Dispatch qualified as Dispatch
 import Fleetholm.Runtime.Link qualified as Link
+import Fleetholm.Runtime.Outbox qualified as Outbox
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Runtime.RoundTrip qualified as RoundTrip
@@ -132,21 +133,23 @@ run = do
         initial = Link.start capacity sequence0 baud config (host 0) :: Session
         chunks [] = []
         chunks (x:xs) = (x :| take 1 xs) : chunks (drop 1 xs)
-        send (session,peer,now) (index,body) = do
+        prepare (index,body) = do
             -- Service includes frame overhead. The fixture assumes exact clocks
             -- and no extra processing delay; these are simulation assumptions.
             let service = Transmission.uart8N1Service baud (W.frame sequence0 body)
                 duration = Transmission.serviceDuration service
             delay <- right (Dispatch.latency duration duration)
             window <- right (Dispatch.dispatch Dispatch.ContinuousCoordinate clocks delay deadline)
-            let (result,writing) = Link.run session (Link.send now body [window] index)
+            pure (body,window,index)
+        send (session,outbox,peer,now) index = do
+            let ((result,remaining),writing) = Link.run session (Outbox.publish now outbox)
             output <- emitted result
             nextPeer <- if index == lossIndex then pure peer else deliver (Sim.tags profile) (Link.bytes output) peer
             next <- complete writing output
-            pure (next,nextPeer,Link.finishes output)
-        batch (session,peer,now,accepted) items = do
-            (sent,seen,finished) <- foldM send (session,peer,now) items
-            (ready,received,end) <- if fst (NE.head items) == lossIndex then do
+            pure (next,remaining,nextPeer,Link.finishes output)
+        batch (session,outbox,peer,now,accepted) items = do
+            (sent,remaining,seen,finished) <- foldM send (session,outbox,peer,now) items
+            (ready,received,end) <- if NE.head items == lossIndex then do
                 -- Lose a queued-motion frame, then lose the replay's ACK.
                 -- A second replay reaches a peer that already accepted both.
                 (retried,once,_) <- replay (Sim.tags profile) sent seen
@@ -161,12 +164,15 @@ run = do
             notices <- right result
             check "batch releases link credit and retry obligation"
                 (null (Link.pending settled) && Link.nextWake settled == Nothing && Link.stopped settled == Nothing)
-            pure (settled,received,at,accepted ++ [i | Link.Accepted _ i <- notices])
-    (_,Peer frontier _ reversed,end,accepted) <- foldM batch
-        (initial,Peer 0 Stream.empty [],host 0,[]) (chunks (zip [0..] bodies))
+            pure (settled,remaining,received,at,accepted ++ [i | Link.Accepted _ i <- notices])
+    prepared <- traverse prepare (zip [0..] bodies)
+    let outbox = foldl' (\queue (body,window,index) -> Outbox.enqueue body [window] index queue) Outbox.empty prepared
+    (_,remaining,Peer frontier _ reversed,end,accepted) <- foldM batch
+        (initial,outbox,Peer 0 Stream.empty [],host 0,[]) (chunks [0..length bodies-1])
     let received = reverse reversed
     check "peer accepts compiled commands exactly once and in publication order"
         (frontier == length commands && received == commands && accepted == [0..length commands-1])
+    check "all compiled frames have transferred out of the outbox" (Outbox.pending remaining == [])
     check "preload completes before the declared deadline" (end < host (1/2))
     forM_ lanes $ \(Lane oid _ expected) -> do
         actual <- Firmware.execute [command | (target,command) <- received, target == oid]

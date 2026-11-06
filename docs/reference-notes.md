@@ -2185,7 +2185,8 @@ Per-frame send windows subtract encoded frame service from the declared arrival
 window. These assumptions make a finite preload experiment; they do not supply
 an online replenishment policy or characterize a physical connection.
 
-The runtime permits two unacknowledged frames and 128 outstanding bytes. The
+Prepared frames enter `Runtime.Outbox` before publication. The runtime permits
+two unacknowledged frames and 128 outstanding bytes. The
 32-command trace crosses the four-bit wire sequence wrap. A frame in a batch
 containing queued motion is dropped; its successor reaches the peer out of
 sequence. Timeout replay supplies the missing commands. Its acknowledgement
@@ -2206,6 +2207,44 @@ The next publication boundary must accommodate finite-buffer refill, timing
 uncertainty, source barriers and ownership of initialized steppers. This witness
 does not promote its preload policy into that general API. The existing runtime
 contracts and the shared host lowering remain provisional.
+
+## Outbox and issued-frame ownership
+
+`Runtime.Outbox` retains prepared frames in FIFO order. Each item carries its
+wire payload, host-send constraints and caller metadata. `enqueue` appends;
+`pending` observes only unissued metadata. Frame packing, machine-buffer
+admission and selection of publication order remain upstream responsibilities.
+
+The candidate publication operation uses the existing implementation monad:
+
+```haskell
+publish :: Instant Host -> Outbox device a
+        -> Link.Control link device a
+             (Either (Link.Problem link) (Link.Decision link), Outbox device a)
+```
+
+It attempts only the head item. `Link.send` returning `Emit` transfers that item
+to the link's issued-frame ledger and returns the remaining outbox. A future
+send window, an active driver write, exhausted frame credit, recovery requirement
+or any other rejection retains the original queue. An expired head is not silently
+discarded or overtaken. Link state retains its usual semantics, including time
+observations on rejected attempts; the caller threads both resulting values.
+
+This gives a simple partition of publication work: the outbox contains unissued
+items, while the link owns issued entries and retransmission. A failed driver
+write does not put its item back into the outbox. Retry and completion operations
+continue through `Link.Control`; replay consumes no new outbox item. An empty
+outbox therefore establishes neither peer acceptance nor physical execution.
+An empty publication attempt is an inert `NoOutput`, not a service operation for
+outstanding link work.
+
+The compiled-motion integration witness uses this boundary for all 32 frames.
+Focused laws check FIFO transfer, no consumption while a write is active, frame
+credit remaining occupied after write completion, release by acknowledgement,
+deferred and expired head windows, and retention while partial-write recovery
+owns both active and queued replay parts. The public API remains a candidate;
+the outbox does not select retry priority, bound producer memory, or implement
+online device-buffer refill.
 
 ## Remaining review and work
 
