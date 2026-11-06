@@ -7,6 +7,7 @@ import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Klipper.Preload qualified as Preload
 import Fleetholm.Host.Klipper.Search qualified as Search
 import Fleetholm.Host.Klipper.Position qualified as Position
+import Fleetholm.Host.Klipper.Contact qualified as Contact
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics (Length)
 
@@ -14,6 +15,8 @@ data MotorA
 data MotorB
 data DeviceA
 data DeviceB
+data SensorA
+data SensorB
 
 #if PROBE == 0
 identity :: Preload.Batch DeviceA -> Preload.Batch DeviceA
@@ -48,4 +51,13 @@ wrongExpectedDevice = coerce
 #elif PROBE == 10
 wrongExpectedMotor :: Position.Expected MotorA DeviceA -> Position.Expected MotorB DeviceA
 wrongExpectedMotor = coerce
+#elif PROBE == 11
+wrongContactSensor :: Contact.Contact SensorA DeviceA -> Contact.Contact SensorB DeviceA
+wrongContactSensor = coerce
+#elif PROBE == 12
+wrongContactDevice :: Contact.Contact SensorA DeviceA -> Contact.Contact SensorA DeviceB
+wrongContactDevice = coerce
+#elif PROBE == 13
+forgedContact :: Contact.Contact SensorA DeviceA -> Contact.Contact SensorA DeviceA
+forgedContact contact = contact { Contact.firstSampleTick = C.tick 0 }
 #endif

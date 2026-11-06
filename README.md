@@ -224,6 +224,12 @@ reprobes to 40. `Trigger.Detection` separates `NoEndstop` from `OnEndstop input 
 both retain watchdog protection and motor stop cleanup. The scripted switch uses
 the persistent counter, so a reset or a new batch cannot manufacture release.
 This establishes command/protocol continuity, not homing accuracy.
+`Host.Klipper.Contact` interprets a successful endstop cycle's retained
+`next_clock` using its sampling parameters and explicit clock bounds. It separates
+the first qualifying sample's scheduled tick from the confirming sample's tick,
+rejects ambiguous epochs, and does not substitute the report-delivery clock.
+Connected tests recover this evidence after cleanup, including delayed discovery
+of the stop. These coordinates do not measure mechanical contact or interrupt latency.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

@@ -27,6 +27,7 @@ import UARTExchange qualified as UARTPeer
 import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (isLeft)
+import Data.Foldable (toList)
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Int (Int32)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -51,9 +52,11 @@ import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Steps qualified as Steps
+import Fleetholm.Motion.Compression qualified as Compression
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Host.Klipper.Position qualified as Position
+import Fleetholm.Host.Klipper.Contact qualified as Contact
 import Fleetholm.IR qualified as IR
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Query qualified as QueryOwner
@@ -353,7 +356,23 @@ searchMotion mode dictionary identified = do
                 reconciledOther <- liftIO (right (Position.reconcile expectedOther counters))
                 liftIO (check "reversed direction readback reconciles to the positive geometric index"
                     (Steps.stepCount (QueryOwner.reading reconciledOther) == 20))
-            when (mode == "search-contact") (retractMotion hardware (QueryOwner.reading reconciled) released)
+            contactRead <- if reason /= TriggerCodec.endstopHit then pure released else do
+                (endstopRead,next) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) released
+                latest <- liftIO (right (Tracking.predict tracked (QueryOwner.receivedAt endstopRead)))
+                window <- liftIO (right (C.tickRange (TriggerRuntime.startTick schedule) (C.floorTick (Observation.upper latest))))
+                contact <- liftIO (right (Contact.locate window samples report (QueryOwner.reading endstopRead)))
+                let ticks = concat [toList (Compression.expand (Compression.anchor chunk) (Compression.command chunk))
+                                  | Host.Run chunk <- Host.events output]
+                    start = C.tickCount (TriggerRuntime.startTick schedule)
+                    rest = toInteger (EndstopCodec.restTicks samples)
+                threshold <- liftIO (case drop 39 ticks of tick:_ -> pure (C.tickCount tick); _ -> fail "missing contact pulse")
+                let first = start + ((threshold-start+rest-1) `div` rest)*rest
+                liftIO (check "post-cleanup query retains the successful sampling candidate independently of report delivery"
+                    (not (QueryCodec.reportedHoming (QueryOwner.reading endstopRead))
+                        && Contact.firstSampleTick contact == C.tick first
+                        && Contact.confirmationTick contact == C.tick (first+EndstopCodec.confirmationTicks samples)))
+                pure next
+            when (mode == "search-contact") (retractMotion hardware (QueryOwner.reading reconciled) contactRead)
         ("search-readback-shutdown",Search.ReadbackRetained report _ 1
             (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) ->
             liftIO (check "failed readback retains the established stop report and the actual failed query owner"
@@ -705,7 +724,8 @@ peer mode compressed input output = do
                     at <- FixtureClock.sample
                     position <- BufferedMotion.positionAt at (motionFor 1 motion)
                     observed <- case response of
-                        [23,oid,homing,clock,_] -> pure [23,oid,homing,clock,if switchHigh position then 1 else 0]
+                        [23,oid,_,_,_] -> pure [23,oid,if Timers.homing timers then 1 else 0,
+                            C.wireValue (Timers.nextClock timers),if switchHigh position then 1 else 0]
                         _ -> fail "invalid fixture endstop query response"
                     payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits) observed)))
                     pure (payload,(expected,changed,registers,motion),False,False)

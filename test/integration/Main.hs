@@ -42,6 +42,7 @@ import ReservationReceipt qualified
 import Preload qualified
 import Trigger qualified
 import TriggerAdmission qualified
+import Contact qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -72,6 +73,7 @@ integration = do
     Preload.run
     Trigger.run
     TriggerAdmission.run
+    Contact.run
     Identify.run
     Connection.run
     HandleTransport.run

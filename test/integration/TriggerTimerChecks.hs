@@ -20,6 +20,13 @@ run = forM_ [0,4294967250,8589934592] $ \epoch -> do
         (early,waiting) = T.advance (const False) (at 119) armed
         (hit,stopped) = T.advance (const False) (at 120) waiting
     check "contact needs all three samples" (null (stops early) && stops hit == [(at 120,3,1)])
+    check "nextwake retains the successful candidate plus rest, not the last sample or report clock"
+        (T.nextClock stopped == C.lowWord (at 200) && T.homing stopped)
+    let disabled = T.command (at 121) [21,2,0,0,0,0,0,0,0] stopped
+        rearmed = T.command (at 122) [21,2,low 500,10,3,100,0,3,1] disabled
+    check "disable clears the flag while retaining nextwake; rearm is not a new candidate"
+        (not (T.homing disabled) && T.nextClock disabled == C.lowWord (at 200)
+            && T.homing rearmed && T.nextClock rearmed == C.lowWord (at 200))
     let (later,cleaned) = T.advance (const False) (at 400)
             (T.command (at 121) [27,3,2] stopped)
     check "explicit cleanup cannot refire or replace a sampled stop" (null (stops later) && T.reason cleaned == Just 1)
@@ -28,9 +35,11 @@ run = forM_ [0,4294967250,8589934592] $ \epoch -> do
         (stops lateReport == [(at 120,3,1)]
             && [clock | T.Report 3 False 1 clock <- lateReport] == [at 400])
     let bouncing clock = clock == at 110
-        (bounced,_) = T.advance bouncing (at 220) armed
+        (bounced,afterBounce) = T.advance bouncing (at 220) armed
     check "failed oversample restarts at the candidate's rest deadline"
         (stops bounced == [(at 220,3,1)])
+    check "a later matching candidate replaces the retained nextwake"
+        (T.nextClock afterBounce == C.lowWord (at 300))
     let (expired,_) = T.advance (const True) (at 300) armed
     check "missing renewals stop at the programmed expiry" (stops expired == [(at 300,3,4)])
     let (_,beforeRenewal) = T.advance (const True) (at 250) armed

@@ -4,7 +4,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.Endstop
     ( Input, input, number, SetupTags, resolveSetup, Setup (..), encodeSetup, encodeDisable
-    , Sampling, sampling, SamplingProblem (..), encodeArm ) where
+    , Sampling, sampling, restTicks, confirmationTicks, SamplingProblem (..), encodeArm ) where
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
@@ -48,22 +48,29 @@ encodeDisable (SetupTags _ tag) target = B.concat
 
 type role Sampling nominal
 data Sampling device = Sampling !Word32 !Word8 !Word32 !Bool deriving (Eq,Show)
+
+restTicks :: Sampling device -> Word32
+restTicks (Sampling _ _ rest _) = rest
+-- Scheduled interval from the first qualifying sample to the last. Widen
+-- before multiplication; this is not a bound on actual interrupt latency.
+confirmationTicks :: Sampling device -> Integer
+confirmationTicks (Sampling period count _ _) = toInteger period * (toInteger count-1)
 data SamplingProblem = ZeroSamplePeriod | ZeroSamples | ZeroRestPeriod deriving (Eq,Show)
 -- Raw periods are counts of this device's timer ticks, not seconds. This
 -- constructor prevents disable/zero-period loops; rate calibration, timer
 -- horizon and scheduling feasibility are the host operation's obligations.
 sampling :: Word32 -> Word8 -> Word32 -> Bool -> Either SamplingProblem (Sampling device)
-sampling sampleTicks count restTicks high
+sampling sampleTicks count rest high
     | count == 0 = Left ZeroSamples
     | sampleTicks == 0 && count > 1 = Left ZeroSamplePeriod
-    | restTicks == 0 = Left ZeroRestPeriod
-    | otherwise = Right (Sampling sampleTicks count restTicks high)
+    | rest == 0 = Left ZeroRestPeriod
+    | otherwise = Right (Sampling sampleTicks count rest high)
 
 -- Configure/start the trigger group and attach its motor callbacks before
 -- arming this timer. The group must remain alive through sampling cleanup.
 encodeArm :: SetupTags device -> Input sensor device -> C.WireTick device -> Sampling device
     -> Trigger.Group event device -> Trigger.Reason -> ByteString
-encodeArm (SetupTags _ tag) target at (Sampling sampleTicks count restTicks high) group why = B.concat
+encodeArm (SetupTags _ tag) target at (Sampling sampleTicks count rest high) group why = B.concat
     (W.encodeInt32 W.NativeBits tag : map (W.encodeWord32 W.NativeBits)
-        [fromIntegral (number target),C.wireValue at,sampleTicks,fromIntegral count,restTicks
+        [fromIntegral (number target),C.wireValue at,sampleTicks,fromIntegral count,rest
         ,if high then 1 else 0,fromIntegral (Trigger.number group),fromIntegral (Trigger.reasonCode why)])

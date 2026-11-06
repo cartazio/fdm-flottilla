@@ -4331,6 +4331,64 @@ watchdog-only command sequence and successful preparation against a dictionary
 with no endstop schemas; selecting `OnEndstop` against that dictionary fails.
 This sum and the surrounding APIs remain subject to Carter's design approval.
 
+## Recovering a successful endstop sampling candidate
+
+The stopped motor counter, the first qualifying input sample, the final confirming
+sample, and the report task's timestamp are different observations. A coordinate
+reference must say which one it uses. `Host.Klipper.Contact` supplies the scheduled
+sampling coordinates needed for that discussion; it does not assign a reference.
+
+In the pinned
+[`endstop_event`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/endstop.c#L29),
+a matching candidate stores `nextwake = candidate + rest_time` before oversampling.
+A failed confirmation keeps that value until a later candidate replaces it.
+A successful confirmation leaves it intact, and `command_endstop_home`'s disable
+branch clears the flags without clearing `nextwake`. Thus a post-cleanup query
+can have `homing = 0` while still retaining the successful candidate. The pinned
+[`MCU_endstop.home_wait`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/mcu.py#L392)
+uses precisely this retained field after disabling sampling and checking the
+trigger reason.
+
+Let `r` be the rest interval, `s` the oversampling period, and `n` the positive
+sample count, all in device ticks. Let `[L,U]` bound the scheduled samples for
+this activation in one continuing MCU epoch. For a successful candidate `c`,
+
+```text
+c = nextwake - r (mod 2^32)
+d = (n - 1) * s
+L <= c <= U - d
+confirmation = c + d
+```
+
+This reduces historical recovery to the existing bounded clock-congruence
+resolver. Zero candidates means inconsistent evidence; multiple candidates mean
+an ambiguous epoch. Neither licenses a nearest-counter guess. Subtraction uses
+the wire's modular arithmetic; the confirmation span is calculated in `Integer`
+before restricting the window, avoiding intermediate overflow.
+
+The connected client takes `L` from activation start and `U` from the tracked upper
+clock bound at endstop-query delivery. The query's lower time bound is **not** a
+lower bound on the historical candidate. The result is conditional on exclusive
+cycle ownership: the selected input caused this `ENDSTOP_HIT`, the query follows
+the stop, and no later sampling candidate or MCU reset replaced the evidence.
+An active report, host cancellation, or watchdog timeout does not establish that
+condition, even if `nextwake` contains a plausible older value. The current pin
+level and report clock are not used to infer history.
+
+These are scheduled callback coordinates. Interrupt latency, electrical response,
+mechanical compliance, and the calibration of the switch remain outside this
+calculation. The nominal difference between first and last samples is not an
+uncertainty bound on physical contact or final tool position.
+
+Tests translate the same case across low-word rollover, vary report clocks,
+retain evidence after disable and rearm, replace it after a later matching
+candidate, reject stale evidence with other stop reasons, and reject ambiguous
+epochs or a window too short for confirmation. Connected single/multi-motor cases
+compare the recovered candidate against the independently scheduled fixture
+samples, including delayed discovery through the final stop reply. Compile-fail
+probes protect sensor/device identity and the recovered tick fields. The operation
+and API remain provisional.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

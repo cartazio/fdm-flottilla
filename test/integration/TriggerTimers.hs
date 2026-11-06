@@ -1,6 +1,6 @@
 -- Timer semantics for the pipe fixture's single trigger group and endstop.
 -- Author: Carter Schonwald
-module TriggerTimers (Timers, empty, command, Event (..), advance, nextWake, reason, renewals) where
+module TriggerTimers (Timers, empty, command, Event (..), advance, nextWake, reason, renewals, homing, nextClock) where
 
 import Data.Maybe (catMaybes)
 import Data.List (minimumBy)
@@ -17,12 +17,17 @@ data Endstop device = Endstop
 data Timers device = Timers
     { group :: !Word32, active :: !Bool, stopReason :: !Word32, expiryReason :: !Word32
     , reporting :: !(Maybe (C.Tick device,Word32)), expiry :: !(Maybe (C.Tick device))
-    , endstop :: !(Maybe (Endstop device)), renewals :: !Int } deriving (Eq,Show)
+    , endstop :: !(Maybe (Endstop device)), renewals :: !Int
+    , homingFlag :: !Bool, retainedNext :: !(C.WireTick device) } deriving (Eq,Show)
 data Event device = Stopped !(C.Tick device) !Word32 !Word32
     | Report !Word32 !Bool !Word32 !(C.Tick device) deriving (Eq,Show)
 
 empty :: Timers device
-empty = Timers 0 False 0 0 Nothing Nothing Nothing 0
+empty = Timers 0 False 0 0 Nothing Nothing Nothing 0 False (C.wireTick 0)
+homing :: Timers device -> Bool
+homing = homingFlag
+nextClock :: Timers device -> C.WireTick device
+nextClock = retainedNext
 reason :: Timers device -> Maybe Word32
 reason state = if active state then Nothing else Just (stopReason state)
 
@@ -37,8 +42,8 @@ command now fields state = case fields of
         renewals=renewals state + maybe 0 (const 1) (expiry state)}
     [27,oid,why] | oid == group state -> state {active=False,
         stopReason=if active state then why else stopReason state,reporting=Nothing,expiry=Nothing}
-    [21,_,_,_,0,_,_,_,_] -> state {endstop=Nothing}
-    [21,_,clock,period,count,rest,high,oid,why] -> state {endstop=Just
+    [21,_,_,_,0,_,_,_,_] -> state {endstop=Nothing,homingFlag=False}
+    [21,_,clock,period,count,rest,high,oid,why] -> state {homingFlag=True,endstop=Just
         (Endstop (Seeking (liftClock clock)) period count rest (high /= 0) oid why)}
     _ -> state
   where liftClock = C.nearestRepresentative now . C.wireTick
@@ -76,12 +81,18 @@ advance gpio now = loop [] False
     fire at why state
         | active state = (Just (Stopped at (group state) why),True,state {active=False,stopReason=why})
         | otherwise = (Nothing,False,state)
-    sample at sensor state =
+    sample at sensor prior =
         let (retry,remaining) = case phase sensor of
                 Seeking _ -> (later at (restTicks sensor),sampleCount sensor)
                 Checking _ restart count -> (restart,count)
+            matched = gpio at == pinHigh sensor
+            -- Firmware writes nextwake on a new matching candidate. A failed
+            -- oversample, successful trigger, disable or rearm does not erase it.
+            state = case phase sensor of
+                Seeking _ | matched -> prior {retainedNext=C.lowWord retry}
+                _ -> prior
             keep sampling = (Nothing,False,state {endstop=Just sensor {phase=sampling}})
-        in if gpio at /= pinHigh sensor then keep (Seeking retry)
+        in if not matched then keep (Seeking retry)
            else if remaining == 1 then
                if target sensor == group state then fire at (hitReason sensor) state {endstop=Nothing}
                else (Nothing,False,state {endstop=Nothing})
