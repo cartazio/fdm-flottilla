@@ -19,7 +19,7 @@ import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Replay qualified as Replay
 
-data Sample value = Sample !(C.Instant C.Host) !(C.Instant C.Host) value deriving (Eq,Show)
+data Sample value = Sample !(C.Instant C.Host) !(C.Instant C.Host) value deriving (Eq,Show,Functor)
 issuedAt, receivedAt :: Sample value -> C.Instant C.Host
 issuedAt (Sample at _ _) = at
 receivedAt (Sample _ at _) = at

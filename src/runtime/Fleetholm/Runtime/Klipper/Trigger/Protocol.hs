@@ -3,7 +3,7 @@
 -- Trigger lifecycle independent of connection ownership and I/O arbitration.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Trigger.Protocol
-    ( Motor, motor, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
+    ( Motor, motor, motorNumber, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
     , State, Control, run, prepare, Preparation (..), Failure (..)
     , Batch, payloads, Ticket, ticket, offer, processed, observe, advance, cancel, cancelAt
     , result, failure, nextWake, withdrawRequested ) where
@@ -27,6 +27,8 @@ type role Motor nominal
 newtype Motor device = Motor Word8 deriving (Eq,Show)
 motor :: S.ObjectId actuator device -> Motor device
 motor = Motor . S.objectIdValue
+motorNumber :: Motor device -> Word8
+motorNumber (Motor oid) = oid
 
 type role Schedule nominal
 data Schedule device = Schedule !(C.Tick device) !Word32 !Word32 deriving (Eq,Show)

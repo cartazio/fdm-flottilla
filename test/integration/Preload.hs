@@ -18,6 +18,11 @@ import Fleetholm.Clock qualified as C
 import Fleetholm.Diagnostic
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Klipper.Preload qualified as Preload
+import Fleetholm.Host.Klipper.Search qualified as Search
+import Fleetholm.Backend.Klipper.Endstop qualified as Endstop
+import Fleetholm.Backend.Klipper.Trigger qualified as TriggerCodec
+import Fleetholm.Runtime.Klipper.Trigger qualified as Trigger
+import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Compression qualified as Compression
@@ -128,6 +133,29 @@ run = do
         deadline = C.hostTime (seconds 1)
     _ <- right (Preload.admit now deadline tracked batch)
     let stopAt = Tracking.pastTick tracked (Preload.endTick batch)
+    sampling <- right (Endstop.sampling 10 4 100 False)
+    schedule <- right (Trigger.schedule (Preload.earliestStart batch) 100000 1000000)
+    let motor = Trigger.motor . Image.objectId
+        trigger = Trigger.Plan (TriggerCodec.group 3) (Endstop.input 2)
+            (motor linear :| [motor rotary]) sampling schedule
+        options = Search.Options deadline (C.hostTime (seconds 7)) Replay.Contiguous
+    _ <- right (Search.admit now options tracked batch trigger)
+    _ <- right (Search.admit now options tracked permuted trigger)
+    _ <- right (Search.admit now options tracked stationaryBatch trigger {Trigger.motors=motor linear :| []})
+    check "search rejects a missing rotary stop attachment"
+        (case Search.admit now options tracked batch trigger {Trigger.motors=motor linear :| []} of
+            Left faults -> any (\case Search.MotorMismatch _ _ -> True; _ -> False) faults
+            Right _ -> False)
+    check "search includes stationary channels in attachment checks"
+        (isLeft (Search.admit now options tracked stationaryBatch trigger))
+    late <- right (Trigger.schedule (C.tick 2000001) 100000 1000000)
+    check "search accumulates independent motor, sampling and cleanup-budget errors"
+        (case Search.admit now options {Search.finishBy=stopAt} tracked batch
+                trigger {Trigger.motors=motor linear :| [],Trigger.timing=late} of
+            Left faults -> any (\case Search.MotorMismatch _ _ -> True; _ -> False) faults
+                && any (\case Search.SamplingAfterMotion _ _ -> True; _ -> False) faults
+                && any (\case Search.NoCleanupBudget _ _ -> True; _ -> False) faults
+            Right _ -> False)
     afterSearch <- right (Tracking.predict tracked stopAt)
     check "a search cutoff composes with the retained batch end"
         (C.floorTick (Observation.lower afterSearch) > Preload.endTick batch)
@@ -160,12 +188,12 @@ run = do
     let runs = [chunk | Host.Run chunk <- Host.events linearOutput]
     check "preload resource demand counts run allocations, not pulses"
         (sum (map (Compression.pulseCount . Compression.command) runs) == 20)
-    forM_ [0..6 :: Int] $ \variant -> do
+    forM_ [0..8 :: Int] $ \variant -> do
         (status,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024",
              "-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-isrc/host",
              "-DPROBE=" ++ show variant,"test/compile-fail/PreloadIdentityProbe.hs"] ""
         check ("preload identity probe " ++ show variant ++ ": " ++ errors)
             (if variant == 0 then status == ExitSuccess else status /= ExitSuccess
-                && (if variant <= 4 then "Couldn't match" else "does not export record field") `isInfixOf` errors)
+                && (if variant <= 4 || variant == 7 then "Couldn't match" else "does not export record field") `isInfixOf` errors)
     putStrLn "preload: heterogeneous channels, retained dwell/end bounds, shared move admission, barriers, duplicate objects, strict clock placement and timer horizon passed"

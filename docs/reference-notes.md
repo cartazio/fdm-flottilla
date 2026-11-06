@@ -4052,12 +4052,11 @@ search end. Our clock-bound request avoids requiring another report solely to
 wake the host, but depends on the explicit rate/epoch assumptions already used
 for admission. No equivalence of request timing is claimed.
 
-The pipe witness now waits idle until a scheduled host cancellation, completes
-cleanup and queries the stopped command counter. Its timers remain in the future;
-it does not yet demonstrate a completed search or a sampled hit. Integrating the
-cutoff with an admitted search trajectory, renewing throughout that trajectory,
-and interpreting all stopped actuator counters remain host-composition work.
-The request API and cutoff policy remain provisional.
+The cancellation pipe witness waits idle until a scheduled host cancellation,
+completes cleanup and queries the stopped command counter before motion starts.
+The finite-search witness described below additionally executes a short motion
+before the end-derived request. Neither exercises sampled contact or renewal
+during motion. The request API and cutoff policy remain provisional.
 
 ## Retaining a finite program's end through lowering
 
@@ -4095,6 +4094,53 @@ preloading still rejects them; this change does not turn an unresolved wait into
 a finite physical completion time. Search publication, trigger ownership and
 stopped-counter reconciliation remain separate obligations. The representation
 and accessor remain provisional.
+
+## Composing a finite monitored move
+
+`Host.Klipper.Search.run` is an ordinary library computation using the existing
+transport monad and protocol runners. Its input is a compiled finite batch, a
+trigger plan, clock evidence and two deadlines. The shared setup deadline bounds
+both publication and trigger setup. The finish deadline includes cleanup and all
+counter queries. There is no second event loop or language of host effects.
+
+Three cross-stage conditions supplement each component's own admission checks:
+
+- The batch's object list and trigger's motor list agree as sorted lists.
+  This rejects missing, additional and duplicate attachments. Stationary channels
+  belong to the list because publishing them still resets their motor clocks.
+- The first sample is no later than the earliest motion anchor. Both publication
+  and trigger admission place that anchor/sample after the setup deadline.
+- The clock-derived request time beyond the batch end precedes the finish
+  deadline. This leaves a positive budget; it does not prove a latency bound.
+
+Independent timing and identity errors accumulate. Before publication, the
+operation also checks that trigger setup and every position query can be built
+against the identified dictionary and current connection. Those pure checks
+cannot ensure that later I/O succeeds. In particular, after publication has
+started, returning an error cannot undo queued firmware commands. An activation
+failure after publication retains the connection with that queued motion; it
+does not claim an attached stop mechanism or successful cleanup.
+
+After activation, the existing trigger runner requests `PAST_END_TIME` at
+`pastTick tracker (endTick batch)`. Firmware's reported first reason remains the
+result, including contact or communication failure. Only settled trigger cleanup
+permits position queries. Each readback keeps its own request/receipt interval;
+the observations are sequential, not simultaneous encoder measurements. The
+opaque device-indexed counter collection is queried using a typed motor object
+identifier. Values remain signed firmware counters, with no implicit coordinate
+reference or epoch unwrapping. A later query failure retains earlier counter
+observations, the stop report and the actual failing query owner.
+
+The subprocess witness compiles `G1 X1 F60`, transmits the resulting commands
+with lost-ACK replay, reconstructs 80 pulses from the received bytes, stops after
+the retained end and reads counter 80. A second run injects firmware shutdown
+during that readback and checks retention of the stop report and failed owner.
+The fixture withholds periodic reports and uses a lease longer than the motion;
+its independent clock checks that successful readback precedes initial expiry.
+This is a no-contact protocol execution witness, not evidence of mechanical
+accuracy or of timer-driven switch detection. Connected sampled-hit, watchdog
+renewal and multi-motor partial-readback witnesses remain work. The API and
+finite-preloading policy remain provisional pending Carter's review.
 
 ## Remaining review and work
 

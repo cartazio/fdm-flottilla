@@ -54,6 +54,8 @@ import Fleetholm.Runtime.ClockTracking qualified as Tracking
 import Fleetholm.Runtime.Klipper.Run qualified as Run
 import Fleetholm.Runtime.Klipper.Trigger qualified as TriggerRuntime
 import Fleetholm.Host.Klipper.Trigger qualified as TriggerHost
+import Fleetholm.Host.Klipper.Search qualified as Search
+import Fleetholm.Host.Klipper.Preload qualified as Preload
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Outbox qualified as Outbox
 import Fleetholm.Runtime.Reliable qualified as Reliable
@@ -75,7 +77,7 @@ right = either (fail . show) pure
 
 run :: IO ()
 run = do
-    finished <- timeout 10000000 $ do
+    finished <- timeout 20000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
             observed <- withPeer "identify" $ do
@@ -149,6 +151,14 @@ run = do
                         pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
+            forM_ ["search","search-readback-shutdown"] $ \mode -> withPeer mode $ do
+                connection <- pendingIdentificationWithMetadata
+                now <- Port.now
+                discovered <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous)
+                    (const (pure ())) connection
+                case discovered of
+                    Run.Stopped problem _ -> liftIO (fail (show problem))
+                    Run.Completed dictionary identified -> searchMotion mode dictionary identified
             withPeer "shutdown-on-clock" $ do
                 connection <- pendingIdentification
                 at <- Port.now
@@ -256,6 +266,44 @@ run = do
 -- one connection. Only the fixture peer knows how to answer emitted bytes.
 data LimitSwitch
 data MotionStop
+
+searchMotion :: String -> Dictionary.Dictionary
+    -> Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
+searchMotion mode dictionary identified = do
+    (configured,hardware) <- configureDriver dictionary identified
+    (settled,tracked) <- queryClock configured
+    now <- Port.now
+    let setupBy = C.after (seconds 2) now
+        options = Search.Options setupBy (C.after (seconds 7) now) Replay.Contiguous
+        binding = motorBinding hardware
+    batch <- BufferedMotion.prepare "G1 X1 F60\n" binding (freeMoves hardware) tracked setupBy settled
+    samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
+    -- This bounded fixture withholds periodic reports, like a lost report.
+    -- Its lease exceeds this short motion, so no renewal is needed to finish.
+    schedule <- liftIO (right (TriggerRuntime.schedule (Preload.earliestStart batch) 60000000 120000000))
+    let plan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware)
+            (TriggerRuntime.motor (Image.objectId binding) :| []) samples schedule
+    refused <- Search.run options tracked batch plan {TriggerRuntime.motors=
+        TriggerRuntime.motor (Image.objectId binding) :| [TriggerRuntime.motor (Image.objectId binding)]}
+        (const (pure ())) (Right ()) settled
+    liftIO (check "search rejects duplicate stop ownership before changing the connection"
+        (case refused of Search.Rejected _ retained -> retained == settled; _ -> False))
+    result <- Search.run options tracked batch plan (const (pure ())) (Right ()) settled
+    case (mode,result) of
+        ("search",Search.Finished report counters released) -> do
+            sample <- liftIO (maybe (fail "search omitted its motor counter") pure
+                (Search.counter (Image.objectId binding) counters))
+            liftIO (check "complete library search executes 80 pulses, stops and reads the retained counter"
+                (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime && QueryOwner.reading sample == 80
+                    && QueryOwner.issuedAt sample >= Tracking.pastTick tracked (Preload.endTick batch)
+                    && FixtureClock.coordinate (QueryOwner.receivedAt sample)
+                        < C.tickPosition (fromInteger (C.tickCount (TriggerRuntime.initialExpiry schedule)))
+                    && Connection.inFlight released == 0 && not (Connection.writePending released)))
+        ("search-readback-shutdown",Search.ReadbackRetained report _ 1
+            (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) ->
+            liftIO (check "failed readback retains the established stop report and the actual failed query owner"
+                (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime && QueryOwner.release owner == Nothing))
+        _ -> liftIO (fail (show result))
 data Configured device = Configured
     { motorBinding :: Image.Binding BufferedMotion.Motor device
     , switchInput :: EndstopCodec.Input LimitSwitch device
@@ -364,7 +412,9 @@ queryClock connection = do
 
 data Device
 pendingIdentification :: Port.Transport link (Connection.Session link Device ())
-pendingIdentification = do
+pendingIdentification = pendingIdentificationWithMetadata
+pendingIdentificationWithMetadata :: Port.Transport link (Connection.Session link Device a)
+pendingIdentificationWithMetadata = do
     now <- Port.now
     capacity <- liftIO (right (Reliable.limits 1 128))
     sequence' <- liftIO (right (W.sequenceNumber 0))
@@ -400,9 +450,9 @@ peerMain :: String -> IO ()
 peerMain mode = do
     mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) [stdin,stdout]
     case mode of
-        _ | mode `elem` ["identify","shutdown-on-clock"] -> do
+        _ | mode `elem` ["identify","shutdown-on-clock","search","search-readback-shutdown"] -> do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
-            peer (mode == "shutdown-on-clock") (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout
+            peer mode (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout
         "idle" -> forever (threadDelay 1000000)
         "closed" -> hClose stdout >> forever (threadDelay 1000000)
         "eof-on-request" -> B.hGetSome stdin 4096 >> hClose stdout >> forever (threadDelay 1000000)
@@ -413,8 +463,8 @@ peerMain mode = do
             forever (threadDelay 1000000)
         _ -> fail "unknown transport peer mode"
 
-peer :: Bool -> B.ByteString -> Handle -> Handle -> IO ()
-peer shutdownOnClock compressed input output = do
+peer :: String -> B.ByteString -> Handle -> Handle -> IO ()
+peer mode compressed input output = do
     sequence' <- right (W.sequenceNumber 0)
     loop Stream.empty (sequence',ConfigurationPeer.initial sequence',UARTPeer.initialPeer,BufferedMotion.initial)
   where
@@ -443,7 +493,7 @@ peer shutdownOnClock compressed input output = do
                     (raw,changed) <- UARTPeer.interpret (Codec.bus 0) registers body
                     payload <- right (W.payload (UARTPeer.envelope (Codec.bus 0) raw))
                     pure (payload,(expected,configuration,changed,motion),True,False)
-                12 | shutdownOnClock -> do
+                12 | mode == "shutdown-on-clock" -> do
                     payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits) [18,123,7])))
                     pure (payload,state,False,False)
                 12 -> BufferedMotion.verify motion >> clockReply True state body
@@ -453,12 +503,15 @@ peer shutdownOnClock compressed input output = do
                     (oid,rest) <- right (W.decodeWord32 afterTag)
                     check "position query names a configured stepper with no trailing fields"
                         (oid == 1 && ConfigurationPeer.configuredStepper oid configuration && B.null rest)
-                    when (ConfigurationPeer.triggerReason 3 configuration == Just 2)
+                    when (maybe False (> 0) (ConfigurationPeer.triggerReason 3 configuration))
                         (BufferedMotion.requireHalted motion)
                     at <- FixtureClock.sample
                     position <- BufferedMotion.positionAt at motion
-                    payload <- right (W.payload (W.encodeWord32 W.NativeBits 17 <> W.encodeWord32 W.NativeBits oid
-                        <> W.encodeInt32 W.NativeBits position))
+                    let response = if mode == "search-readback-shutdown"
+                            then B.concat (map (W.encodeWord32 W.NativeBits) [18,123,7])
+                            else W.encodeWord32 W.NativeBits 17 <> W.encodeWord32 W.NativeBits oid
+                                <> W.encodeInt32 W.NativeBits position
+                    payload <- right (W.payload response)
                     pure (payload,state,False,False)
                 27 -> do
                     fields <- integers body

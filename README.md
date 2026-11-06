@@ -201,8 +201,14 @@ the trigger instant, and unsolicited reports are not ordinary query replies.
 the runtime enforces a separate setup deadline. Scheduled cancellation shares
 the existing runner and cleanup path; `ClockTracking.pastTick` can derive a
 conservative request time beyond a search tick. Compiled batches retain an end
-bound that includes dwell and stationary channels. Search-motion integration,
-position reconciliation and reference establishment remain unfinished host work.
+bound that includes dwell and stationary channels. `Host.Klipper.Search` now
+composes finite publication, trigger monitoring, settled cleanup and per-motor
+counter readback on one connection. It checks matching motor sets and sampling
+placement before sending, and retains the current owner and earlier observations
+on failure. Its pipe witness executes a short no-contact move within the initial
+watchdog lease; another injects shutdown during readback. Timer-driven contact
+and renewal during motion still need connected coverage. Position reconciliation,
+retract/reprobe and reference establishment remain unfinished host work.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

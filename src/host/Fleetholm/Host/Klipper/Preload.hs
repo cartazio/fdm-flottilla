@@ -2,7 +2,7 @@
 -- Finite compiled motion through the established Klipper connection.
 -- Author: Carter Schonwald
 module Fleetholm.Host.Klipper.Preload
-    ( Channel, channel, Batch, assemble, Problem (..), frames, moveCount, earliestStart, endTick
+    ( Channel, channel, Batch, assemble, Problem (..), frames, moveCount, earliestStart, endTick, objects
     , startAfter, admit, TimingProblem (..), StartProblem (..), publish ) where
 
 import Data.Bifunctor (first)
@@ -55,7 +55,10 @@ channel binding output = Channel object (Host.anchorTick output) (Host.endTick o
 type role Batch nominal
 data Batch device = Batch
     { batchStart :: !(C.Tick device), batchEnd :: !(C.Tick device), batchMoves :: !Int
+    , batchObjects :: !(NonEmpty Word8)
     , batchFirstSteps :: ![(Word8,C.Tick device)], batchPayloads :: ![W.Payload] } deriving (Eq,Show)
+objects :: Batch device -> NonEmpty Word8
+objects = batchObjects
 frames :: Batch device -> [W.Payload]
 frames = batchPayloads
 moveCount :: Batch device -> Int
@@ -77,7 +80,7 @@ assemble :: Word16 -> NonEmpty (Channel device) -> Either (NonEmpty Problem) (Ba
 assemble available channels = case faults of
     problem:rest -> Left (problem :| rest)
     [] -> Right (Batch (minimum (channelAnchor <$> channels)) (maximum (channelEnd <$> channels))
-        needed firstSteps (rights encoded))
+        needed (channelObject <$> channels) firstSteps (rights encoded))
   where
     inputs = NE.toList channels
     needed = sum (map channelMoves inputs)

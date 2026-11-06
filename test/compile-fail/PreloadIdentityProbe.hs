@@ -5,6 +5,7 @@ import Data.Coerce (coerce)
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Klipper.Preload qualified as Preload
+import Fleetholm.Host.Klipper.Search qualified as Search
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics (Length)
 
@@ -34,4 +35,10 @@ forgedOutput output = output { Host.endTick = C.tick 0 }
 #elif PROBE == 6
 forgedBatch :: Preload.Batch DeviceA -> Preload.Batch DeviceA
 forgedBatch batch = batch { Preload.endTick = C.tick 0 }
+#elif PROBE == 7
+wrongCounters :: Search.Counters DeviceA -> Search.Counters DeviceB
+wrongCounters = coerce
+#elif PROBE == 8
+forgedObjects :: Preload.Batch DeviceA -> Preload.Batch DeviceA
+forgedObjects batch = batch { Preload.objects = undefined }
 #endif

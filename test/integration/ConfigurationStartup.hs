@@ -36,8 +36,9 @@ data Motor = Motor Word32 Word32 Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 data Uart = Uart Word32 Word32 Word32 Word32 deriving (Eq,Show)
 data Endstop = Endstop Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 -- This peer implements explicit triggers with no sampled switch or timeout
--- scheduler. The connected scenario cancels before the first report timer;
--- it admits that timer's fields but does not execute periodic reports.
+-- scheduler. Connected tests either cancel before the first report timer or
+-- finish a short motion within the initial lease while withholding reports.
+-- They admit timer fields but do not test timer-driven switch detection here.
 data Trigger = Trigger Bool Word32 [Word32] deriving (Eq,Show)
 data Peer = Peer
     { expected :: W.Sequence, capacity :: Maybe Word32

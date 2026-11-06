@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, publish, Peer, initial, accept, verify, positionAt, halt, requireHalted) where
+module BufferedMotion (Motor, prepare, publish, Peer, initial, accept, verify, positionAt, halt, requireHalted) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -43,22 +43,10 @@ publish :: Image.Binding Motor device -> Word16 -> Tracking.Tracker device
     -> Connection.Session link device (Either Configure.Attempt ())
     -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),C.Instant C.Host,C.Tick device)
 publish binding available tracked connection = do
-    profile <- liftIO (right Sim.cartesian)
-    let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
-            (Text.concat (replicate 4 "G1 X0.2 F60\nG1 X0\n"))
-    (plan,_) <- liftIO (right compiled)
-    dictionary <- liftIO (maybe (fail "motion needs the acquired dictionary") pure (Connection.dictionary connection))
-    rate <- liftIO (right (Dictionary.clockRate dictionary))
     plannedAt <- Port.now
     let deadline = C.after (seconds 5) plannedAt
-    firstTick <- liftIO (right (Preload.startAfter tracked deadline))
-    tolerance <- liftIO (right (Compression.maxEarlyTicks 0))
-    let prototype = Sim.lowering profile
-        lowering = Host.Lowering (C.printTime (seconds 0))
-            (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
-            firstTick (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
-    output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) plan))
-    batch <- liftIO (right (Preload.assemble available (Preload.channel binding output :| [])))
+    batch <- prepare (Text.concat (replicate 4 "G1 X0.2 F60\nG1 X0\n"))
+        binding available tracked deadline connection
     liftIO (check "compiled preload fits verified move capacity and crosses frame sequence wrap"
         (Preload.moveCount batch <= fromIntegral available && length (Preload.frames batch) > 16))
     count <- liftIO (newIORef (0 :: Int))
@@ -72,7 +60,25 @@ publish binding available tracked connection = do
             accepted <- liftIO (readIORef count)
             liftIO (check "each compiled frame is acknowledged once despite lost ACK" (accepted == length (Preload.frames batch)))
             released <- liftIO (maybe (fail "accepted batch did not release") pure (Publish.release finished))
-            pure (released,deadline,firstTick)
+            pure (released,deadline,Preload.earliestStart batch)
+
+prepare :: Text.Text -> Image.Binding Motor device -> Word16 -> Tracking.Tracker device
+    -> C.Instant C.Host -> Connection.Session link device a -> Port.Transport link (Preload.Batch device)
+prepare source binding available tracked deadline connection = do
+    profile <- liftIO (right Sim.cartesian)
+    let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
+            source
+    (plan,_) <- liftIO (right compiled)
+    dictionary <- liftIO (maybe (fail "motion needs the acquired dictionary") pure (Connection.dictionary connection))
+    rate <- liftIO (right (Dictionary.clockRate dictionary))
+    firstTick <- liftIO (right (Preload.startAfter tracked deadline))
+    tolerance <- liftIO (right (Compression.maxEarlyTicks 0))
+    let prototype = Sim.lowering profile
+        lowering = Host.Lowering (C.printTime (seconds 0))
+            (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
+            firstTick (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
+    output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) plan))
+    liftIO (right (Preload.assemble available (Preload.channel binding output :| [])))
 
 data Peer device = Peer !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
     | Halted !(C.Tick device) !Int32
