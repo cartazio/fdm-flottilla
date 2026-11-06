@@ -1,0 +1,20 @@
+{
+  "version": "fleetholm-adc-test-fixture",
+  "commands": {
+    "get_config": 2,
+    "allocate_oids count=%c": 3,
+    "finalize_config crc=%u": 4,
+    "config_analog_in oid=%c pin=%u": 60,
+    "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u min_value=%hu max_value=%hu range_check_count=%c": 61,
+    "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u bytes_per_report=%c min_value=%hu max_value=%hu range_check_count=%c": 62,
+    "config_pwm_out oid=%c pin=%u cycle_ticks=%u value=%hu default_value=%hu max_duration=%u": 53,
+    "queue_pwm_out oid=%c clock=%u value=%hu": 54
+  },
+  "responses": {
+    "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5,
+    "analog_in_state oid=%c next_clock=%u value=%hu": 63,
+    "analog_in_state oid=%c next_clock=%u values=%*s": 64
+  },
+  "config": { "CLOCK_FREQ": 12000000, "ADC_MAX": 4095, "PWM_MAX": 255, "MCU": "synthetic" },
+  "enumerations": { "pin": { "PA0": [0, 16] } }
+}

@@ -51,6 +51,7 @@ import Admission qualified
 import Program qualified
 import Heating qualified
 import PWM qualified
+import ADC qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -73,6 +74,7 @@ integration = do
     Program.run
     Heating.run
     PWM.run
+    ADC.run
     Configuration.run
     ConfigurationCLI.run
     ShaperConfiguration.run

@@ -23,7 +23,7 @@ algorithm, and a running service are different deliverables.
 | Persistent planning | Finite compiler, lookahead selector, feasibility reconciliation, paths, shaping, pressure advance, typed steps and compression | Incremental compiler ownership, committed boundary conditions, transformed history across input batches, bounded backpressure and runtime parameter changes | Chunking input alone does not change motion; earlier output cannot be revised; sustained jobs use bounded retained work under an explicit admission policy |
 | Continuous device execution | Connection/replay/clock owners, outbox, finite publication and resource-accounting candidates | Continuous refill composed with planning and other device activity; execution completion, idle/restart and cancellation policy for a job | A job larger than MCU capacity runs continuously on one connection; barriers and failures preserve the distinction between accepted, dispatched and executed work |
 | Homing/probing | Bounded monitored moves, trigger stops, counter readback, contact evidence and tested retract/continuation compositions | Full approach/retract/re-approach procedures, reference assignment/invalidation, G-code binding, mesh and gantry-calibration workflows | A procedure produces a reference tied to its observations and machine geometry, and subsequent admitted motion uses it; failed/partial procedures retain what actually happened |
-| Thermal and auxiliary services | Configured sampled heater state composes PID/relay control, smoothing, authorization and output refresh; resolved heater selections and wait predicates; software/hardware PWM configuration and command encoding | Sensor acquisition/conversion, IO ownership and fault shutdown, heater verification, script-worker temperature waits/cancellation, shared move-slot and deadline admission for PWM, live extrusion permission, fans | Temperature commands affect a running service; waits and faults have defined outcomes; motion admission reads current permission rather than a synthetic constant |
+| Thermal and auxiliary services | Configured sampled heater state composes PID/relay control, smoothing, authorization and output refresh; resolved heater selections and wait predicates; PWM and periodic ADC codecs/object declarations; beta thermistor conversion; encoded sensor report through heater regulation to PWM tested together | Live sensor acquisition and configuration/presets, other sensor curves, IO ownership and fault shutdown, heater verification, script-worker temperature waits/cancellation, shared move-slot and deadline admission for PWM, live extrusion permission, fans | Temperature commands affect a running service; waits and faults have defined outcomes; motion admission reads current permission rather than a synthetic constant |
 | General machine planning | Linear/rotary joint-path admission and lowering; executable pose/head/derivative experiments | Common task-space program, frame/tool handling, kinematic branch selection, coordinated timing under joint constraints, spindle/tool/cycle semantics | A six-axis machine-tool program compiles through machine geometry into coordinated joint commands, including a case with a stationary tip and moving joints |
 | Multi-MCU and host lifecycle | Device-indexed clocks/connections and local shutdown/configuration handling | Cross-device timeline and stop coordination, subsystem arbitration, job/session restart/recovery and connection loss policy | Mixed-device execution and a one-device failure produce specified whole-job outcomes without inventing completion or reference knowledge |
 
@@ -47,6 +47,9 @@ Source anchors:
   [heater selection and waits](../src/host/Fleetholm/Host/Klipper/Heaters.hs),
   [heater configuration](../src/host/Fleetholm/Host/Configuration/Heater.hs),
   [PWM command encoding](../src/backend/Fleetholm/Backend/Klipper/PWM.hs),
+  [periodic ADC protocol](../src/backend/Fleetholm/Backend/Klipper/ADC.hs),
+  [beta thermistor conversion](../src/runtime/Fleetholm/Runtime/Thermal/Thermistor.hs),
+  [encoded sensor-to-heater integration](../test/integration/ADC.hs),
   [firmware object construction](../src/backend/Fleetholm/Backend/Klipper/Configuration/Image.hs),
   [joint-path admission](../src/motion/Fleetholm/Motion/JointPath.hs),
   [generalized-motion experiments](motion-and-kinematics.md).
@@ -54,6 +57,22 @@ Source anchors:
 The emulator work supplies an implementation-level firmware peer for these
 checks. It does not implement missing host semantics. Handwritten models remain
 useful for exhaustive small cases; firmware execution checks a different boundary.
+
+The provisional ADC codec follows the full schemas in the pinned
+[firmware acquisition implementation](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/adccmds.c)
+and the legacy schema retained by its host. Reports retain raw integer sums and
+the next-period device clock. Epoch resolution is supplied by the caller;
+reconstructed sample starts are nominal, because batched firmware reports have
+no per-sample timestamps or loss counter. Object construction leaves acquisition
+disabled, and attachment disables the previous acquisition. Routing, stale-report
+handling and starting the configured schedule still require the live owner.
+
+The thermistor model uses a resistance at a reference temperature, beta in kelvin,
+and explicit pullup/inline resistances. It rejects rail or nonphysical conversions
+instead of copying upstream's ADC clamping. This policy is provisional. The
+integration fixture checks conversion and scheduled output, not physical sensor
+accuracy, heater fault response, or a live feedback loop. Three-point calibration,
+sensor presets and other temperature interfaces remain unimplemented.
 
 ## First connected result
 

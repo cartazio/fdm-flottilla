@@ -8,6 +8,7 @@ import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 import Fleetholm.Backend.Klipper.TMCUART qualified as UART
 import Fleetholm.Backend.Klipper.Pin qualified as Pin
 import Fleetholm.Backend.Klipper.PWM qualified as PWM
+import Fleetholm.Backend.Klipper.ADC qualified as ADC
 data Primary
 data Secondary
 data Axis
@@ -40,7 +41,25 @@ probe :: Pin.Pin Primary -> Pin.Pin Secondary
 probe :: PWM.Parameters Primary -> PWM.Parameters Secondary
 #elif PROBE == 13
 probe :: PWM.Output Axis Primary -> PWM.Output OtherAxis Primary
-#else
+#elif PROBE == 14
 probe :: PWM.Output Axis Primary -> PWM.Output Axis Secondary
+#elif PROBE == 15
+probe :: ADC.Parameters Primary -> ADC.Parameters Secondary
+#elif PROBE == 16
+probe :: ADC.Input Axis Primary -> ADC.Input OtherAxis Primary
+#elif PROBE == 17
+probe :: ADC.Input Axis Primary -> ADC.Input Axis Secondary
+#elif PROBE == 18
+probe :: ADC.Sampling Axis Primary -> ADC.Sampling OtherAxis Primary
+#elif PROBE == 19
+probe :: ADC.Sampling Axis Primary -> ADC.Sampling Axis Secondary
+#elif PROBE == 20
+probe :: ADC.Report Axis Primary -> ADC.Report OtherAxis Primary
+#elif PROBE == 21
+probe :: ADC.Report Axis Primary -> ADC.Report Axis Secondary
+#elif PROBE == 22
+probe :: ADC.Observation Axis Primary -> ADC.Observation OtherAxis Primary
+#else
+probe :: ADC.Observation Axis Primary -> ADC.Observation Axis Secondary
 #endif
 probe = coerce

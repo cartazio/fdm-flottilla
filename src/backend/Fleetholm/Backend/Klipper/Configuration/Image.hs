@@ -7,6 +7,7 @@ module Fleetholm.Backend.Klipper.Configuration.Image
     , Uart (..), UartWiring (..), uart
     , Endstop (..), endstop
     , PWM (..), pwm
+    , AnalogInput (..), analogInput
     , trigger
     , Binding, objectId, signal, bindingDirection, encode, Image, bindings, configurationIdentity, creation, restart
     ) where
@@ -24,6 +25,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Word (Word8, Word32)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
+import Fleetholm.Backend.Klipper.ADC qualified as ADC
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
 import Fleetholm.Backend.Klipper.Endstop qualified as E
 import Fleetholm.Backend.Klipper.Pin qualified as Pin
@@ -65,6 +67,10 @@ data PWM = PWM
     { pwmLabel :: !(Located Text), pwmPin :: !(Located Text), pwmMode :: !P.Mode
     , pwmPolarity :: !Pin.Polarity, pwmCycle :: !(Located (Quantity Time Rational))
     , pwmMaximumDuration :: !(Located (Quantity Time Rational)) } deriving (Eq,Show)
+
+data AnalogInput = AnalogInput
+    { analogLabel :: !(Located Text), analogPin :: !(Located Text)
+    , analogFormat :: !ADC.Format } deriving (Eq,Show)
 
 type role Binding nominal nominal
 data Binding actuator device = Binding !(Command.ObjectId actuator device) !(Command.Tags device)
@@ -207,6 +213,18 @@ pwm spec restartAt = define $ make
     make raw pin parameters =
         let target = P.output raw parameters
         in (target,B.concat (P.encodeSetup target pin),[P.encode target restartAt Duty.off])
+
+-- Creation leaves sampling disabled. Attachment disables the old acquisition;
+-- its owner must discard old reports and explicitly start the new schedule.
+analogInput :: AnalogInput -> Build device (ADC.Input sensor device)
+analogInput spec = define $ make
+    <$> reserve (analogLabel spec)
+    <*> claimPin (analogLabel spec) "analog input" (analogPin spec)
+    <*> inContext (\(Context dictionary _) -> checked (location (analogLabel spec))
+        "adc-schema" (ADC.parameters dictionary (analogFormat spec)))
+  where
+    make raw pin parameters = let target = ADC.input raw parameters
+        in (target,ADC.encodeSetup target pin,[ADC.encodeDisable target])
 
 pwmParameters :: D.Dictionary -> PWM -> Validate (P.Parameters device)
 pwmParameters dictionary spec = case P.parameters dictionary (pwmMode spec) (pwmPolarity spec)
