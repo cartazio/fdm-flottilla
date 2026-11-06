@@ -1,7 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Klipper motion configuration chrome around the typed machine model.
 -- Author: Carter Schonwald
-module Fleetholm.Host.Configuration (Motion, motion, machine, maximumSpeed, maximumAcceleration, linearPitch, extrusion) where
+module Fleetholm.Host.Configuration
+    ( Motion, motion, machine, maximumSpeed, maximumAcceleration, linearPitch, extrusion
+    , Pressure, pressure, pressureAdvance, pressureWindow, pressureMode
+    ) where
 
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe)
@@ -13,6 +16,7 @@ import Fleetholm.Host.Configuration.Number qualified as Number
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Machine qualified as M
 import Fleetholm.Motion.Extrusion qualified as E
+import Fleetholm.Motion.Pressure.Advance qualified as PA
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
 
@@ -160,3 +164,37 @@ extrusion global name document = case runValidation fields of
         E.InvalidFilamentDistance -> "max_extrude_only_distance"
         E.InvalidInstantaneousSpeed -> "instantaneous_corner_velocity"
         _ -> "max_extrude_cross_section")) "invalid-extrusion-policy" (T.pack (show problem))
+
+-- Retain the configured window even when advance is zero. Enabling smoothing
+-- is a derived startup decision, not an editable independent switch.
+data Pressure = Pressure !(Quantity Time Rational) !PA.Window deriving (Eq, Show)
+
+pressureAdvance :: Pressure -> Quantity Time Rational
+pressureAdvance (Pressure coefficient _) = coefficient
+
+pressureWindow :: Pressure -> PA.Window
+pressureWindow (Pressure _ window) = window
+
+pressureMode :: Pressure -> PA.Mode
+pressureMode (Pressure coefficient window)
+    | coefficient == seconds 0 = PA.Disabled
+    | otherwise = PA.Smoothed window
+
+-- Startup rules: the coefficient is nonnegative; the full window is in (0,.2].
+-- Runtime SET_PRESSURE_ADVANCE has a different zero-width rule and needs its
+-- own transition semantics. Decimal rationals describe nominal configured times.
+pressure :: Text -> C.Document -> Report Pressure
+pressure name document = case runValidation fields of
+    Report notices (Left problems) -> Report notices (Left problems)
+    Report notices (Right (coefficient,width)) -> Report notices $ case PA.window width of
+        Right window -> Right (Pressure coefficient window)
+        Left problem -> Left (Diagnostic Error (optionLocation document name "pressure_advance_smooth_time")
+            "invalid-pressure-window" (T.pack (show problem)) :| [])
+  where
+    fields = (,) <$> (seconds <$> nominal "pressure_advance" (>= 0) 0)
+        <*> (seconds <$> nominal "pressure_advance_smooth_time" (\width -> width > 0 && width <= 1/5) (1/25))
+    nominal key predicate fallback = case C.option name key document of
+        Nothing -> pure fallback
+        Just (Located loc text) -> case Number.rational text of
+            Just value | predicate value -> pure value
+            _ -> failure loc "invalid-number" ("invalid value for [" <> name <> "] " <> key)

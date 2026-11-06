@@ -2540,9 +2540,37 @@ point. Regression checks cover both directions and nearest-ties-up rounding at
 enclosures and still report genuine quantization ambiguity; the clock policy
 has not changed. The law and integration suites passed after this correction.
 
-Heater configuration, pressure-advance configuration, driver registration and
+Heater configuration, driver registration and
 runtime extruder activation remain separate unfinished work. This elaborator and
 its choice to accept the selected `Motion` for default dependencies are provisional.
+
+### Configured startup pressure advance
+
+`Host.Configuration.pressure` reads an explicitly selected extruder section.
+Its opaque result retains the advance coefficient and smoothing window; both
+are time quantities. The coefficient defaults to zero and must be nonnegative.
+The full window defaults to 40 ms and must lie in (0, 200 ms]. Independent
+invalid fields accumulate diagnostics at their source locations.
+
+These are the startup rules in the
+[pinned extruder stepper constructor](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/kinematics/extruder.py#L9).
+A zero coefficient selects disabled compensation while retaining and validating
+the configured window. The runtime `SET_PRESSURE_ADVANCE` command accepts a zero
+smoothing time and coordinates changes with queued motion; that transition is
+not implemented by this startup reader. Decimal rationals here describe nominal
+configured times, not exact physical pressure response or bit-for-bit Python
+floating-point behavior.
+
+The integration fixture reads 50 ms advance and a 40 ms full smoothing window
+from an included file, then compiles `G1 X1 E0.02 F600` through scheduling,
+extrusion step crossings, clock quantization, compression and firmware commands.
+The enabled schedule includes the 40 ms of total smoothing support. Its emitted
+pulses include retraction and finish at a net eight forward steps on the configured
+400 steps/mm extrusion grid. Disabling advance preserves the nominal command
+sequence. The test explicitly supplies transformed-law speed and acceleration
+bounds: extrusion-only admission defaults do not implicitly become bounds on
+all pressure-compensated deposition. These checks establish command behavior,
+not filament dynamics or measured extrusion accuracy.
 
 ## Remaining review and work
 

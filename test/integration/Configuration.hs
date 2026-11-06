@@ -18,6 +18,10 @@ import Fleetholm.Motion.Compile qualified as Compile
 import Fleetholm.Motion.Extrusion qualified as Extrusion
 import Fleetholm.Motion.Junction qualified as Junction
 import Fleetholm.Motion.Path qualified as Path
+import Fleetholm.Motion.Pressure.Advance qualified as Pressure
+import Fleetholm.Motion.Pressure.Audit qualified as PressureAudit
+import Fleetholm.Motion.Audit qualified as Audit
+import Fleetholm.Motion.Schedule qualified as Schedule
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
 import Firmware qualified
@@ -82,6 +86,7 @@ run = do
             && all ((== Steps.Forward) . fst) pulses)
     hotSettings <- right (Compile.settings (Compile.SettingsSpec (HostConfig.maximumSpeed motion)
         (HostConfig.maximumAcceleration motion) (millimetres 0.1) 0.5 extruder Extrusion.Ready model known))
+    pressure hotSettings profile document
     let Host.Report _ hotResult = Host.gcode hotSettings Path.EndpointKnots "extrude.gcode" "G1 E4 F6000\n"
         Host.Report _ coldResult = Host.gcode settings Path.EndpointKnots "extrude.gcode" "G1 E4 F6000\n"
     (hotPlan,_) <- right hotResult
@@ -398,3 +403,57 @@ extrusion motion = do
             D.Report _ (Left problems) -> map D.diagnosticCode (NE.toList problems) == ["filament-diameter"]
                 && map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems) == [3]
             _ -> False)
+
+pressure :: Compile.Settings -> Sim.Profile -> Config.Document -> IO ()
+pressure settings profile document = do
+    let readSettings text = report (Config.parse "pressure.cfg" ("[extruder]\n" <> text)) >>= report . HostConfig.pressure "extruder"
+        transforms configured = Schedule.Transforms (Vector3 mempty mempty mempty)
+            (HostConfig.pressureAdvance configured) (HostConfig.pressureMode configured) Pressure.Symbolic
+    disabled <- readSettings ""
+    check "startup pressure defaults retain width but disable compensation"
+        (HostConfig.pressureAdvance disabled == seconds 0
+            && Pressure.halfWidth (HostConfig.pressureWindow disabled) == seconds (1/50)
+            && HostConfig.pressureMode disabled == Pressure.Disabled)
+    configured <- report (HostConfig.pressure "extruder" document)
+    check "configured pressure coefficient and smoothing width have time units"
+        (HostConfig.pressureAdvance configured == seconds (1/20)
+            && Pressure.halfWidth (HostConfig.pressureWindow configured) == seconds (1/50)
+            && HostConfig.pressureMode configured == Pressure.Smoothed (HostConfig.pressureWindow configured))
+    widest <- readSettings "pressure_advance: 0.1\npressure_advance_smooth_time: 0.200\n"
+    check "startup smoothing upper boundary is inclusive" (Pressure.halfWidth (HostConfig.pressureWindow widest) == seconds (1/10))
+    forM_ ["0","-0.01","0.201","nan"] $ \width -> do
+        invalid <- report (Config.parse "pressure.cfg" ("[extruder]\npressure_advance: 0\npressure_advance_smooth_time: " <> width <> "\n"))
+        check "startup width remains validated when advance is disabled"
+            (case HostConfig.pressure "extruder" invalid of D.Report _ (Left _) -> True; _ -> False)
+    invalid <- report (Config.parse "pressure.cfg" "[extruder]\npressure_advance: -1\npressure_advance_smooth_time: 0.21\n")
+    check "independent pressure configuration errors accumulate at their sources"
+        (case HostConfig.pressure "extruder" invalid of
+            D.Report _ (Left problems) -> map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems) == [2,3]
+            _ -> False)
+    let Host.Report _ planned = Host.gcode settings Path.EndpointKnots "pressure.gcode" "G1 X1 E0.02 F600\n"
+    (plan,_) <- right planned
+    -- Additional limits on the transformed law; extrusion-only defaults do not
+    -- silently become bounds on every compensated deposition.
+    bounds <- right (PressureAudit.limits [PressureAudit.SpeedAtMost (millimetresPerSecond 20),
+        PressureAudit.AccelerationAtMost (millimetresPerSecondSquared 200)])
+    let Schedule.Report _ enabledResult = Host.schedule (transforms configured) Audit.WarnVelocityJumps mempty bounds plan
+        Schedule.Report _ disabledResult = Host.schedule (transforms disabled) Audit.WarnVelocityJumps mempty bounds plan
+    enabled <- right enabledResult
+    inactive <- right disabledResult
+    check "configured smoothing contributes its full support to the shared schedule"
+        (Schedule.duration enabled == add (Path.duration (Host.path plan)) (seconds (1/25))
+            && Schedule.duration inactive == Path.duration (Host.path plan))
+    pitch <- report (HostConfig.linearPitch "extruder" document)
+    let grid = Steps.grid pitch (millimetres 0)
+        lower = Host.scheduledChannel (Sim.lowering profile) Path.Extruder grid (Steps.stepIndex 0)
+    output <- right (lower enabled)
+    identity <- right (lower inactive)
+    nominal <- right (Host.channel (Sim.lowering profile) Path.Extruder grid (Steps.stepIndex 0) plan)
+    check "disabled configured compensation preserves nominal firmware commands"
+        (Host.instructions identity == Host.instructions nominal)
+    pulses <- Firmware.pulses (Sim.tags profile) (Command.objectId 0) (Host.instructions output)
+    check "configured pressure advance changes pulses while preserving final commanded extrusion"
+        (Host.instructions output /= Host.instructions nominal
+            && any ((== Steps.Backward) . fst) pulses
+            && sum [if direction == Steps.Forward then 1 else -1 :: Int | (direction,_) <- pulses] == 8
+            && Steps.stepCount (Steps.index (Host.finalCursor output)) == 8)
