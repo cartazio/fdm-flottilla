@@ -39,7 +39,7 @@ library
 library frontend
     import: defaults
     hs-source-dirs: src/frontend
-    exposed-modules: Fleetholm.GCode.Klipper Fleetholm.GCode.Analysis Fleetholm.Config.Klipper
+    exposed-modules: Fleetholm.GCode.Klipper Fleetholm.GCode.Analysis Fleetholm.GCode.Number Fleetholm.Config.Klipper
     other-modules: Fleetholm.GCode.Decode Fleetholm.GCode.Interpret Fleetholm.GCode.Syntax
     build-depends: functional-print-controller-fleetholm,
                    text >=2.1 && <2.2,
@@ -176,6 +176,7 @@ library host
     exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation Fleetholm.Host.Configuration
                      Fleetholm.Host.Simulation.Controller
                      Fleetholm.Host.Admission
+                     Fleetholm.Host.Klipper.Program
                      Fleetholm.Host.Klipper.Preload
                      Fleetholm.Host.Klipper.Trigger
                      Fleetholm.Host.Klipper.Search
@@ -267,7 +268,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Admission Schedule Rotary Head Firmware FixtureClock Publication PublicationOwner BufferedMotion ReservationReceipt MoveStreaming Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery PositionQuery PositionReconciliation Shutdown Preload Endstop Trigger TriggerOwner TriggerComposition TriggerAdmission TriggerTimerChecks TriggerTimers Contact
+    other-modules: Admission Program Schedule Rotary Head Firmware FixtureClock Publication PublicationOwner BufferedMotion ReservationReceipt MoveStreaming Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery PositionQuery PositionReconciliation Shutdown Preload Endstop Trigger TriggerOwner TriggerComposition TriggerAdmission TriggerTimerChecks TriggerTimers Contact
     ghc-options: -threaded -rtsopts
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,

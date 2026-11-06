@@ -13,6 +13,7 @@ import Fleetholm.Clock qualified as Clock
 import Fleetholm.Diagnostic
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.Host qualified as Host
+import Fleetholm.Host.Klipper.Program qualified as Program
 import Fleetholm.Host.Configuration qualified as Config
 import Fleetholm.Host.Configuration.File qualified as ConfigFile
 import Fleetholm.Host.Configuration.Shaper qualified as ConfigShaper
@@ -38,6 +39,9 @@ main = do
     args <- getArgs
     case args of
         ["--help"] -> usage
+        ["prepare",path] -> do
+            input <- if path == "-" then T.getContents else T.readFile path
+            prepareProgram path input
         ["compile-demo",path] -> demo False Nothing path
         ["compile-demo","--compensated",path] -> demo True Nothing path
         ["compile-demo","--config",config,path] -> demo False (Just config) path
@@ -60,6 +64,8 @@ main = do
 usage :: IO ()
 usage = putStrLn $ unlines
     [ "fleetholm klipper [FILE|-] [--keep-going]"
+    , "fleetholm prepare FILE|-"
+    , "prepare validates a complete file and lists source-located requests without executing them."
     , "fleetholm compile-demo [--compensated] [--config CONFIG] FILE|-"
     , "compile-demo emits an offline command listing for a synthetic Cartesian profile."
     , "--config reads Cartesian/CoreXY motion, extrusion and per-motor scales from CONFIG."
@@ -71,6 +77,23 @@ usage = putStrLn $ unlines
     , "Supported: G0 G1 G4 G20(rejected) G21 G90 G91 G92 M82 M83 M220 M221 M400."
     , "Extended: SAVE_GCODE_STATE RESTORE_GCODE_STATE SET_GCODE_OFFSET."
     ]
+
+prepareProgram :: FilePath -> Text -> IO ()
+prepareProgram name input = do
+    let result = Program.prepareText name input
+    forM_ (reportDiagnostics result) (T.hPutStrLn stderr . renderDiagnostic)
+    case result of
+        Report _ (Left _) -> exitFailure
+        Report _ (Right (IR.Program nodes)) -> forM_ nodes $ \(Located loc node) ->
+            T.putStrLn (T.pack (sourceName (source loc)) <> ":"
+                <> shown (sourceLine (source loc)) <> ":"
+                <> shown (startColumn loc) <> ": " <> describe node)
+  where
+    describe (IR.Embedded (Program.Service request)) = shown request
+    describe (IR.Embedded (Program.GCode _)) = "prepared G-code"
+    describe (IR.Move motion) = "move " <> vector (IR.coordinates (IR.target motion))
+    describe (IR.Dwell delay) = "dwell " <> shown (IR.seconds delay) <> " s"
+    describe IR.Barrier = "barrier"
 
 compileDemo :: Bool -> Maybe FilePath -> FilePath -> Text -> IO ()
 compileDemo compensated configuration name input = do
