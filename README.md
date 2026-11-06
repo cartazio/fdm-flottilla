@@ -72,10 +72,12 @@ does not import test fixtures.
 The configuration library has an initial single-source path:
 `Config.Klipper.parse` retains located raw options, and `Host.Configuration.motion`
 elaborates Cartesian/CoreXY workspace and velocity/acceleration limits. These
-values feed the existing machine model and compiler settings; reading them does
+values feed the existing machine model and compiler settings. `linearPitch`
+elaborates rotation distance, microsteps, full steps and compound gearing into
+a typed linear step pitch. Reading these values does
 not establish homing or thermal readiness. Includes, DEFAULT inheritance and
 autosave overlays currently report explicit unsupported-layer errors. Pins,
-step scaling, extrusion, heaters and connection settings still need their own
+rotary scale conversion, extrusion, heaters and connection settings still need their own
 elaborators. The CLI continues to use its explicit simulation profile.
 
 ## Design and evidence

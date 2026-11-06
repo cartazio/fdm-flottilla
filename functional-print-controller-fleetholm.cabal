@@ -132,6 +132,7 @@ library host
     import: defaults
     hs-source-dirs: src/host
     exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation Fleetholm.Host.Configuration
+    other-modules: Fleetholm.Host.Configuration.Number
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:motion,

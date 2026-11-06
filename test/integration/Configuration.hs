@@ -5,16 +5,20 @@ module Configuration (run) where
 import Control.Monad (forM_, unless)
 import Data.List.NonEmpty qualified as NE
 import Data.Text qualified as T
+import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Config.Klipper qualified as Config
 import Fleetholm.Diagnostic qualified as D
 import Fleetholm.Host.Configuration qualified as HostConfig
 import Fleetholm.Host qualified as Host
+import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Machine qualified as Machine
 import Fleetholm.Motion.Compile qualified as Compile
 import Fleetholm.Motion.Extrusion qualified as Extrusion
 import Fleetholm.Motion.Path qualified as Path
+import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
+import Firmware qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -58,6 +62,36 @@ run = do
         (case rejected of
             Left problems -> any (\case Host.PlanningProblem (D.Located _ (Compile.MachineFailure (Machine.OutsideBounds Machine.X))) -> True; _ -> False) problems
             Right _ -> False)
+    scaled <- report (Config.parse "scale.cfg" (source <> "[stepper_x]\nrotation_distance: 40\nmicrosteps: 16\n"))
+    pitch <- report (HostConfig.linearPitch "stepper_x" scaled)
+    check "rotation distance and microsteps elaborate to a typed step pitch"
+        (Steps.stepDistance pitch == millimetres (1/80))
+    profile <- right Sim.cartesian
+    let Host.Report _ oneMillimetre = Host.gcode settings Path.EndpointKnots "scaled.gcode" "G1 X1 F60\n"
+    (one,_) <- right oneMillimetre
+    output <- right (Host.channel (Sim.lowering profile) Path.MotorA
+        (Steps.grid pitch (millimetres 0)) (Steps.stepIndex 0) one)
+    pulses <- Firmware.pulses (Sim.tags profile) (Command.objectId 0) (Host.instructions output)
+    check "configured scale governs emitted firmware pulses"
+        (Steps.stepCount (Steps.index (Host.finalCursor output)) == 80 && length pulses == 80
+            && all ((== Steps.Forward) . fst) pulses)
+    nominal <- report (Config.parse "extruder.cfg" "[extruder]\nrotation_distance: 34.406\nmicrosteps: +1_6\n")
+    nominalPitch <- report (HostConfig.linearPitch "extruder" nominal)
+    check "decimal distance describes the nominal scale without a binary-float round trip"
+        (Steps.stepDistance nominalPitch == millimetres (17203/1600000))
+    geared <- report (Config.parse "gear.cfg"
+        "[drive]\nrotation_distance: 40\nmicrosteps: 16\nfull_steps_per_rotation: 400\ngear_ratio: 50:17, 80:16\n")
+    gearedPitch <- report (HostConfig.linearPitch "drive" geared)
+    check "compound gears and explicit full-step count compose dimensionlessly"
+        (Steps.stepDistance gearedPitch == millimetres (17/40000))
+    forM_ ["0:1","1:0","-5:1","1:2:3","3:bad"] $ \ratioText -> do
+        invalidGear <- report (Config.parse "gear.cfg"
+            ("[drive]\nrotation_distance: 40\nmicrosteps: 16\ngear_ratio: " <> ratioText <> "\n"))
+        forCode "invalid-gearing" (HostConfig.linearPitch "drive" invalidGear)
+    invalidScale <- report (Config.parse "bad-scale.cfg"
+        "[drive]\nrotation_distance: 0\nmicrosteps: 16.0\nfull_steps_per_rotation: 201\n")
+    check "independent scale errors accumulate without fabricating a pitch"
+        (case HostConfig.linearPitch "drive" invalidScale of D.Report _ (Left problems) -> length problems == 3; _ -> False)
     overridden <- report (Config.parse "overrides.cfg" (source <> "[stepper_x]\nPOSITION_MAX = 240 ; larger workspace\n"))
     changed <- report (HostConfig.motion overridden)
     _ <- right (Machine.admit (HostConfig.machine changed) known (point 0 0 0) (point 240 0 0))

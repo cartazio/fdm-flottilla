@@ -1,48 +1,24 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Klipper motion configuration chrome around the typed machine model.
 -- Author: Carter Schonwald
-module Fleetholm.Host.Configuration (Motion, motion, machine, maximumSpeed, maximumAcceleration) where
+module Fleetholm.Host.Configuration (Motion, motion, machine, maximumSpeed, maximumAcceleration, linearPitch) where
 
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Text.Read (readMaybe)
 import Fleetholm.Config.Klipper qualified as C
 import Fleetholm.Diagnostic
+import Fleetholm.Host.Configuration.Number qualified as Number
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Machine qualified as M
+import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
 
 data Motion = Motion
     { machine :: !M.Machine
     , maximumSpeed :: !(Quantity Speed Double)
     , maximumAcceleration :: !(Quantity Acceleration Double) } deriving (Eq, Show)
-
--- Normalize finite decimal syntax before asking Read to perform conversion.
--- Python configuration floats allow leading/trailing decimal points, a leading
--- plus, exponents and digit separators; Haskell's Read grammar differs.
-decimal :: Text -> Maybe Double
-decimal input = do
-    let original = T.unpack input
-        digit c = c >= '0' && c <= '9'
-        digits xs = not (null xs) && all digit xs
-        sign ('+':xs) = ("",xs)
-        sign ('-':xs) = ("-",xs)
-        sign xs = ("",xs)
-    if all (\(before,c,after) -> c /= '_' || digit before && digit after)
-        (zip3 (' ':original) original (drop 1 original ++ " ")) then pure () else Nothing
-    let (prefix,unsigned) = sign (filter (/= '_') original)
-        (mantissa,exponentPart) = break (\c -> c == 'e' || c == 'E') unsigned
-    suffix <- case exponentPart of
-        [] -> Just ""
-        _:rest -> let (s,ds) = sign rest in if digits ds then Just ("e" ++ s ++ ds) else Nothing
-    normalized <- case break (== '.') mantissa of
-        (whole,[]) | digits whole -> Just whole
-        (whole,'.':fraction) | all digit whole && all digit fraction && not (null (whole ++ fraction)) ->
-            Just ((if null whole then "0" else whole) ++ "." ++ (if null fraction then "0" else fraction))
-        _ -> Nothing
-    readMaybe (prefix ++ normalized ++ suffix)
 
 -- Only the motion-limit slice is consumed. Other raw sections/options remain
 -- in Document for their own elaborators. This establishes neither configured
@@ -66,7 +42,7 @@ motion document = case runValidation raw of
         Nothing -> case fallback of
             Just value -> pure value
             Nothing -> missing s k
-        Just (Located loc text) -> case decimal text of
+        Just (Located loc text) -> case Number.decimal text of
             Just value | not (isNaN value || isInfinite value) && predicate value -> pure value
             _ -> failure loc "invalid-number" ("invalid value for [" <> s <> "] " <> k)
     optional s k = case C.option s k document of
@@ -93,3 +69,37 @@ motion document = case runValidation raw of
         | otherwise = case M.interval (millimetres lo) (millimetres hi) of
             Right bounds -> pure bounds
             Left (problem :| _) -> failure (fieldAt s "position_max") "invalid-range" (T.pack (show problem))
+
+-- Nominal linear coordinate per emitted microstep. Gearing is a product of
+-- positive dimensionless ratios; direction inversion belongs to the pin/driver
+-- adapter. This reads neither grid origin nor a measured actuator position.
+linearPitch :: Text -> C.Document -> Report (Steps.Pitch Length)
+linearPitch name document = case runValidation values of
+    Report warnings (Left problems) -> Report warnings (Left problems)
+    Report _ (Right (rotation,microsteps,fullSteps,gearing)) ->
+        case Steps.pitch (millimetres (rotation / (fromInteger (microsteps*fullSteps) * gearing))) of
+            Right pitch -> Report [] (Right pitch)
+            Left problem -> Report [] (Left (Diagnostic Error at "invalid-pitch" (T.pack (show problem)) :| []))
+  where
+    at = fromMaybe (C.origin document) (C.section name document)
+    missing :: Text -> Validate a
+    missing key = failure at "missing-option" ("required option [" <> name <> "] " <> key)
+    count key fallback predicate = case C.option name key document of
+        Nothing -> maybe (missing key) pure fallback
+        Just (Located loc text) -> case Number.integer text of
+            Just value | predicate value -> pure value
+            _ -> failure loc "invalid-step-count" ("invalid " <> key)
+    distance = case C.option name "rotation_distance" document of
+        Nothing -> missing "rotation_distance"
+        Just (Located loc text) -> case Number.rational text of
+            Just value | value > 0 -> pure value
+            _ -> failure loc "invalid-rotation-distance" "rotation_distance must be a positive decimal distance"
+    gears = case C.option name "gear_ratio" document of
+        Nothing -> pure 1
+        Just (Located loc text) -> product <$> traverse (pair loc)
+            (filter (not . T.null) (map T.strip (T.splitOn "," text)))
+    pair loc text = case map (Number.rational . T.strip) (T.splitOn ":" text) of
+        [Just numerator,Just denominator] | numerator > 0 && denominator > 0 -> pure (numerator/denominator)
+        _ -> failure loc "invalid-gearing" ("expected a pair of positive gear quantities: " <> text)
+    values = (,,,) <$> distance <*> count "microsteps" Nothing (> 0)
+        <*> count "full_steps_per_rotation" (Just 200) (\n -> n > 0 && n `mod` 4 == 0) <*> gears

@@ -2301,7 +2301,7 @@ separators, optional signs, exponents and leading/trailing decimal points while
 rejecting nonfinite values and malformed spellings. Independent scalar failures
 accumulate before dependent range and cross-limit validation.
 
-This deliberately does not validate endstop positions, pins, step scaling,
+This deliberately does not validate endstop positions, pins,
 extrusion or thermal/connection configuration, and it establishes no physical
 reference knowledge. The integration fixture supplies those unrelated compiler
 inputs explicitly. A configured 235 mm X range then admits `G1 X235` and rejects
@@ -2309,6 +2309,51 @@ inputs explicitly. A configured 235 mm X range then admits `G1 X235` and rejects
 multiline macro text, comment conventions, accumulated failures, CoreXY/default
 limits and retained unknown-position rejection. This is a candidate library API;
 the existing CLI still selects its synthetic simulation profile.
+
+### Configured linear step pitch
+
+`Host.Configuration.linearPitch` consumes one explicitly selected configuration
+section and returns `Steps.Pitch Length`. Its nominal coordinate scale is
+
+\[
+  p = \frac{r}{N\,\mu\,\prod_i(g_i/h_i)},
+\]
+
+where \(r\) is `rotation_distance` in millimetres, \(N\) is
+`full_steps_per_rotation`, \(\mu\) is `microsteps`, and each gear pair is
+dimensionless. The pinned
+[step-distance reader](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/stepper.py#L287)
+supplies the conversion and defaults: microsteps are required and positive,
+full steps default to 200 and must be positive and divisible by four, and absent
+or empty gearing has product one. Those integer rules belong to the Klipper
+adapter rather than the generic step-grid representation.
+
+The candidate additionally requires every gear quantity to be positive. This
+is an explicit admissibility choice, stricter than upstream's unchecked float
+division in `parse_gear_ratio`; direction inversion is not encoded as a negative
+gear quantity. Independent distance, count and gear errors accumulate before a
+pitch can be produced. The caller still supplies the commanded grid origin and
+step index, and no physical position knowledge is established.
+
+Configuration numeric spelling now lives in a private shared helper. Motion
+limits convert to `Double`; nominal rotation distance and gear ratios convert
+directly from decimal spelling to `Rational` for the existing reference step
+kernel. This avoids an incidental binary-float round trip, but is neither
+bit-for-bit compatibility with upstream floating arithmetic nor a claim that the
+configured mechanical scale is physically exact. For example, `34.406` mm,
+200 full steps and 16 microsteps describe the nominal pitch
+\(17203/1600000\) mm; calibration error and microstep nonlinearity are outside
+that arithmetic identity.
+
+The integration test compiles a 1 mm move using a configured 40 mm rotation
+distance and 16 microsteps, then decodes/interprets its emitted firmware commands
+and checks for 80 forward pulses. A compound `50:17, 80:16` gear train with
+400 full steps yields \(17/40000\) mm per step. Invalid count spellings, the
+full-step divisibility rule, malformed gear pairs and nonpositive quantities are
+also exercised. Rotary configuration conversion remains open: its \(2\pi\)
+radians per revolution requires a declared numerical treatment, not an exact
+rational fiction. Existing rotary grids continue to accept explicit typed
+angular pitches.
 
 ## Remaining review and work
 
