@@ -78,7 +78,9 @@ relative includes, filename-pattern matching and the main file's autosave layer.
 File identity is separate from
 the name used for lookup and diagnostics. `Host.Configuration.motion`
 elaborates Cartesian/CoreXY workspace and velocity/acceleration limits. These
-values feed the existing machine model and compiler settings. `linearPitch`
+values feed the existing machine model and compiler settings. It also translates
+square-corner velocity into a typed junction deviation and reads the minimum
+cruise ratio. `linearPitch`
 elaborates rotation distance, microsteps, full steps and compound gearing into
 a typed linear step pitch. `extrusion` elaborates nozzle/filament geometry and
 extrusion admission limits, using the selected motion limits for Klipper defaults.

@@ -2572,6 +2572,35 @@ bounds: extrusion-only admission defaults do not implicitly become bounds on
 all pressure-compensated deposition. These checks establish command behavior,
 not filament dynamics or measured extrusion accuracy.
 
+### Configured cornering and cruise policy
+
+The motion elaborator now consumes `square_corner_velocity` (nonnegative,
+default 5 mm/s) and `minimum_cruise_ratio` (in [0, 1), default 0.5). These follow
+the [pinned toolhead settings and conversion](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/toolhead.py#L534).
+The configuration chrome translates the corner-speed convention into the
+planner's existing junction-deviation length:
+
+\[
+  d_j = (\sqrt{2}-1)\frac{v_{\square}^2}{a_{\max}}.
+\]
+
+The implementation uses typed squared speed and stopping distance to preserve
+the dimensional relationship. At a right-angle junction with otherwise inactive
+limits, the junction rule recovers the configured speed. This is a nominal
+planning convention, not a bound on measured tool-path deviation. Finite input
+fields that overflow the derived distance produce a located diagnostic.
+
+The configuration integration path now supplies these values to the compiler
+instead of injecting a 0.1 mm deviation and a fixed cruise ratio. Two consecutive
+100 mm orthogonal G-code moves check default 5 mm/s, explicit 12 mm/s, and zero
+junction speed. A separate 1 mm rest-to-rest move at 3000 mm/s² and a 0.75 cruise
+ratio reaches a peak squared speed of 750 mm²/s²: the ramps cover 0.25 mm and
+cruising covers 0.75 mm, giving a duration of \(1.25/\sqrt{750}\) seconds.
+The integration test checks that duration after interpretation and planning.
+Invalid corner and cruise fields accumulate diagnostics at their option lines.
+Runtime velocity-limit changes remain separate work; the new configuration
+accessors are provisional alongside the rest of the host API.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

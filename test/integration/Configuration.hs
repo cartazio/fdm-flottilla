@@ -8,10 +8,12 @@ import Data.Text qualified as T
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Config.Klipper qualified as Config
 import Fleetholm.Diagnostic qualified as D
+import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.Host.Configuration qualified as HostConfig
 import Fleetholm.Host.Configuration.File qualified as File
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Simulation qualified as Sim
+import Fleetholm.IR qualified as IR
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Machine qualified as Machine
 import Fleetholm.Motion.Compile qualified as Compile
@@ -23,6 +25,7 @@ import Fleetholm.Motion.Pressure.Audit qualified as PressureAudit
 import Fleetholm.Motion.Audit qualified as Audit
 import Fleetholm.Motion.Schedule qualified as Schedule
 import Fleetholm.Motion.Steps qualified as Steps
+import Fleetholm.Motion.Trajectory qualified as Trajectory
 import Fleetholm.Vector (Vector3 (..))
 import Firmware qualified
 import System.FilePath ((</>), takeFileName)
@@ -63,8 +66,10 @@ run = do
         (Machine.admit model Machine.unknown (point 0 0 0) (point 1 0 0) == Left (Machine.MustReference Machine.X NE.:| []))
     extruder <- report (HostConfig.extrusion motion "extruder" document)
     extrusion motion
+    junctions extruder known
     settings <- right (Compile.settings (Compile.SettingsSpec (HostConfig.maximumSpeed motion)
-        (HostConfig.maximumAcceleration motion) (millimetres 0.1) 0.5 extruder Extrusion.Cold model known))
+        (HostConfig.maximumAcceleration motion) (HostConfig.junctionDeviation motion)
+        (HostConfig.minimumCruiseRatio motion) extruder Extrusion.Cold model known))
     let Host.Report _ compiled = Host.gcode settings Path.EndpointKnots "configured.gcode" "G1 X235 F600\n"
         Host.Report _ rejected = Host.gcode settings Path.EndpointKnots "outside.gcode" "G1 X236 F600\n"
     _ <- right compiled
@@ -85,7 +90,8 @@ run = do
         (Steps.stepCount (Steps.index (Host.finalCursor output)) == 80 && length pulses == 80
             && all ((== Steps.Forward) . fst) pulses)
     hotSettings <- right (Compile.settings (Compile.SettingsSpec (HostConfig.maximumSpeed motion)
-        (HostConfig.maximumAcceleration motion) (millimetres 0.1) 0.5 extruder Extrusion.Ready model known))
+        (HostConfig.maximumAcceleration motion) (HostConfig.junctionDeviation motion)
+        (HostConfig.minimumCruiseRatio motion) extruder Extrusion.Ready model known))
     pressure hotSettings profile document
     let Host.Report _ hotResult = Host.gcode hotSettings Path.EndpointKnots "extrude.gcode" "G1 E4 F6000\n"
         Host.Report _ coldResult = Host.gcode settings Path.EndpointKnots "extrude.gcode" "G1 E4 F6000\n"
@@ -402,6 +408,52 @@ extrusion motion = do
         (case HostConfig.extrusion motion "extruder" narrow of
             D.Report _ (Left problems) -> map D.diagnosticCode (NE.toList problems) == ["filament-diameter"]
                 && map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems) == [3]
+            _ -> False)
+
+junctions :: Extrusion.Policy -> Machine.Knowledge -> IO ()
+junctions extruder known = do
+    let readMotion fields = report (Config.parse "junction.cfg" (source <> "\n[printer]\n" <> fields)) >>= report . HostConfig.motion
+        compile config text = do
+            settings <- right (Compile.settings (Compile.SettingsSpec (HostConfig.maximumSpeed config)
+                (HostConfig.maximumAcceleration config) (HostConfig.junctionDeviation config)
+                (HostConfig.minimumCruiseRatio config) extruder Extrusion.Cold (HostConfig.machine config) known))
+            (program,_) <- report (G.run G.initial (G.interpretText "junction.gcode" text))
+            let Compile.Compilation _ result = Compile.run settings IR.origin (Compile.emitProgram program)
+            snd <$> right result
+        near expected actual = abs (actual - expected) < 1e-10
+        cornerProgram = "G1 X100 F6000\nG1 Y100\n"
+        cornerSpeed trace = case [move | D.Located _ (Compile.Motion move) <- Compile.events trace] of
+            [_,second] -> case Trajectory.phases (Compile.profile second) of
+                phase:_ -> pure (inMillimetresPerSecond (Trajectory.phaseStartSpeed phase))
+                [] -> fail "second corner move has no phases"
+            _ -> fail "corner fixture must compile to two moves"
+    defaults <- readMotion ""
+    check "configured default junction deviation has length units"
+        (near (25 * (sqrt 2 - 1) / 3000) (inMillimetres (HostConfig.junctionDeviation defaults))
+            && HostConfig.minimumCruiseRatio defaults == 0.5)
+    defaultCorner <- compile defaults cornerProgram >>= cornerSpeed
+    check "default square corner velocity reaches the planned junction" (near 5 defaultCorner)
+    faster <- readMotion "square_corner_velocity: 12\nminimum_cruise_ratio: 0\n"
+    fastCorner <- compile faster cornerProgram >>= cornerSpeed
+    check "explicit square corner velocity changes the planned junction" (near 12 fastCorner)
+    stopped <- readMotion "square_corner_velocity: 0\n"
+    stoppedCorner <- compile stopped cornerProgram >>= cornerSpeed
+    check "zero square corner velocity brings a right-angle junction to rest" (stoppedCorner == 0)
+    cruise <- readMotion "minimum_cruise_ratio: 0.75\n"
+    cruiseTrace <- compile cruise "G1 X1 F18000\n"
+    -- The ramps occupy 0.25 mm, so v_peak^2 = 3000 * 0.25.
+    -- Their combined time is 0.5/v_peak; cruising adds 0.75/v_peak.
+    check "configured cruise ratio changes the short-move time law"
+        (near (1.25 / sqrt 750) (inSeconds (Compile.duration cruiseTrace)))
+    forM_ ["-0.1","1","nan"] $ \value -> do
+        invalid <- report (Config.parse "junction.cfg" (source <> "\n[printer]\nminimum_cruise_ratio: " <> value <> "\n"))
+        check "invalid cruise ratios fail at configuration elaboration"
+            (case HostConfig.motion invalid of D.Report _ (Left _) -> True; _ -> False)
+    invalid <- report (Config.parse "junction.cfg" (source <> "\n[printer]\nsquare_corner_velocity: -1\nminimum_cruise_ratio: 1\n"))
+    check "independent corner and cruise errors accumulate at their option lines"
+        (case HostConfig.motion invalid of
+            D.Report _ (Left problems) -> map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems)
+                == [length (T.lines source) + 3, length (T.lines source) + 4]
             _ -> False)
 
 pressure :: Compile.Settings -> Sim.Profile -> Config.Document -> IO ()

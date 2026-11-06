@@ -3,6 +3,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.Host.Configuration
     ( Motion, motion, machine, maximumSpeed, maximumAcceleration, linearPitch, extrusion
+    , junctionDeviation, minimumCruiseRatio
     , Pressure, pressure, pressureAdvance, pressureWindow, pressureMode
     ) where
 
@@ -23,7 +24,9 @@ import Fleetholm.Vector (Vector3 (..))
 data Motion = Motion
     { machine :: !M.Machine
     , maximumSpeed :: !(Quantity Speed Double)
-    , maximumAcceleration :: !(Quantity Acceleration Double) } deriving (Eq, Show)
+    , maximumAcceleration :: !(Quantity Acceleration Double)
+    , junctionDeviation :: !(Quantity Length Double)
+    , minimumCruiseRatio :: !Double } deriving (Eq, Show)
 
 sectionLocation :: C.Document -> Text -> Span
 sectionLocation document name = fromMaybe (C.origin document) (C.section name document)
@@ -52,12 +55,13 @@ optionalDecimal document name key predicate = case C.option name key document of
 motion :: C.Document -> Report Motion
 motion document = case runValidation raw of
     Report warnings (Left problems) -> Report warnings (Left problems)
-    Report _ (Right (kinematics,v,a,zv,za,ranges)) -> case runValidation
-        ((,,) <$> traverse checkRange ranges <*> vertical "max_z_velocity" v zv <*> vertical "max_z_accel" a za) of
+    Report _ (Right ((kinematics,v,a,zv,za,ranges),(corner,cruise))) -> case runValidation
+        ((,,,) <$> traverse checkRange ranges <*> vertical "max_z_velocity" v zv
+            <*> vertical "max_z_accel" a za <*> deviation corner a) of
             Report warnings (Left problems) -> Report warnings (Left problems)
-            Report _ (Right (bounds,zSpeed,zAcceleration)) -> case M.machine kinematics bounds
+            Report _ (Right (bounds,zSpeed,zAcceleration,jd)) -> case M.machine kinematics bounds
                 (millimetresPerSecond zSpeed) (millimetresPerSecondSquared zAcceleration) of
-                    Right model -> Report [] (Right (Motion model (millimetresPerSecond v) (millimetresPerSecondSquared a)))
+                    Right model -> Report [] (Right (Motion model (millimetresPerSecond v) (millimetresPerSecondSquared a) jd cruise))
                     Left problems -> Report [] (Left (fmap (\p -> Diagnostic Error (at "printer") "invalid-machine" (T.pack (show p))) problems))
   where
     at = sectionLocation document
@@ -74,10 +78,24 @@ motion document = case runValidation raw of
             _ -> failure loc "unsupported-kinematics" "motion elaboration currently supports cartesian and corexy"
     range s = (s,,) <$> number s "position_min" (const True) (Just 0)
                     <*> number s "position_max" (const True) Nothing
-    raw = (,,,,,) <$> transform <*> number "printer" "max_velocity" (> 0) Nothing
+    raw = (,) <$> limits <*> ((,)
+        <$> number "printer" "square_corner_velocity" (>= 0) (Just 5)
+        <*> number "printer" "minimum_cruise_ratio" (\r -> r >= 0 && r < 1) (Just 0.5))
+    limits = (,,,,,) <$> transform <*> number "printer" "max_velocity" (> 0) Nothing
         <*> number "printer" "max_accel" (> 0) Nothing
         <*> optional "printer" "max_z_velocity" <*> optional "printer" "max_z_accel"
         <*> (Vector3 <$> range "stepper_x" <*> range "stepper_y" <*> range "stepper_z")
+    -- The right-angle junction rule gives jd = v_corner^2 (sqrt 2 - 1) / a.
+    -- Express it through a stopping distance so the speed/acceleration/length
+    -- relationship remains dimensionally checked; this is nominal geometry.
+    deviation corner acceleration =
+        let jd = scale (2 * (sqrt 2 - 1)) (stoppingDistance (squareSpeed (millimetresPerSecond corner))
+                (millimetresPerSecondSquared acceleration))
+            value = inMillimetres jd
+        in if isNaN value || isInfinite value
+            then failure (fieldAt "printer" "square_corner_velocity") "invalid-junction-deviation"
+                "square_corner_velocity and max_accel produce an unrepresentable junction deviation"
+            else pure jd
     vertical key bound value = case value of
         Nothing -> pure bound
         Just x | x <= bound -> pure x
