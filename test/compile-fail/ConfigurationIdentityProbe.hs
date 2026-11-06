@@ -4,6 +4,7 @@ module ConfigurationIdentityProbe where
 import Data.Coerce (coerce)
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
+import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 data Primary
 data Secondary
 data Axis
@@ -18,7 +19,9 @@ probe :: Image.Binding Axis Primary -> Image.Binding Axis Secondary
 probe :: Image.Build Primary () -> Image.Build Secondary ()
 #elif PROBE == 4
 probe :: Image.Image Primary () -> Image.Image Secondary ()
-#else
+#elif PROBE == 5
 probe :: Configure.Plan Primary -> Configure.Plan Secondary
+#else
+probe :: Signal.Selection Primary -> Signal.Selection Secondary
 #endif
 probe = coerce

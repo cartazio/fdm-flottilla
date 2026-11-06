@@ -119,8 +119,12 @@ honors firmware pin reservations, and publishes no partial image on failure.
 `Host.Configuration.Stepper` elaborates Klipper pin qualifiers, inversion and
 nominal pulse seconds into those declarations. The startup test now begins with
 that configuration text and uses the compiled binding for application traffic.
-The image compiler currently supports stepper objects; driver capability
-selection, board aliases and the other firmware object families remain work.
+The image compiler currently supports stepper objects. Its Klipper signal selector
+combines declared driver capability, pin polarity and firmware metadata, and
+retains the required driver mode in each binding. Both-edge selection and nominal
+pulse rounding are separate choices; legacy zero-tick mode sentinels are explicit
+and diagnosed. Driver register programming, board aliases and the other firmware
+object families remain work.
 Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 

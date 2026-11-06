@@ -2,7 +2,7 @@
 -- Firmware identity data and schema resolution, not connection ownership.
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.Dictionary
-    ( Dictionary, Problem (..), parse, identify, raw, commandId, responseId, enumerationValue, reservations, stepperTags, clockRate ) where
+    ( Dictionary, Problem (..), parse, identify, raw, commandId, responseId, enumerationValue, reservations, wordConstant, stepperTags, clockRate ) where
 
 import Codec.Compression.Zlib.Internal qualified as Zlib
 import Data.Aeson ((.:), (.:?), (.!=))
@@ -35,6 +35,7 @@ data Problem = InvalidJSON !String | InvalidSchema !String
     | MissingEnumeration !Text | InvalidEnumeration !Text !String | UnknownEnumerationValue !Text !Text
     | AmbiguousEnumerationValue !Text !Text ![Word32]
     | InvalidReservation !Text
+    | InvalidWordConstant !Text
     | InvalidCompression !String | TrailingCompressedData
     deriving (Eq, Show)
 
@@ -141,3 +142,12 @@ clockRate (Dictionary _ _ _ constants _) = case Map.lookup "CLOCK_FREQ" constant
     Nothing -> Left MissingClockFrequency
     Just (JSON.Number frequency) -> first (const InvalidClockFrequency) (Clock.rate (toRational frequency))
     Just _ -> Left InvalidClockFrequency
+
+-- Absence and malformed capability metadata are distinct. The firmware's
+-- numeric constants are JSON numbers, not strings or truthy JSON values.
+wordConstant :: Text -> Dictionary -> Either Problem (Maybe Word32)
+wordConstant name (Dictionary _ _ _ constants _) = case Map.lookup name constants of
+    Nothing -> Right Nothing
+    Just value -> case parseEither JSON.parseJSON value :: Either String Word32 of
+        Left _ -> Left (InvalidWordConstant name)
+        Right number -> Right (Just number)

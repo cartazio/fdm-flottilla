@@ -2,7 +2,7 @@
 -- Author: Carter Schonwald
 module ConfigurationImage (run) where
 
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import Data.ByteString qualified as B
 import Data.List.NonEmpty qualified as NE
 import Data.Text qualified as T
@@ -12,6 +12,7 @@ import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
+import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Diagnostic
 import Fleetholm.Config.Klipper qualified as SourceConfig
@@ -28,7 +29,7 @@ at line = Span (Source "actuators.cfg" line) 1 16
 spec :: Int -> T.Text -> T.Text -> T.Text -> Image.Stepper
 spec line name step direction = Image.Stepper (Located (at line) name)
     (Located (at (line+1)) step) (Located (at (line+2)) direction)
-    Stepper.Rising Image.Normal (Located (at (line+3)) (seconds (2/1000000)))
+    Signal.ActiveHigh Image.Normal (Located (at (line+3)) (seconds (2/1000000)))
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -45,7 +46,7 @@ run = do
         "[rotary]\nstep_pin: !aux:PA0\ndir_pin: !aux:PA1\nstep_pulse_duration: 0.0000014\n")
     parsed <- success (Frontend.stepper "aux" (seconds (2/1000000)) "rotary" document)
     check "configuration chrome preserves pin polarity and nominal units"
-        (locatedValue (Image.stepPin parsed) == "PA0" && Image.stepEdge parsed == Stepper.Falling
+        (locatedValue (Image.stepPin parsed) == "PA0" && Image.stepPolarity parsed == Signal.ActiveLow
             && Image.directionSense parsed == Image.Reversed && locatedValue (Image.pulseWidth parsed) == seconds (14/10000000))
     invalid <- success (SourceConfig.parse "bad-axis.cfg"
         "[motor]\nstep_pin: ^PA0\ndir_pin: remote:PA1\nstep_pulse_duration: -0.000001\n")
@@ -103,6 +104,33 @@ run = do
     check "allocation-count overflow is diagnosed before any object identity can wrap"
         (length (filter ((== "object-capacity") . diagnosticCode) (reportDiagnostics tooMany)) == 1)
     configTags <- right (Config.resolve dictionary)
+    let firmware constants = right (Dictionary.parse (T.encodeUtf8 (T.replace "\"MCU\": \"synthetic\""
+            ("\"MCU\":\"synthetic\"" <> constants) (T.decodeUtf8 bytes))))
+        fast = (spec 70 "fast" "PA0" "PA1")
+            {Image.pulseWidth=Located (at 73) (seconds (1/10000000)),Image.stepPolarity=Signal.ActiveLow}
+        compiledWith target driver = Image.compile (at 1) target Stepper.RoundUpNominal token (Image.stepperWith driver fast)
+    modern <- firmware ",\"STEPPER_STEP_BOTH_EDGE\":1"
+    legacy <- firmware ",\"STEPPER_BOTH_EDGE\":1"
+    setupTag <- right (Stepper.resolve dictionary)
+    forM_ [(modern,Signal.SwitchableDriver,Stepper.BothEdges,2,Signal.BothEdgeMode)
+          ,(legacy,Signal.SwitchableDriver,Stepper.BothEdges,0,Signal.BothEdgeMode)
+          ,(dictionary,Signal.SwitchableDriver,Stepper.Falling,2,Signal.SingleEdgeMode)
+          ,(modern,Signal.SingleEdgeDriver,Stepper.Falling,2,Signal.SingleEdgeMode)] $ \(target,driver,mode,ticks,requiredMode) -> do
+        selected <- success (compiledWith target driver)
+        let binding = Image.bindings selected
+        check "binding carries the driver mode paired with compiled MCU setup"
+            (Signal.driverMode (Image.signal binding) == requiredMode)
+        case Image.creation selected of
+            [_,body,_] -> do
+                (setup,rest) <- right (Stepper.decode setupTag (Image.objectId binding) (W.payloadBytes body))
+                check "selected edge and nominal ticks reach emitted configuration"
+                    (Stepper.edge setup == mode && Stepper.pulseTickCount (Stepper.pulse setup) == ticks && B.null rest)
+            _ -> fail "unexpected selected signal image layout"
+    let legacyCodes = map diagnosticCode (reportDiagnostics (compiledWith legacy Signal.SwitchableDriver))
+    check "legacy sentinel is diagnosed without being mislabeled as duration rounding"
+        ("legacy-step-pulse" `elem` legacyCodes && "pulse-rounded" `notElem` legacyCodes)
+    check "requested both-edge optimization reports its fallback"
+        ("step-edge-fallback" `elem` map diagnosticCode (reportDiagnostics (compiledWith dictionary Signal.SwitchableDriver)))
     case Image.creation image of
         allocation:_:_:finalization:[] -> do
             check "allocation count follows the compiled roster"

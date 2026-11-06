@@ -32,6 +32,7 @@ import Identify qualified
 import Connection qualified
 import FirmwareConfiguration qualified
 import StepperConfiguration qualified
+import StepperSignal qualified
 import ConfigurationImage qualified
 
 check :: String -> Bool -> IO ()
@@ -48,6 +49,7 @@ main = do
     Dictionary.run
     FirmwareConfiguration.run
     StepperConfiguration.run
+    StepperSignal.run
     ConfigurationImage.run
     Identify.run
     Connection.run

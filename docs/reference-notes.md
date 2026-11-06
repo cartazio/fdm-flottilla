@@ -2995,8 +2995,8 @@ round upward at the supplied nominal frequency. At 12 MHz, 1.4 microseconds is
 nonnegative conversion rule, without claiming identical floating-point input
 rounding. Upward rounding avoids shortening at that rate; neither variant
 establishes a physical minimum without frequency bounds and GPIO timing
-semantics. Both-edge eligibility and older firmware's zero-width conventions
-remain capability-selection work. The wire AST and both quantizers remain
+semantics. The signal-selection candidate below handles both-edge eligibility
+and older firmware's zero-width convention. The wire AST and both quantizers remain
 provisional candidates for Carter's approval.
 
 ### Configuration execution ownership
@@ -3127,8 +3127,8 @@ available for additional supplied commands; it is not a compiler-validation proo
 `step_pulse_duration` in seconds with the pinned source's zero-to-one-millisecond
 range. Unqualified pins mean the chip named `mcu`. The caller supplies the
 driver-specific default pulse duration; the frontend does not invent a TMC or
-other driver profile. Both-edge capability selection remains upstream of the
-image compiler's explicitly selected wire mode. Resolving a firmware pin name
+other driver profile. It retains step-pin polarity; the image compiler selects
+the wire mode from explicit driver capability and firmware metadata. Resolving a firmware pin name
 alone does not establish output capability or physical timing.
 
 Integration now connects configuration text, this elaborator, image compilation,
@@ -3142,6 +3142,63 @@ compilation only; they do not claim completion of six-axis motion planning.
 Other firmware object families, board aliases, enable-pin sharing, driver
 configuration and hardware readiness remain unfinished. This builder is an
 executable design candidate awaiting Carter's approval.
+
+### Step signal selection and driver obligations
+
+`Backend.Klipper.StepperSignal` is a provisional compatibility policy, kept in
+the Klipper backend. Its input separates three facts: the nominal duration
+requested by the frontend, pin polarity, and whether the embedding driver can
+be programmed for either single-edge or both-edge operation. The firmware
+dictionary supplies capabilities. `Selection device` returns the MCU edge
+mode, encoded ticks, original duration, encoding interpretation and selection
+reason. Its required driver mode is derived from the MCU mode; there are no two
+independently mutable mode fields that could disagree.
+
+The policy follows the pinned host's
+[selection predicate](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/stepper.py#L78):
+a single-edge driver stays single-edge; switchable drivers fall back above
+500 ns, above 150 ns with the legacy flag, when neither both-edge capability
+is advertised, or when optimized unstep is advertised. The original polarity
+survives every fallback. At exactly 150 ns and 500 ns, the respective duration
+test permits both edges. The legacy flag causes zero pulse ticks to be emitted
+when both edges are selected, even when the modern flag is also present.
+Missing numeric constants mean zero; malformed present constants produce a
+diagnostic rather than silently disabling a feature. This strict metadata
+handling deliberately does not reproduce Python's permissive integer conversion.
+
+Selection and quantization answer different questions. At 12 MHz a 100 ns
+request is 1.2 nominal ticks. The two rounding candidates encode one or two
+ticks without changing the selected edge mode. A legacy selection instead
+encodes a tagged zero sentinel and retains the original 100 ns request.
+Its warning is `legacy-step-pulse`, not `pulse-rounded`: zero here is a protocol
+convention, not a claim that the electrical requirement vanished. This old
+encoding is supported by the pinned host's compatibility branch; no old firmware
+execution has been validated by these tests.
+
+Nor does nominal rounding establish a physical pulse-width bound. The current
+[firmware's optimized paths](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c#L131)
+can select event routines that do not schedule `step_pulse_ticks` directly.
+Oscillator bounds, GPIO transitions, driver setup/hold and minimum intervening
+step times require their own physical account. This selector does not alter the
+motion planner or certify those constraints.
+
+`Image.stepper` declares a single-edge driver. `Image.stepperWith` accepts an
+explicit driver capability and compiles the selected signal. `Image.signal`
+retains that selection on the resulting typed binding; fallback and legacy
+encoding warnings survive the image compiler's validation. The embedding
+driver must program the returned mode before motion. This is a concrete
+unfinished dependency: upstream's
+[TMC connect handler](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/tmc.py#L497)
+sets `dedge` after learning the selection. Fleetholm has not yet implemented
+that register-programming path or an execution-readiness proof.
+
+Tests exercise 192 combinations of firmware profile, polarity, driver capability
+and nominal duration, plus explicit threshold and malformed-metadata cases.
+Image integration independently decodes the emitted setup fields for modern,
+legacy and fallback cases and checks the driver obligation retained by the
+binding. GHC rejects cross-device coercion of selections and record updates
+through their accessors. These witnesses support the executable candidate;
+they do not finalize its API or establish physical driver behavior.
 
 ## Remaining review and work
 

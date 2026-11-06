@@ -7,7 +7,7 @@ import Data.Char (isSpace)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
-import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
+import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 import Fleetholm.Config.Klipper qualified as C
 import Fleetholm.Diagnostic
 import Fleetholm.Host.Configuration.Field
@@ -24,7 +24,7 @@ stepper chip defaultPulse name document = runValidation $
     origin = sectionLocation document name
     make (step,invertedStep) (direction,invertedDirection) pulse =
         Image.Stepper (Located origin name) step direction
-            (if invertedStep then Stepper.Falling else Stepper.Rising)
+            (if invertedStep then Signal.ActiveLow else Signal.ActiveHigh)
             (if invertedDirection then Image.Reversed else Image.Normal) pulse
     pin key = case C.option name key document of
         Nothing -> missingField document name key
