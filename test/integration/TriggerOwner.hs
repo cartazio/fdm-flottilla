@@ -29,10 +29,17 @@ wire = B.concat . map (W.encodeWord32 W.NativeBits)
 run :: C.Instant C.Host -> Connection.Session link device a -> a -> IO ()
 run now connection metadata = do
     samples <- right (E.sampling 180 4 12000 False)
-    timing <- right (Owner.schedule (C.wireTick 1200000) 360000 1200000)
+    timing <- right (Owner.schedule (C.tick 1200000) 360000 1200000)
     let plan = Owner.Plan (T.group 2) (E.input 1) (Owner.motor (S.objectId 0) :| []) samples timing
-        begin = Owner.begin plan metadata now (C.after (seconds 60) now) connection
+        setupBy = C.after (seconds 1) now
+        begin = Owner.begin plan metadata now setupBy (C.after (seconds 60) now) connection
     initial <- right begin
+    let (lateSetup,missedSetup) = Owner.run initial (Owner.service setupBy Replay.Contiguous)
+    check "an unstarted setup expires independently of the activation deadline"
+        (lateSetup == Left (Owner.Lifecycle (Owner.SetupExpired setupBy)) && Owner.result missedSetup == Nothing)
+    check "setup deadline must be future and no later than the activation deadline"
+        (isLeft (Owner.begin plan metadata now now (C.after (seconds 60) now) connection)
+            && isLeft (Owner.begin plan metadata now (C.after (seconds 61) now) (C.after (seconds 60) now) connection))
     -- Requesting cancellation before anything is sent must still attach the
     -- motor before firing, and must not leave a switch timer newly armed.
     let ((),cancelled) = Owner.run initial (Owner.cancel T.hostRequest)
@@ -69,6 +76,15 @@ run now connection metadata = do
     (ca,cs) <- exchange [21,1,0,0,0,0,0,0,0] [] (C.after (seconds (3/100)) t2,timeoutSettled)
     _ <- exchange [27,2,2] [[29,2,0,2,0]] (ca,cs)
     (t3,a3) <- exchange [26,2,2400000] [] (t2,a2)
+    (armingOutput,armingWriting) <- issue [21,1,1200000,180,4,12000,0,2,1] (t3,a3)
+    armingAck <- responseTo armingOutput []
+    let (armingReceived,armingAnswered) = Owner.run armingWriting
+            (Owner.receive (C.after (seconds (-1/100)) setupBy) armingAck)
+    _ <- right armingReceived
+    let (armingLate,armingExpired) = Owner.run armingAnswered
+            (Owner.complete setupBy (Link.identifier armingOutput) Link.Submitted)
+    check "a processed arming command still needs its callback before setup expiry"
+        (armingLate == Left (Owner.Lifecycle (Owner.SetupExpired setupBy)) && Owner.result armingExpired == Nothing)
     (t4,a4) <- exchange [21,1,1200000,180,4,12000,0,2,1] [[29,2,1,0,1560000]] (t3,a3)
     -- Renewal uses the report's device clock, never the host delivery time.
     (t5,a5) <- exchange [26,2,2760000] [[29,2,0,4,1600000]] (t4,a4)
@@ -77,11 +93,11 @@ run now connection metadata = do
     check "a watchdog stop retains its reason through explicit cleanup"
         (case Owner.result finished of Just report -> T.triggerReason report == T.commsTimeout; _ -> False)
     check "watchdog schedule rejects zero periods and periods that cannot renew before expiry"
-        (all isLeft [Owner.schedule (C.wireTick 0) 0 100
-                    ,Owner.schedule (C.wireTick 0) 100 100
-                    ,Owner.schedule (C.wireTick 0) 1 2147483648])
+        (all isLeft [Owner.schedule (C.tick 0) 0 100
+                    ,Owner.schedule (C.tick 0) 100 100
+                    ,Owner.schedule (C.tick 0) 1 2147483648])
     check "group, sensor and motor object identities must be disjoint"
-        (case Owner.begin (plan {Owner.triggerGroup=T.group 0}) metadata now (C.after (seconds 60) now) connection of
+        (case Owner.begin (plan {Owner.triggerGroup=T.group 0}) metadata now setupBy (C.after (seconds 60) now) connection of
             Left (Owner.DuplicateObjects [0]) -> True; _ -> False)
     fault (Owner.Lifecycle Owner.MissingStopReport) [27,2,2] [] (at3,s3)
     fault (Owner.Lifecycle (Owner.ConflictingReasons T.commsTimeout T.endstopHit))
@@ -120,8 +136,8 @@ run now connection metadata = do
     let base = maxBound - 600000 :: Word32
         lease = 1200000
         newer = base + 360000
-    wrapped <- right (Owner.schedule (C.wireTick base) 360000 lease)
-    wrapping <- right (Owner.begin (plan {Owner.timing=wrapped}) metadata now expires connection)
+    wrapped <- right (Owner.schedule (C.tick (toInteger base)) 360000 lease)
+    wrapping <- right (Owner.begin (plan {Owner.timing=wrapped}) metadata now setupBy expires connection)
     w1 <- exchange [25,2,base,360000,4] [] (now,wrapping)
     w2 <- exchange [28,0,2] [] w1
     w3 <- exchange [26,2,base+lease] [] w2
@@ -129,6 +145,9 @@ run now connection metadata = do
     (afterRenew,renewed) <- exchange [26,2,newer+lease] [[29,2,1,0,base+100],[29,3,0,1,0]] w4
     let (idle,_) = Owner.run renewed (Owner.service afterRenew Replay.Contiguous)
     check "wrapped renewal advances once; stale and unrelated reports add no work" (idle == Right Link.NoOutput)
+    let (pastSetup,monitoring) = Owner.run renewed (Owner.service (C.after (seconds 2) now) Replay.Contiguous)
+    check "a settled activation no longer carries the setup deadline"
+        (pastSetup == Right Link.NoOutput && Owner.failure monitoring == Nothing && Owner.nextWake monitoring == Just expires)
   where isLeft (Left _) = True; isLeft _ = False
 
 -- Exercise real framing, ACK processing and callback ownership. Data responses

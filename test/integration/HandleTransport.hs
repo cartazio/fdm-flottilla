@@ -53,6 +53,7 @@ import Fleetholm.Runtime.ClockObservation qualified as Observation
 import Fleetholm.Runtime.ClockTracking qualified as Tracking
 import Fleetholm.Runtime.Klipper.Run qualified as Run
 import Fleetholm.Runtime.Klipper.Trigger qualified as TriggerRuntime
+import Fleetholm.Host.Klipper.Trigger qualified as TriggerHost
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
@@ -120,14 +121,15 @@ run = do
                         liftIO (check "queued future motion leaves the reported position unchanged"
                             (QueryOwner.receivedAt queued < horizon
                                 && QueryCodec.positionCount (QueryOwner.reading queued) == 0))
-                        (verified,_) <- queryClock positionRead
+                        (verified,triggerClock) <- queryClock positionRead
                         samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
-                        triggerSchedule <- liftIO (right (TriggerRuntime.schedule (C.lowWord firstTick) 360000 1200000))
+                        triggerSchedule <- liftIO (right (TriggerRuntime.schedule firstTick 360000 1200000))
                         cancelAt <- Port.now
                         let stopPlan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware)
                                 (TriggerRuntime.motor (Image.objectId binding) :| []) samples triggerSchedule
                             expires = C.after (seconds 5) cancelAt
-                        activation <- liftIO (right (TriggerRuntime.begin stopPlan (Right ()) cancelAt expires verified))
+                            setupBy = min horizon (C.after (seconds 1) cancelAt)
+                        activation <- liftIO (right (TriggerHost.begin stopPlan (Right ()) cancelAt setupBy expires triggerClock verified))
                         let ((),stopping) = TriggerRuntime.run activation (TriggerRuntime.cancel TriggerCodec.hostRequest)
                         stopOutcome <- Run.trigger (Run.Options expires Replay.Contiguous) (const (pure ())) stopping
                         cancelled <- case stopOutcome of

@@ -3898,8 +3898,9 @@ equality and firmware shutdown beside a valid stop report. Type probes reject
 cross-group, cross-sensor, cross-device and cross-connection coercions. These
 tests supply protocol events; they are not a physical timing or mechanical model.
 
-The remaining host composition must admit setup against the motion start,
-integrate finite or streamed search motion, request completion when the search
+Initial timer admission and a separate setup deadline are now implemented below.
+The remaining host composition must integrate finite or streamed search motion,
+request completion when the search
 ends without a hit, query stopped positions, reconcile them with kinematics, and
 establish a reference. The lifecycle and its APIs remain provisional candidates.
 The exclusive adapter remains available for finite operations. Shared machine
@@ -3953,6 +3954,63 @@ The same core continues to pass the exclusive adapter's cancellation, withdrawal
 watchdog, deadline and shutdown cases. This verifies the separation needed by a
 shared service; it does not claim an implemented thermal scheduler or a physical
 machine model. The batch interface and the embedding remain provisional.
+
+## Admitting the initial trigger timers
+
+A valid period is not a valid absolute timer placement. Starting a group schedules
+its report timer immediately; setting the timeout schedules another absolute timer;
+arming the endstop schedules its first sample. These are separate command handlers
+in the pinned firmware:
+[`trsync_start` and `trsync_set_timeout`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L118),
+and [`endstop_home`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/endstop.c#L76).
+The host must retain an unwrapped clock coordinate until it has checked placement.
+Reducing to a low word first erases the distinction between a nearby future time
+and a time one counter revolution away.
+
+`Host.Klipper.Trigger.admit` uses the existing varying-rate clock tracker. Let
+`n` be the earliest host dispatch time and `d` the exclusive setup deadline.
+The tracker supplies a lower reachable device-clock coordinate `l(n)` and an
+upper coordinate `u(d)`. Let `s` be the common first report/sample tick and `L`
+the watchdog lease. The initial expiry is `e = s + L`. Admission requires:
+
+```
+n < d
+s > u(d)
+e - floor(l(n)) < 2^31
+```
+
+Positive clock rates make the endpoints sufficient: every dispatch in `[n,d)`
+occurs before `s`, and the furthest initial timer, `e`, is within the signed
+timer horizon even from the earliest possible counter value. The schedule
+constructor already establishes `0 < report period < L < 2^31`. The encoder
+then reduces `s` and `e` to their low words. This is conditional on the supplied
+rate band and continuing MCU epoch; nominal `CLOCK_FREQ` is not that evidence.
+
+The floor in the last inequality matters. Firmware compares integer clock words
+using [signed subtraction](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/generic/timer_irq.c#L27).
+If `l(n) = 0.5` and `e = 2^31`, subtracting the fractional coordinate would accept
+the placement even though the actual counter can still be zero. The new regression
+reproduced this error in the existing finite-motion preload admission, which now
+also uses the floor counter. This is a counter-representation boundary, not a
+claim of sub-tick physical measurement accuracy.
+
+`Host.Klipper.Trigger.begin` admits the schedule and passes the setup deadline to
+the protocol. The deadline remains a wakeup while starting, attaching or arming;
+missing it latches `SetupExpired`. In the exclusive adapter, arming must have both
+firmware processing receipts and settled local writes before the deadline.
+Monitoring, renewal and cleanup use the separate activation deadline. Cancellation
+can bypass unsent arming and proceed to cleanup; expiry never certifies cleanup.
+
+Tests cover strict deadline equality, the initial expiry crossing the timer
+horizon while the first report remains inside it, fractional counter bounds, and
+translations across low-word wraps. Transition tests cover late arming callbacks
+and monitoring beyond the setup deadline. The pipe scenario now uses a fresh
+clock observation to admit the trigger before cancelling preloaded motion.
+That scenario still cancels before sampling; it does not simulate a timed switch
+hit. Neither this admission nor the deadline monitor proves a transmission-latency
+bound. Sampling-period validity, subsequent renewal admission, motion ordering,
+and recovery after a partial setup remain separate obligations. APIs remain
+provisional.
 
 ## Remaining review and work
 

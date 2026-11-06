@@ -2,7 +2,7 @@
 -- Exclusive connection adapter for the independently composable protocol.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Trigger
-    ( Motor, motor, Schedule, schedule, ScheduleProblem (..), Plan (..)
+    ( Motor, motor, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
     , Session, Control, run, begin, StartProblem (..), Problem (..), Failure (..)
     , cancel, withdrawn, result, release, failure, nextWake, service, receive, complete ) where
 
@@ -18,13 +18,13 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Publish qualified as Publish
-import Fleetholm.Runtime.Klipper.Trigger.Protocol (Motor,motor,Schedule,schedule,ScheduleProblem (..),Plan (..),Failure (..))
+import Fleetholm.Runtime.Klipper.Trigger.Protocol (Motor,motor,Schedule,schedule,firstSample,initialExpiry,ScheduleProblem (..),Plan (..),Failure (..))
 import Fleetholm.Runtime.Klipper.Trigger.Protocol qualified as P
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Outbox qualified as Outbox
 import Fleetholm.Runtime.Replay qualified as Replay
 
-data StartProblem link = NotIdentified | InvalidDeadline | DuplicateObjects ![Word8]
+data StartProblem link = NotIdentified | InvalidDeadline | InvalidSetupDeadline | DuplicateObjects ![Word8]
     | Dictionary !D.Problem | Payload !W.FrameProblem | PublicationStart !(Publish.StartProblem link) deriving (Eq,Show)
 data Problem link = Transport !(Connection.Problem link) | Publication !(Publish.Problem link)
     | Lifecycle !Failure | Transition !(Publish.StartProblem link) deriving (Eq,Show)
@@ -37,14 +37,15 @@ data Session link event sensor device a = Session
 -- This adapter retains exclusive connection ownership. A shared machine service
 -- embeds Protocol.State directly and routes its own processed receipts/reports.
 begin :: Plan event sensor device -> a -> C.Instant C.Host -> C.Instant C.Host
-    -> Connection.Session link device a -> Either (StartProblem link) (Session link event sensor device a)
-begin specification value now expires connection = do
+    -> C.Instant C.Host -> Connection.Session link device a -> Either (StartProblem link) (Session link event sensor device a)
+begin specification value now setupBy expires connection = do
     dictionary <- maybe (Left NotIdentified) Right (Connection.dictionary connection)
-    (batch,waiting) <- first preparation (P.prepare specification dictionary now expires)
+    (batch,waiting) <- first preparation (P.prepare specification dictionary now setupBy expires)
     publisher <- first PublicationStart (publication now value (P.payloads batch) connection)
     pure (Session (Publishing (P.ticket batch) publisher) waiting value Outbox.empty Nothing)
   where preparation = \case
             P.InvalidDeadline -> InvalidDeadline
+            P.InvalidSetupDeadline -> InvalidSetupDeadline
             P.DuplicateObjects objects -> DuplicateObjects objects
             P.Dictionary problem -> Dictionary problem
             P.Payload problem -> Payload problem

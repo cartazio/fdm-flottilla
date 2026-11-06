@@ -173,6 +173,7 @@ library host
     hs-source-dirs: src/host
     exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation Fleetholm.Host.Configuration
                      Fleetholm.Host.Klipper.Preload
+                     Fleetholm.Host.Klipper.Trigger
                      Fleetholm.Host.Configuration.File Fleetholm.Host.Configuration.Shaper Fleetholm.Host.Configuration.Stepper
     other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob Fleetholm.Host.Configuration.Field
     build-depends: functional-print-controller-fleetholm,
@@ -203,7 +204,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware FixtureClock Publication PublicationOwner BufferedMotion ReservationReceipt Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery PositionQuery Shutdown Preload Endstop Trigger TriggerOwner TriggerComposition
+    other-modules: Schedule Rotary Head Firmware FixtureClock Publication PublicationOwner BufferedMotion ReservationReceipt Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery PositionQuery Shutdown Preload Endstop Trigger TriggerOwner TriggerComposition TriggerAdmission
     ghc-options: -threaded -rtsopts
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,

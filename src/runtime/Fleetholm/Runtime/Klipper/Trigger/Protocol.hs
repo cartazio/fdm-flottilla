@@ -3,7 +3,7 @@
 -- Trigger lifecycle independent of connection ownership and I/O arbitration.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Trigger.Protocol
-    ( Motor, motor, Schedule, schedule, ScheduleProblem (..), Plan (..)
+    ( Motor, motor, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
     , State, Control, run, prepare, Preparation (..), Failure (..)
     , Batch, payloads, Ticket, ticket, offer, processed, observe, advance, cancel
     , result, failure, nextWake, withdrawRequested ) where
@@ -29,24 +29,27 @@ motor :: S.ObjectId actuator device -> Motor device
 motor = Motor . S.objectIdValue
 
 type role Schedule nominal
-data Schedule device = Schedule !(C.WireTick device) !Word32 !Word32 deriving (Eq,Show)
+data Schedule device = Schedule !(C.Tick device) !Word32 !Word32 deriving (Eq,Show)
 data ScheduleProblem = ZeroReportPeriod | ReportNotBeforeExpiry | ExpiryOutsideTimerHorizon deriving (Eq,Show)
--- Raw device ticks. Absolute placement and setup latency need admission by
--- the embedding machine service; half-range comparison is not epoch evidence.
-schedule :: C.WireTick device -> Word32 -> Word32 -> Either ScheduleProblem (Schedule device)
+-- Unwrapped placement and raw tick periods. Host.Klipper.Trigger admits the
+-- initial timers against clock evidence; half-range ordering alone does not.
+schedule :: C.Tick device -> Word32 -> Word32 -> Either ScheduleProblem (Schedule device)
 schedule at reportTicks leaseTicks
     | reportTicks == 0 = Left ZeroReportPeriod
     | reportTicks >= leaseTicks = Left ReportNotBeforeExpiry
     | leaseTicks >= 2147483648 = Left ExpiryOutsideTimerHorizon
     | otherwise = Right (Schedule at reportTicks leaseTicks)
+firstSample, initialExpiry :: Schedule device -> C.Tick device
+firstSample (Schedule at _ _) = at
+initialExpiry (Schedule at _ lease) = C.tick (C.tickCount at + toInteger lease)
 
 data Plan event sensor device = Plan
     { triggerGroup :: !(T.Group event device), input :: !(E.Input sensor device)
     , motors :: !(NonEmpty (Motor device)), samples :: !(E.Sampling device), timing :: !(Schedule device)
     } deriving (Eq,Show)
-data Preparation = InvalidDeadline | DuplicateObjects ![Word8]
+data Preparation = InvalidDeadline | InvalidSetupDeadline | DuplicateObjects ![Word8]
     | Dictionary !D.Problem | Payload !W.FrameProblem deriving (Eq,Show)
-data Failure = Expired !(C.Instant C.Host) | Malformed !T.Problem
+data Failure = Expired !(C.Instant C.Host) | SetupExpired !(C.Instant C.Host) | Malformed !T.Problem
     | ConflictingReasons !T.Reason !T.Reason | InactiveBeforeArming !T.Reason
     | Encoding !W.FrameProblem | MissingStopReport | WriteFailed
     | UnexpectedReceipt !Integer deriving (Eq,Show)
@@ -68,7 +71,7 @@ data Phase event device = Ready !Stage ![W.Payload] | Waiting !Stage !(Ticket ev
 data State event sensor device = State
     { phase :: !(Phase event device), plan :: !(Plan event sensor device), tags :: !(T.Tags device)
     , disable :: !W.Payload, attachments :: ![W.Payload], arm :: ![W.Payload]
-    , deadline :: !(C.Instant C.Host), requested :: !(Maybe T.Reason)
+    , setupDeadline :: !(C.Instant C.Host), deadline :: !(C.Instant C.Host), requested :: !(Maybe T.Reason)
     , observed :: !(Maybe (T.Report event device)), installed :: !Word32, desired :: !Word32
     , serial :: !Integer, failed :: !(Maybe Failure) } deriving (Eq,Show)
 
@@ -77,10 +80,12 @@ data State event sensor device = State
 -- use the same connection if they preserve these object and timing contracts.
 -- Admit setup before the first movement, and do not reset the attached motors
 -- during this activation. Failure retains state; it does not establish cleanup.
+-- Arguments after the dictionary are now, setup deadline, activation deadline.
 prepare :: Plan event sensor device -> D.Dictionary -> C.Instant C.Host -> C.Instant C.Host
-    -> Either Preparation (Batch event device,State event sensor device)
-prepare specification dictionary now expires = do
+    -> C.Instant C.Host -> Either Preparation (Batch event device,State event sensor device)
+prepare specification dictionary now setupBy expires = do
     if expires <= now then Left InvalidDeadline else pure ()
+    if setupBy <= now || setupBy > expires then Left InvalidSetupDeadline else pure ()
     let target = triggerGroup specification
         sensor = input specification
         objects = T.number target : E.number sensor : [oid | Motor oid <- NE.toList (motors specification)]
@@ -88,8 +93,9 @@ prepare specification dictionary now expires = do
     if null duplicates then pure () else Left (DuplicateObjects duplicates)
     codec <- first Dictionary (T.resolve dictionary)
     endstop <- first Dictionary (E.resolveSetup dictionary)
-    let Schedule at period lease = timing specification
-        expiry = C.wireValue at + lease
+    let Schedule firstTick period _ = timing specification
+        at = C.lowWord firstTick
+        expiry = C.wireValue (C.lowWord (initialExpiry (timing specification)))
         payload = first Payload . W.payload
     start <- payload (T.encode codec target (T.Start at period T.commsTimeout))
     attach <- traverse (\(Motor oid) -> payload (T.encodeStop codec target (S.objectId oid))) (NE.toList (motors specification))
@@ -98,7 +104,7 @@ prepare specification dictionary now expires = do
     stopSampling <- payload (E.encodeDisable endstop sensor)
     let initial = Ticket 0
     pure (Batch initial [start],State (Waiting Starting initial) specification codec stopSampling attach [timeout,sample]
-        expires Nothing Nothing expiry expiry 1 Nothing)
+        setupBy expires Nothing Nothing expiry expiry 1 Nothing)
 
 newtype Control event sensor device value = Control (State.State (State event sensor device) value)
     deriving newtype (Functor,Applicative,Monad)
@@ -111,7 +117,17 @@ result state | not (isJust (failure state)), Finished <- phase state = observed 
              | otherwise = Nothing
 nextWake :: State event sensor device -> Maybe (C.Instant C.Host)
 nextWake state | isJust (failure state) || isJust (result state) = Nothing
+              | settingUp (phase state) = Just (min (setupDeadline state) (deadline state))
               | otherwise = Just (deadline state)
+settingUp :: Phase event device -> Bool
+settingUp (Ready stage _) = setupStage stage
+settingUp (Waiting stage _) = setupStage stage
+settingUp _ = False
+setupStage :: Stage -> Bool
+setupStage Starting = True
+setupStage Attaching = True
+setupStage Arming = True
+setupStage _ = False
 stop :: Failure -> Control event sensor device ()
 stop problem = Control (State.modify' (\state -> if isJust (failure state) then state else state {failed=Just problem}))
 status :: Control event sensor device (Either Failure ())
@@ -122,7 +138,9 @@ status = maybe (Right ()) Left <$> Control (State.gets failure)
 advance :: C.Instant C.Host -> Control event sensor device (Either Failure ())
 advance now = do
     state <- Control State.get
-    if not (isJust (result state)) && now >= deadline state then stop (Expired (deadline state)) else pure ()
+    if not (isJust (result state)) && now >= deadline state then stop (Expired (deadline state))
+    else if settingUp (phase state) && now >= setupDeadline state then stop (SetupExpired (setupDeadline state))
+    else pure ()
     status
 cancel :: T.Reason -> Control event sensor device ()
 -- Request a firmware effect; neither cancellation nor a processed batch is

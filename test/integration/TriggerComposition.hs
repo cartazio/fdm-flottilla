@@ -28,9 +28,9 @@ run :: C.Instant C.Host -> Connection.Session link device a -> a -> IO ()
 run now connection metadata = do
     dictionary <- maybe (fail "identified connection required") pure (Connection.dictionary connection)
     samples <- right (E.sampling 180 4 12000 False)
-    timing <- right (P.schedule (C.wireTick 1200000) 360000 1200000)
+    timing <- right (P.schedule (C.tick 1200000) 360000 1200000)
     (start,initial) <- right (P.prepare (P.Plan (T.group 2) (E.input 1) (P.motor (S.objectId 0) :| []) samples timing)
-        dictionary now (C.after (seconds 60) now))
+        dictionary now (C.after (seconds 1) now) (C.after (seconds 60) now))
     -- Establish three batches using the same physical connection. Completion
     -- is tied to actual processed receipts, not to a call to the encoder.
     (t1,c1,p1) <- executeBatch now connection initial start metadata []
