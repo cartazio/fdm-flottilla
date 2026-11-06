@@ -84,9 +84,14 @@ responses using the bootstrap codecs, then hands the complete stream to that
 reader. `Runtime.Identify.Exchange` adds acknowledgement-relative response
 deadlines and a bounded fresh-request retry schedule, separately from link
 retransmission. Integration tests connect both layers with request loss and up
-to five lost responses whose requests were acknowledged. Physical connection
-setup and connection lifetime ownership remain unfinished; the CLI still uses
-its synthetic device. These APIs remain provisional.
+to five lost responses whose requests were acknowledged.
+`Runtime.Klipper.Connection` owns that composition and retains the same link
+ledger when moving to dictionary-encoded application traffic. Its newtyped
+control computation consumes whole input batches, gates application sends on
+identification, and preserves outstanding driver callbacks on identification
+failure. Physical opening, initial synchronization, connection-wide startup
+timeouts, and device configuration remain unfinished; the CLI still uses its
+synthetic device. These APIs remain provisional.
 
 ## Code organization
 

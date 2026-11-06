@@ -3,17 +3,18 @@
 module Identify (run) where
 
 import Codec.Compression.Zlib qualified as Zlib
-import Control.Monad (forM_, foldM, unless)
+import Control.Monad (forM_, unless)
 import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.Either (isLeft)
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.Identify qualified as Codec
+import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.Wire qualified as Wire
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Identify qualified as Identify
-import Fleetholm.Runtime.Identify.Exchange qualified as Exchange
+import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
@@ -24,7 +25,8 @@ import IdentifyExchange qualified
 
 data Connection
 data Device
-type Session = Link.Session Connection Device Exchange.Attempt
+data Motor
+type Session = Connection.Session Connection Device String
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -71,16 +73,15 @@ run = do
     initialSequence <- right (Wire.sequenceNumber 14)
     baud <- right (Transmission.bitRate 250000)
     timing <- right (RoundTrip.config RoundTrip.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
-    let session = Link.start capacity initialSequence baud timing (host 0) :: Session
+    let session = Connection.start capacity initialSequence baud timing (host 0) :: Session
     forM_ [1,5] $ \dropped -> do
-        (collected,settled,requests) <- exchange compressed dropped 0 (host 0) session Exchange.start
-        check "identify response stream hands off the exact dictionary" (Exchange.result collected == Just dictionary)
-        check "completed exchange has no request or wake"
-            (Exchange.request (host 100) collected == Right Nothing && Exchange.nextWake collected == Nothing)
+        (settled,requests) <- exchange compressed dropped 0 (host 0) session
+        check "identify response stream hands off the exact dictionary" (Connection.dictionary settled == Just dictionary)
+        check "completed exchange has no wake" (Connection.nextWake settled == Nothing)
         check "transfer crosses a sequence wrap and settles frame ownership"
-            (requests == (B.length compressed + 39) `div` 40 + 1 + dropped && null (Link.pending settled))
-        check "terminal collector rejects further data" (isLeft (Exchange.receive (Codec.Response 0 "late") collected))
-    putStrLn "identify: bootstrap codecs and collection through link replay, runtime response retries, sequence wrap and dictionary resolution passed"
+            (requests == (B.length compressed + 39) `div` 40 + 1 + dropped && Connection.inFlight settled == 0)
+        application dictionary requests settled
+    putStrLn "identify: library connection owns bootstrap retries and preserves the link into dictionary-encoded application traffic"
 
 collect :: Int -> B.ByteString -> Either Identify.Problem Identify.Transfer
 collect size = go 0 Identify.start
@@ -94,40 +95,34 @@ collect size = go 0 Identify.start
 host :: Rational -> Clock.Instant Clock.Host
 host = Clock.hostTime . seconds
 
-emitted :: Either (Link.Problem Connection) (Link.Decision Connection) -> IO (Link.Output Connection)
+emitted :: Either (Connection.Problem Connection) (Link.Decision Connection) -> IO (Link.Output Connection)
 emitted result = right result >>= \case
     Link.Emit output -> pure output
     other -> fail ("expected identify output: " ++ show other)
 
 complete :: Session -> Link.Output Connection -> IO Session
 complete session output = do
-    let (result,next) = Link.run session (Link.complete (Link.finishes output) (Link.identifier output) Link.Written)
+    let (result,next) = Connection.run session (Connection.complete (Link.finishes output) (Link.identifier output) Link.Written)
     _ <- right result
     pure next
 
--- Established transport fixture. Link owns frame replay, Exchange owns fresh
--- requests after ACK-only responses. The fixture merely services their wakes.
-exchange :: B.ByteString -> Int -> Int -> Clock.Instant Clock.Host -> Session -> Exchange.Exchange
-    -> IO (Exchange.Exchange,Session,Int)
-exchange compressed dropped count now session transfer = do
-  offered <- right (Exchange.request now transfer)
-  case offered of
-    Nothing -> pure (transfer,session,count)
-    Just (token,request) -> do
+-- The fixture supplies peer behavior and driver callbacks. All host-side
+-- identification, acknowledgement and retry composition lives in Connection.
+exchange :: B.ByteString -> Int -> Int -> Clock.Instant Clock.Host -> Session -> IO (Session,Int)
+exchange compressed dropped count now session = case Connection.dictionary session of
+    Just _ -> pure (session,count)
+    Nothing -> do
         check "identify fixture makes bounded progress" (count < (B.length compressed + 39) `div` 40 + 1 + dropped)
-        body <- right (Wire.payload (Codec.encodeRequest request))
-        let (sent,writing) = Link.run session (Link.send now body [] token)
+        let (sent,writing) = Connection.run session (Connection.service now Replay.Contiguous)
         original <- emitted sent
-        submitted <- right (Exchange.submitted now token transfer)
         completed <- complete writing original
-        (ready,output) <- if count == 0 then case Link.nextWake completed of
-            Just (Link.RetryWake wake _) -> do
+        (ready,output) <- if count == 0 then case Connection.nextWake completed of
+            Just wake -> do
                 -- Lose the first request frame; the link still owns its replay.
-                let (retried,replaying) = Link.run completed (Link.service wake Replay.Contiguous)
+                let (retried,replaying) = Connection.run completed (Connection.service wake Replay.Contiguous)
                 replayed <- emitted retried
                 finished <- complete replaying replayed
-                check "frame replay cannot issue an application retry"
-                    (Exchange.request wake submitted == Right Nothing && Exchange.nextWake submitted == Nothing)
+                check "frame replay retains the single outstanding request" (Connection.inFlight finished == 1)
                 pure (finished,replayed)
             _ -> fail "lost request has no link retry obligation"
           else pure (completed,original)
@@ -140,33 +135,64 @@ exchange compressed dropped count now session transfer = do
         check "fresh requests advance the peer's expected sequence across wrap"
             (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (14 + count) `mod` 16)
         (decoded,rest) <- right (Codec.decodeRequest (Wire.payloadBytes (Wire.framePayload frame)))
-        check "peer decodes the emitted request" (decoded == request && B.null rest)
+        let expectedOffset = min (B.length compressed) (40 * (count - min dropped (max 0 (count-1))))
+        check "peer decodes the expected next offset"
+            (decoded == Codec.Request (fromIntegral expectedOffset) 40 && B.null rest)
         let Codec.Request offset requested = decoded
             reply = Codec.Response offset (B.take (fromIntegral requested) (B.drop (fromIntegral offset) compressed))
             sequence' = Wire.nextSequence (Wire.frameSequence frame)
             at = Clock.after (seconds (1/1000)) (Link.finishes output)
         let loseResponse = count > 0 && count <= dropped
-        responseBytes <- if loseResponse then pure B.empty else right (Codec.encodeResponse reply)
+        encoded <- right (Codec.encodeResponse reply)
+        let terminal = fromIntegral offset >= B.length compressed
+            responseBytes | loseResponse = B.empty
+                          | terminal = encoded <> "tail"
+                          | otherwise = encoded
         responseBody <- right (Wire.payload responseBytes)
         let responseFrame = Wire.encodeFrame (Wire.frame sequence' responseBody)
-            (headResult,partial) = Link.run ready (Link.receive at (B.take 2 responseFrame))
+            (headResult,partial) = Connection.run ready (Connection.receive at (B.take 2 responseFrame))
         headNotices <- right headResult
         check "split response frame does not publish a partial response" (null headNotices)
-        let (received,acknowledged) = Link.run partial (Link.receive at (B.drop 2 responseFrame))
+        let (received,acknowledged) = Connection.run partial (Connection.receive at (B.drop 2 responseFrame))
         notices <- right received
-        let accepted = foldl (\state acceptedToken -> Exchange.acknowledge at acceptedToken state)
-                submitted [acceptedToken | Link.Accepted _ acceptedToken <- notices]
-        -- Observe the whole receive batch before asking for another request:
-        -- even the final attempt may carry both its ACK and useful response.
-        next <- foldM accept accepted [payload | Link.Response payload <- notices]
+        check "dictionary handoff is emitted once and preserves the trailing payload"
+            (if terminal then length [() | Connection.Identified _ <- notices] == 1
+                && Connection.Unparsed "tail" `elem` notices
+             else null [() | Connection.Identified _ <- notices])
         if loseResponse then do
+            let (early,_) = Connection.run acknowledged (Connection.service at Replay.Contiguous)
             check "ACK without response releases link credit without an immediate application retry"
-                (null (Link.pending acknowledged) && Exchange.request at next == Right Nothing)
-            wake <- maybe (fail "ACK-only response has no application wake") pure (Exchange.nextWake next)
-            exchange compressed dropped (count+1) wake acknowledged next
-          else exchange compressed dropped (count+1) at acknowledged next
-  where
-    accept state payload = do
-        (response,rest) <- right (Codec.decodeResponse (Wire.payloadBytes payload))
-        check "one complete identify response in fixture payload" (B.null rest)
-        right (Exchange.receive response state)
+                (Connection.inFlight acknowledged == 0 && early == Right Link.NoOutput)
+            wake <- maybe (fail "ACK-only response has no application wake") pure (Connection.nextWake acknowledged)
+            exchange compressed dropped (count+1) wake acknowledged
+          else exchange compressed dropped (count+1) at acknowledged
+
+application :: Dictionary.Dictionary -> Int -> Session -> IO ()
+application dictionary requests session = do
+    tags <- right (Dictionary.stepperTags dictionary)
+    let command = Command.ResetClock (Clock.wireTick 12000000) :: Command.Command Motor Device
+        oid = Command.objectId 3
+    body <- right (Wire.payload (Command.encode Wire.NativeBits tags oid command))
+    let (sent,writing) = Connection.run session (Connection.send (host 100) body [] "configured-command")
+    output <- emitted sent
+    (frame,suffix) <- right (Wire.decodeFrame (Link.bytes output))
+    check "one application frame in the driver write" (B.null suffix)
+    check "application traffic continues the identification sequence"
+        (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (14+requests) `mod` 16)
+    (decoded,rest) <- right (Command.decode tags oid (Wire.payloadBytes (Wire.framePayload frame)))
+    check "discovered command schema reaches the same connection" (decoded == command && B.null rest)
+    completed <- complete writing output
+    wake <- maybe (fail "application frame has no retry wake") pure (Connection.nextWake completed)
+    let (retried,replaying) = Connection.run completed (Connection.service wake Replay.Contiguous)
+    replayed <- emitted retried
+    let (events,_) = Stream.feed (Link.bytes replayed) Stream.empty
+    check "peer receives the same application frame after loss"
+        ([value | Stream.Received _ value <- events] == [frame])
+    ready <- complete replaying replayed
+    empty <- right (Wire.payload B.empty)
+    let ack = Wire.encodeFrame (Wire.frame (Wire.nextSequence (Wire.frameSequence frame)) empty)
+        (accepted,settled) = Connection.run ready (Connection.receive (Link.finishes replayed) ack)
+    notices <- right accepted
+    check "application metadata survives replay and acknowledgement"
+        ([value | Connection.LinkNotice (Link.Accepted _ value) <- notices] == ["configured-command"]
+            && Connection.inFlight settled == 0 && Connection.dictionary settled == Just dictionary)

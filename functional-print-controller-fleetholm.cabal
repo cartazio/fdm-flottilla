@@ -96,6 +96,7 @@ library runtime
     exposed-modules: Fleetholm.Runtime.ClockBounds
                      Fleetholm.Runtime.Identify
                      Fleetholm.Runtime.Identify.Exchange
+                     Fleetholm.Runtime.Klipper.Connection
                      Fleetholm.Runtime.Delivery
                      Fleetholm.Runtime.Dispatch
                      Fleetholm.Runtime.History
@@ -174,7 +175,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,

@@ -2,7 +2,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Serially owned transport computations; no device I/O. Author: Carter Schonwald
 module Fleetholm.Runtime.Link
-    ( Session, start, Control, run, pending, estimate, stopped, nextWake, Wake (..)
+    ( Session, start, Control, run, pending, estimate, stopped, activeOutput, nextWake, Wake (..)
     , Output, WriteId, identifier, bytes, begins, finishes, Decision (..), Completion (..)
     , Problem (..), Notice (..), send, receive, retry, continue, service, complete
     ) where
@@ -90,6 +90,11 @@ estimate :: Session link device a -> E.Estimate
 estimate = timingState
 stopped :: Session link device a -> Maybe (Problem link)
 stopped = halted
+
+-- An ACK can precede the driver's write-completion callback. The ledger being
+-- empty therefore does not imply that another write may begin.
+activeOutput :: Session link device a -> Maybe (Output link)
+activeOutput = fmap fst . activeWrite
 
 nextWake :: Session link device a -> Maybe (Wake link)
 nextWake state | Just _ <- halted state = Nothing

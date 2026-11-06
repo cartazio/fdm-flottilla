@@ -2790,10 +2790,49 @@ uncompressed fixture. Separate checks cover retry exhaustion, stale ACKs and
 offers, every chunk size from one through forty, short-chunk progress, duplicate
 and out-of-order offsets, terminal behavior and binary response data. A
 regression witness caught and now checks invalidation of an unsubmitted retry
-offer when a delayed response advances the offset. Physical opening and
-synchronization, connection lifetime ownership, and a production owner composing
-these operations remain unfinished. These codecs, collector and exchange APIs
-are provisional.
+offer when a delayed response advances the offset. These codecs, collector and
+exchange APIs are provisional.
+
+### Established connection ownership
+
+`Runtime.Klipper.Connection` now composes the exchange and link in one newtyped
+`Control` computation. Its `Session` keeps identification-attempt metadata
+distinct from application metadata while retaining one transport ledger through
+the transition. Dictionary discovery does not restart sequence numbers, replace
+the stream decoder, or erase replay and timing history. The `Identified` notice
+exposes the discovered dictionary; subsequent raw publication carries the
+caller's application metadata through normal link acknowledgements. This gate
+establishes identification only, not device configuration or motion permission.
+
+`service` gives existing transport work priority over new identification
+requests, prepares submission before emitting, and commits it only on original
+emission. Response progress cannot consume credit still owned by an older frame.
+`receive` handles the complete notice batch without exposing an intermediate
+retry decision. Unknown bootstrap payloads are returned as `Unparsed` bytes,
+because their message boundaries cannot be recovered from an unknown schema.
+Bytes following the terminal identification response are likewise preserved for
+the next protocol consumer. Malformed identification or retry exhaustion latches
+failure; earlier link effects are retained. Identification failure is reported in
+the received notices so earlier notices from the same batch are not discarded.
+
+Acknowledgement and driver completion remain separate even when the peer ACKs
+before the driver callback arrives. `Link.activeOutput` exposes that outstanding
+write without duplicating its state in the connection owner. While a write is
+outstanding, `nextWake` suppresses timer wakeups; the callback must settle first.
+Identification failure prevents publication but still permits that callback.
+The wrapper does not own an application queue: as with `Link.send`, callers
+service existing work before attempting an application original.
+
+The connected identification test now uses this owner rather than reproducing
+the composition in its harness. After dictionary discovery, it sends a command
+encoded from the discovered schema, checks the continuing sequence number, loses
+the command frame, and verifies its application metadata after replay and ACK.
+Additional witnesses cover response progress before credit release, ACK before
+write completion, failure before write completion, unknown bootstrap bytes,
+the terminal response's trailing bytes, and six unanswered attempts. Physical
+opening, initial sequence synchronization, a whole-session startup deadline,
+firmware configuration and device I/O remain unfinished. The owner is an
+executable design candidate, not an approved API.
 
 ## Remaining review and work
 
