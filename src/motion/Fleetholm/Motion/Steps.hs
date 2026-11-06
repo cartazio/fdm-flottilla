@@ -142,12 +142,15 @@ advance (Precision epsilon) (Phase dt v a) (Cursor g@(Grid (Pitch p) _) initial 
                     (rest,lastIndex) = emit next
                 in (crossing:rest,lastIndex)
           where target = add (gridPosition g current) (scale (fromInteger sign/2) p)
-        -- Every requested root lies in an injective monotone range. Rational
-        -- bisection produces a closed enclosure, avoiding a rounded sqrt and
-        -- leaving MCU-clock quantization to a separate lowering boundary.
+        -- Every requested root lies in an injective monotone range. An affine
+        -- phase has nonzero velocity here and an exact rational crossing time;
+        -- enclosing it by bisection would invent ambiguity at clock boundaries.
+        -- Quadratic roots retain closed enclosures instead of a rounded sqrt.
         root target l u
             | at l == target = (l,l)
             | at u == target = (u,u)
+            | a == millimetresPerSecondSquared 0 =
+                let exact = travelTime (difference target x0) v in (exact,exact)
             | difference u l <= epsilon = (l,u)
             | beyond (at mid) target = root target l mid
             | otherwise = root target mid u

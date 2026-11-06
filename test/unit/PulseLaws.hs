@@ -71,14 +71,28 @@ quantization = do
     initial <- right (S.start (S.grid pitch (millimetres 0) :: S.Grid Length Motor) (S.stepIndex 0)
         (C.printTime (seconds 0)) (millimetres 0))
     phase <- right (S.phase (seconds (1/100)) (millimetresPerSecond 10) (millimetresPerSecondSquared 0))
+    accelerated <- right (S.phase (seconds (1/100)) (millimetresPerSecond 10) (millimetresPerSecondSquared 1))
     rate <- right (C.rate 12000000 :: Either C.Problem (C.Rate Device))
     let clock = C.clock (C.printTime (seconds 0)) (C.tickPosition 0) rate
         (crossings,_) = S.advance fine phase initial
-        (uncertain,_) = S.advance coarse phase initial
+        (uncertain,_) = S.advance coarse accelerated initial
     pulses <- traverse (right . P.quantize P.Floor clock) crossings
     check "steps to clocked requests retain actuator and source payload"
         (map (C.tickCount . P.atTick) pulses == [7500,22500..112500]
             && map P.payload pulses == crossings)
+    finePitch <- right (S.pitch (millimetres (1/400)))
+    fastClock <- right (C.rate 1000000 :: Either C.Problem (C.Rate Device))
+    forM_ [20,-20] $ \velocity -> do
+        start <- right (S.start (S.grid finePitch (millimetres 0) :: S.Grid Length Motor) (S.stepIndex 0)
+            (C.printTime (seconds 0)) (millimetres 0))
+        cruise <- right (S.phase (seconds (1/1000)) (millimetresPerSecond velocity) (millimetresPerSecondSquared 0))
+        let (linear,_) = S.advance coarse cruise start
+            device = C.clock (C.printTime (seconds 0)) (C.tickPosition 0) fastClock
+        check "constant-velocity crossings are points even with coarse requested precision"
+            (length linear == 8 && all (\event -> S.earliest event == S.latest event) linear)
+        rounded <- traverse (right . P.quantize P.NearestTiesUp device) linear
+        check "constant-velocity half-ticks obey the declared tie rule in either direction"
+            (map (C.tickCount . P.atTick) rounded == [63,188..938])
     check "coarse crossing enclosure preserves tick ambiguity" $ case uncertain of
         first:_ -> case P.quantize P.Floor clock first of
             Left (P.AmbiguousTicks lo hi) -> lo < hi
