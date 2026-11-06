@@ -13,6 +13,7 @@ cabal test all --offline --test-show-details=failures
 cabal run fleetholm --offline -- klipper examples/modal.gcode
 cabal run fleetholm --offline -- compile-demo examples/mixed-timeline.gcode
 cabal run fleetholm --offline -- compile-demo --compensated examples/compensated.gcode
+cabal run fleetholm --offline -- compile-demo --compensated --config examples/demo-machine.cfg examples/compensated.gcode
 ```
 
 The `klipper` command currently interprets G-code into requested-motion IR. It
@@ -33,6 +34,25 @@ triangular smoothing. Spatial and extrusion curves undergo their separate limit
 checks, share a nominal time origin, and retain source attribution through step
 compression. The profile's filament limits are 20 mm/s and 200 mm/s²; the faster
 `mixed-timeline.gcode` example exceeds the latter after compensation and is rejected.
+
+`--config CONFIG` reads the selected Cartesian/CoreXY motion settings, cornering
+policy, extrusion policy and individual motor pitches from a configuration file,
+including its includes and autosave layer. The example `demo-machine.cfg` uses
+different X, Y and Z pitches to make that distinction visible. These example
+values are not a calibrated machine or a complete Klipper configuration.
+The command still assumes all axes are homed at zero, permits extrusion, and
+uses the synthetic 1 MHz clock and command IDs. Its output header identifies
+those assumptions. Configuration errors and failed compilation produce diagnostics
+without a partial command listing.
+
+With both `--config` and `--compensated`, pressure settings come from the file and
+spatial shaping is the identity; input-shaper configuration is not implemented.
+The machine's spatial limits still apply. This path supplies no additional
+speed/acceleration bounds on the transformed extrusion law: extrusion-only
+admission limits are not repurposed as those bounds. Without `--compensated`, the
+command emits nominal motion even if the configuration enables pressure advance.
+Only the implemented configuration fields are consumed; this is not whole-file
+Klipper validation or device execution.
 
 This finite experiment interprets each barrier as an independent rest-extended
 batch and waits through both transformed tails. That is a provisional scheduling
@@ -91,7 +111,8 @@ not establish homing or thermal readiness. Ordinary values take precedence over
 saved values; malformed autosave envelopes produce retained warnings and fall
 back to ordinary parsing. DEFAULT inheritance remains unsupported. Pins,
 rotary scale conversion, runtime pressure updates, heaters and connection settings still need their own
-elaborators. The CLI continues to use its explicit simulation profile.
+elaborators. The CLI can use these settings with its explicit offline runtime
+assumptions through `compile-demo --config`.
 
 ## Design and evidence
 

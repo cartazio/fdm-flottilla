@@ -75,5 +75,7 @@ authorization for the concrete task.
 
 The executable offers the G-code interpreter and an offline nominal compiler
 listing using an explicitly synthetic simulation profile. It performs no device
-I/O. The library/API and experimental representations remain provisional until
+I/O. `compile-demo --config` can read motion and motor settings from a file while
+retaining explicit offline homing, extrusion-permission and device assumptions.
+The library/API and experimental representations remain provisional until
 Carter approves them.

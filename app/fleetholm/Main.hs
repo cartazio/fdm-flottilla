@@ -13,13 +13,20 @@ import Fleetholm.Clock qualified as Clock
 import Fleetholm.Diagnostic
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.Host qualified as Host
+import Fleetholm.Host.Configuration qualified as Config
+import Fleetholm.Host.Configuration.File qualified as ConfigFile
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.IR qualified as IR
-import Fleetholm.Mechanics (inSeconds, inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared)
+import Fleetholm.Mechanics (millimetres, inSeconds, inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared)
+import Fleetholm.Motion.Compile qualified as Compile
+import Fleetholm.Motion.Extrusion qualified as Extrusion
+import Fleetholm.Motion.Machine qualified as Machine
 import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Audit qualified as Audit
 import Fleetholm.Motion.Schedule qualified as Schedule
+import Fleetholm.Motion.Pressure.Advance qualified as Pressure
 import Fleetholm.Motion.Steps qualified as Steps
+import Fleetholm.Vector (Vector3 (..))
 import Numeric (showHex)
 import MotionDiagnostics qualified
 import System.Environment (getArgs)
@@ -31,12 +38,11 @@ main = do
     args <- getArgs
     case args of
         ["--help"] -> usage
-        ["compile-demo",path] -> do
-            input <- if path == "-" then T.getContents else T.readFile path
-            compileDemo False path input
-        ["compile-demo","--compensated",path] -> do
-            input <- if path == "-" then T.getContents else T.readFile path
-            compileDemo True path input
+        ["compile-demo",path] -> demo False Nothing path
+        ["compile-demo","--compensated",path] -> demo True Nothing path
+        ["compile-demo","--config",config,path] -> demo False (Just config) path
+        ["compile-demo","--compensated","--config",config,path] -> demo True (Just config) path
+        ["compile-demo","--config",config,"--compensated",path] -> demo True (Just config) path
         "klipper" : rest -> do
             let keepGoing = "--keep-going" `elem` rest
                 paths = filter (/= "--keep-going") rest
@@ -46,13 +52,19 @@ main = do
                 [path] -> withFile path ReadMode (process keepGoing path)
                 _ -> usage >> exitFailure
         _ -> usage >> exitFailure
+  where
+    demo compensated config path = do
+        input <- if path == "-" then T.getContents else T.readFile path
+        compileDemo compensated config path input
 
 usage :: IO ()
 usage = putStrLn $ unlines
     [ "fleetholm klipper [FILE|-] [--keep-going]"
-    , "fleetholm compile-demo [--compensated] FILE|-"
+    , "fleetholm compile-demo [--compensated] [--config CONFIG] FILE|-"
     , "compile-demo emits an offline command listing for a synthetic Cartesian profile."
-    , "--compensated adds synthetic X shaping and pressure smoothing on a shared drained timeline."
+    , "--config reads Cartesian/CoreXY motion, extrusion and per-motor scales from CONFIG."
+    , "It still assumes homed zero, permits extrusion, and uses a synthetic 1 MHz device."
+    , "--compensated uses configured pressure advance, or synthetic X shaping/pressure without --config."
     , "Interpret the experimental Klipper-dialect subset into shared IR (JSON lines)."
     , "Omit FILE to read stdin. Diagnostics go to stderr. No hardware is accessed."
     , "By default, stop on the first failed line; --keep-going resumes from the last accepted session."
@@ -60,25 +72,53 @@ usage = putStrLn $ unlines
     , "Extended: SAVE_GCODE_STATE RESTORE_GCODE_STATE SET_GCODE_OFFSET."
     ]
 
-compileDemo :: Bool -> FilePath -> Text -> IO ()
-compileDemo compensated name input = do
+compileDemo :: Bool -> Maybe FilePath -> FilePath -> Text -> IO ()
+compileDemo compensated configuration name input = do
     profile <- either die pure Sim.cartesian
-    let Host.Report notices result = Host.gcode (Sim.planner profile) Path.EndpointKnots name input
+    let mode = if compensated then "compensated" else "nominal"
+    (planner,grid,compensation,banner) <- case configuration of
+        Nothing -> pure (Sim.planner profile,const (Sim.grid profile),Sim.compensation,
+            "profile synthetic-cartesian " ++ mode ++ " 1000000-Hz 80-steps-per-mm")
+        Just file -> do
+            document <- ConfigFile.load file >>= requireReport
+            motion <- requireReport (Config.motion document)
+            extruder <- requireReport (Config.extrusion motion "extruder" document)
+            pressure <- requireReport (Config.pressure "extruder" document)
+            (a,b,z,e) <- (,,,)
+                <$> requireReport (Config.linearPitch "stepper_x" document)
+                <*> requireReport (Config.linearPitch "stepper_y" document)
+                <*> requireReport (Config.linearPitch "stepper_z" document)
+                <*> requireReport (Config.linearPitch "extruder" document)
+            -- These are explicit offline assumptions, not facts read from config.
+            let known = Machine.establish [Machine.X,Machine.Y,Machine.Z] Machine.unknown
+                channelGrid channel = Steps.grid (case channel of
+                    Path.MotorA -> a; Path.MotorB -> b; Path.MotorZ -> z; Path.Extruder -> e) (millimetres 0)
+                transforms = Schedule.Transforms (Vector3 mempty mempty mempty)
+                    (Config.pressureAdvance pressure) (Config.pressureMode pressure) Pressure.Symbolic
+            settings <- either (die . show) pure (Compile.settings (Compile.SettingsSpec
+                (Config.maximumSpeed motion) (Config.maximumAcceleration motion)
+                (Config.junctionDeviation motion) (Config.minimumCruiseRatio motion)
+                extruder Extrusion.Ready (Config.machine motion) known))
+            -- Extrusion-only admission limits are not transformed-law actuator
+            -- limits. None are supplied by this offline configuration slice.
+            pure (settings,channelGrid,Right (transforms,mempty),
+                "profile configured " ++ mode ++ " 1000000-Hz synthetic-device assumed-homed extrusion-permitted")
+    let Host.Report notices result = Host.gcode planner Path.EndpointKnots name input
     forM_ notices (T.hPutStrLn stderr . renderNotice)
     (plan,_) <- either (die . show) pure result
     compileChannel <- if compensated then do
-        (transforms,extrusionLimits) <- either die pure Sim.compensation
+        (transforms,extrusionLimits) <- either die pure compensation
         let Schedule.Report warnings scheduled = Host.schedule transforms Audit.WarnVelocityJumps mempty extrusionLimits plan
         forM_ warnings (T.hPutStrLn stderr . MotionDiagnostics.notice)
         compiled <- either (\problems -> mapM_ (T.hPutStrLn stderr . MotionDiagnostics.problem) problems >> exitFailure) pure scheduled
-        pure (\channel -> Host.scheduledChannel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) compiled)
-      else pure (\channel -> Host.channel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) plan)
+        pure (\channel -> Host.scheduledChannel (Sim.lowering profile) channel (grid channel) (Steps.stepIndex 0) compiled)
+      else pure (\channel -> Host.channel (Sim.lowering profile) channel (grid channel) (Steps.stepIndex 0) plan)
     -- Compile all channels before writing any command output.
     outputs <- either (die . show) pure $ traverse (\(label,channel,oid) -> do
         output <- compileChannel channel
         pure (label,oid,output))
         [("A",Path.MotorA,0),("B",Path.MotorB,1),("Z",Path.MotorZ,2),("E",Path.Extruder,3)]
-    putStrLn $ "profile synthetic-cartesian " ++ (if compensated then "compensated" else "nominal") ++ " 1000000-Hz 80-steps-per-mm"
+    putStrLn banner
     forM_ outputs $ \(label,oid,output) -> do
         forM_ (Host.instructions output) $ \instruction -> case instruction of
             Host.Device command -> putStrLn $ unwords ["command",label,show oid,
@@ -87,6 +127,10 @@ compileDemo compensated name input = do
                 ["wait",label,show (inSeconds (Clock.timeCoordinate time))]
         putStrLn $ unwords ["end",label,show (inSeconds (Clock.timeCoordinate (Steps.time (Host.finalCursor output))))]
   where
+    requireReport :: Report a -> IO a
+    requireReport result = do
+        forM_ (reportDiagnostics result) (T.hPutStrLn stderr . renderDiagnostic)
+        case result of Report _ (Right value) -> pure value; Report _ (Left _) -> exitFailure
     die message = T.hPutStrLn stderr (T.pack message) >> exitFailure
     hex byte = let digits = showHex byte "" in replicate (2-length digits) '0' ++ digits
 

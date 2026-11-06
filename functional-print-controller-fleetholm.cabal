@@ -9,7 +9,7 @@ maintainer: carter.schonwald@gmail.com
 category: Hardware
 build-type: Simple
 extra-doc-files: README.md CHANGELOG.md docs/*.md
-extra-source-files: examples/*.gcode tools/*.py tools/*.c pyproject.toml
+extra-source-files: examples/*.gcode examples/*.cfg tools/*.py tools/*.c pyproject.toml
                     research/generated/*.txt research/proofs/*.smt2 test/compile-fail/*.hs
                     test/fixtures/configuration/*.cfg test/fixtures/configuration/parts/*.cfg
                     test/fixtures/configuration/parts/.hidden.cfg
@@ -165,7 +165,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,

@@ -2601,6 +2601,40 @@ Invalid corner and cruise fields accumulate diagnostics at their option lines.
 Runtime velocity-limit changes remain separate work; the new configuration
 accessors are provisional alongside the rest of the host API.
 
+### Configured offline executable
+
+`compile-demo --config CONFIG` connects the existing file reader and elaborators
+to the same host compilation and command-listing path used by the synthetic demo.
+The adapter selects `stepper_x`, `stepper_y`, `stepper_z`, and `extruder` as the four
+motor sections. Each contributes its own linear pitch. Their association is with
+motor channels: in CoreXY, the first two receive X+Y and X-Y motion before their
+respective pitches are applied. No new internal machine representation is added.
+
+The command retains explicit offline assumptions: zero initial position,
+established XYZ reference knowledge, permission to extrude, synthetic command IDs
+and a 1 MHz device clock. The configured output header names these assumptions.
+The example configuration is deliberately a partial offline input, without pins,
+heaters or an MCU connection. This path does not validate unused configuration
+options. File and elaboration diagnostics are rendered with their locations;
+all channels must compile before the first output line is written.
+
+`--compensated` selects configured pressure advance with identity spatial kernels.
+The existing schedule supplies the common support interval and spatial admission.
+No additional transformed-extrusion limits are supplied: neither extrusion-only
+limits nor arbitrary demo limits are inferred to be actuator limits. The caller
+can supply such limits through the library API. Runtime pressure updates,
+input-shaper configuration and physical machine execution remain unimplemented.
+
+The CLI integration tests parse its hexadecimal command bytes and independently
+execute the decoded commands. For a move to X=1, Y=0.5, Z=0.01, E=0.02 mm, the
+example's 80/160/400/400 steps/mm pitches produce 80/80/4/8 net steps with Cartesian
+mapping and 120/80/4/8 with CoreXY. A pressure-compensated deposition checks the
+extrusion reversal and unchanged endpoint, and verifies that spatial pulse times
+shift by precisely the configured 20 ms lead at the synthetic clock rate.
+Missing motor scale, rejected workspace motion and invalid G-code each produce
+no command listing. Existing synthetic CLI/library equivalence tests continue
+to exercise the original mode.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
