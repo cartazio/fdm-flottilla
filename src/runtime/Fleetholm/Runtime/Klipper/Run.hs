@@ -1,7 +1,7 @@
 -- Provisional I/O runners for the existing serial protocol owners.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Run
-    ( Options (..), Outcome (..), Problem (..), identify, configure, uart ) where
+    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, clock ) where
 
 import Control.Exception (IOException)
 import Data.ByteString (ByteString)
@@ -9,6 +9,7 @@ import Data.Maybe (catMaybes)
 import Fleetholm.Backend.Klipper.Dictionary (Dictionary)
 import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.Klipper.Clock qualified as Clock
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.UART qualified as UART
 import Fleetholm.Runtime.Link qualified as Link
@@ -71,7 +72,20 @@ uart = drive Owner
     , complete = \at token outcome state -> UART.run state (UART.complete at token outcome)
     }
 
--- Private factoring of the three existing state machines. These are ordinary
+clock :: Options -> (Connection.Notice link a -> Port.Transport link ())
+    -> Clock.Session link device a value
+    -> Port.Transport link (Outcome (Clock.Session link device a value) (Clock.Problem link) (Clock.Sample value))
+clock = drive Owner
+    { inspect = \state -> case Clock.failure state of
+        Just problem -> Left (Clock.Exchange problem)
+        Nothing -> Right (Clock.result state)
+    , wake = Clock.nextWake
+    , service = \at mode state -> Clock.run state (Clock.service at mode)
+    , receive = \at bytes state -> Clock.run state (Clock.receive at bytes)
+    , complete = \at token outcome state -> Clock.run state (Clock.complete at token outcome)
+    }
+
+-- Private factoring of the existing state machines. These are ordinary
 -- transition functions, not a language of runtime effects or a public framework.
 data Owner link state fault notice value = Owner
     { inspect :: state -> Either fault (Maybe value)

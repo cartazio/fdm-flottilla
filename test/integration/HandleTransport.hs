@@ -11,12 +11,14 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.State.Strict qualified as State
 import ConfigurationStartup qualified as ConfigurationPeer
+import ClockQuery qualified
 import UARTExchange qualified as UARTPeer
 import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (isLeft)
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
+import Fleetholm.Backend.Klipper.Clock qualified as ClockCodec
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
 import Fleetholm.Backend.Klipper.TMCUART qualified as Codec
@@ -29,6 +31,7 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.Klipper.Clock qualified as ClockQueryOwner
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.UART qualified as UART
 import Fleetholm.Runtime.Driver.TMC2209 qualified as Driver
@@ -45,6 +48,7 @@ import System.Environment (getExecutablePath)
 import System.Process (CreateProcess (..), StdStream (..), proc, terminateProcess, waitForProcess, withCreateProcess)
 import System.Timeout (timeout)
 import GHC.IO.SubSystem (isWindowsNativeIO)
+import GHC.Clock (getMonotonicTimeNSec)
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -70,7 +74,14 @@ run = do
                 connection <- liftIO (right (Connection.discoverBuffered capacity seed rate timing now (C.after (seconds 5) now)))
                 outcome <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous) (const (pure ())) connection
                 case outcome of
-                    Run.Completed dictionary settled -> configureDriver dictionary settled >> pure dictionary
+                    Run.Completed dictionary settled -> do
+                        at <- Port.now
+                        -- Pure branches use a later virtual time so the previous
+                        -- write's nominal pacing cannot depend on test CPU speed.
+                        liftIO (ClockQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
+                        configured <- configureDriver dictionary settled
+                        queryClock configured
+                        pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
             withPeer "idle" $ do
@@ -154,12 +165,13 @@ run = do
             exceptional <- try @IOException (withPeer "idle" (liftIO (ioError (userError "caller failure"))) :: IO ())
             check "caller exceptions leave the I/O scope without hanging" (isLeft exceptional)
     check "pipe transport test completes within its wall-clock bound" (finished == Just ())
-    putStrLn "handle transport: subprocess discovery, configuration, driver register program, notices, retained timeout state, timed-output rejection, idle deadlines, EOF, write failure and exceptional shutdown passed"
+    putStrLn "handle transport: subprocess discovery, configuration, driver register program, clock sampling, notices, retained timeout state, timed-output rejection, idle deadlines, EOF, write failure and exceptional shutdown passed"
 
 -- A library client composes startup and the five-exchange driver program on
 -- one connection. Only the fixture peer knows how to answer emitted bytes.
 configureDriver :: forall link device. Dictionary.Dictionary
-    -> Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
+    -> Connection.Session link device (Either Configure.Attempt ())
+    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()))
 configureDriver dictionary connection = do
     let Report _ parsed = SourceConfig.parse "pipe-startup.cfg" "[mcu]\n"
     document <- liftIO (right parsed)
@@ -204,6 +216,35 @@ configureDriver dictionary connection = do
     count <- liftIO (readIORef notices)
     liftIO (check "real I/O driver readback preserves other bits, rolls IFCNT over, and forwards each unrelated response"
         (Driver.verifiedChopper verified == 0x30000053 && count == 5
+            && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
+    pure settled
+
+queryClock :: forall link device. Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
+queryClock connection = do
+    let sample :: ClockCodec.Query device value -> Connection.Session link device (Either Configure.Attempt ())
+            -> Port.Transport link (ClockQueryOwner.Sample value,Connection.Session link device (Either Configure.Attempt ()))
+        sample query state = do
+            now <- Port.now
+            let expires = C.after (seconds 5) now
+            owner <- liftIO (right (ClockQueryOwner.begin query (Right ()) now expires state))
+            outcome <- Run.clock (Run.Options expires Replay.Contiguous) (const (pure ())) owner
+            case outcome of
+                Run.Stopped problem _ -> liftIO (fail (show problem))
+                Run.Completed observed finished -> do
+                    next <- liftIO (maybe (fail "clock owner did not release") pure (ClockQueryOwner.release finished))
+                    pure (observed,next)
+    (uptime,next) <- sample ClockCodec.Uptime connection
+    (counter,settled) <- sample ClockCodec.Counter next
+    let fixtureTick at = C.tick (4294967296 + floor (12000000 * inSeconds (C.timeCoordinate at)))
+        lower observed = fixtureTick (ClockQueryOwner.issuedAt observed)
+        upper observed = fixtureTick (ClockQueryOwner.receivedAt observed)
+    range <- liftIO (right (C.tickRange (lower counter) (upper counter)))
+    liftIO (check "pipe clock observations enclose the peer's synthetic 12 MHz timer sampling"
+        (lower uptime <= ClockQueryOwner.reading uptime && ClockQueryOwner.reading uptime <= upper uptime
+            && (case C.resolve range (ClockQueryOwner.reading counter) of C.Unique _ -> True; _ -> False)
+            && ClockQueryOwner.issuedAt uptime <= ClockQueryOwner.receivedAt uptime
+            && ClockQueryOwner.receivedAt uptime <= ClockQueryOwner.issuedAt counter
+            && ClockQueryOwner.issuedAt counter <= ClockQueryOwner.receivedAt counter
             && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
 
 data Device
@@ -287,6 +328,8 @@ peer compressed input output = do
                     (raw,changed) <- UARTPeer.interpret (Codec.bus 0) registers body
                     payload <- right (W.payload (UARTPeer.envelope (Codec.bus 0) raw))
                     pure (payload,(expected,configuration,changed),True)
+                12 -> clockReply True state body
+                14 -> clockReply False state body
                 _ -> do
                     fields <- integers body
                     (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
@@ -302,6 +345,17 @@ peer compressed input output = do
         hFlush output
         let (_,changedConfiguration,changedRegisters) = next
         pure (frontier,changedConfiguration,changedRegisters)
+    clockReply full state body = do
+        (_,rest) <- right (W.decodeWord32 body)
+        check "clock query contains no trailing arguments" (B.null rest)
+        -- Explicit synthetic timer: same machine monotonic source, 12 MHz,
+        -- with a one-period epoch offset. Sample while executing the request.
+        nanos <- getMonotonicTimeNSec
+        let ticks = 4294967296 + (toInteger nanos * 12000000) `div` 1000000000
+            fields = if full then [13,fromInteger (ticks `div` 4294967296),fromInteger ticks]
+                else [15,fromInteger ticks]
+        payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits) fields)))
+        pure (payload,state,False)
     integers bytes | B.null bytes = pure []
                    | otherwise = do
                         (value,rest) <- right (W.decodeWord32 bytes)

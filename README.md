@@ -157,6 +157,16 @@ remain unfinished; the CLI still uses its synthetic device. These APIs remain
 provisional. The Windows subprocess fixture currently requires GHC's default
 `mio` manager; its `winio` shutdown case remains unresolved.
 
+`Backend.Klipper.Clock` distinguishes full uptime queries from wrapped counter
+queries in their result types. `Runtime.Klipper.Clock` owns one such exchange;
+`Runtime.Klipper.Run.clock` executes it through I/O. Samples retain the host time
+before the first submission and the time the response was delivered. Link replay
+does not move that lower bound forward. Their interpretation requires a fresh,
+exclusively owned query on an ordered connection within one MCU epoch. The pipe
+test checks these brackets against its explicitly synthetic 12 MHz timer.
+This is sample acquisition, not a selected clock estimator: regression, drift
+policy, periodic querying and multi-MCU synchronization remain unfinished.
+
 ## Code organization
 
 One Cabal package contains a common library and internal sublibraries:

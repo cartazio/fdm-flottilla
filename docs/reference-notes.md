@@ -898,8 +898,8 @@ arithmetic and integer quantization and are not claimed as bit-for-bit
 compatibility. No integer rounding or numeric representation has been finalized.
 
 Regenerate with `uv run --no-project --with tzdata python tools/clock_reference.py ../upstream/klipper`.
-Ordinary Cabal tests replay immutable observations. Clock querying, observation
-uncertainty, weighted regression, RTT/outlier policy, secondary synchronization
+Ordinary Cabal tests replay immutable observations. The timer-query owner below
+adds sample acquisition; observation uncertainty, weighted regression, RTT/outlier policy, secondary synchronization
 transitions, connection epochs and actual device/transport integration remain
 open. In particular, exact affine composition is not a port of the upstream
 secondary clock's gradual recalibration policy.
@@ -3451,8 +3451,8 @@ contract is verified by its embedding backend.
 
 ### Running protocol owners through I/O
 
-`Runtime.Klipper.Run` supplies three provisional library entry points:
-`identify`, `configure` and `uart`. Each interprets the existing owner's service,
+`Runtime.Klipper.Run` supplies provisional library entry points:
+`identify`, `configure`, `uart` and `clock`. Each interprets the existing owner's service,
 receive and completion transitions through `Transport.Handle`; their common
 loop is private. The protocol owners still choose commands, retries and phase
 transitions. The runner submits emitted bytes, waits for transport events, and
@@ -3485,6 +3485,55 @@ cases check expiry before publication, expiry with an outstanding command, EOF
 after a request, and a failed write that settles the callback while retaining
 the unaccepted command. These are executable composition checks, not physical
 device evidence or approval of the proposed API.
+
+### Timer queries and causal sample brackets
+
+The pinned firmware reads the timer while handling
+[`get_clock` and `get_uptime`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/basecmd.c#L284).
+The former returns a 32-bit word; the latter also returns the high word maintained
+by firmware. `Backend.Klipper.Clock.Query device value` records this difference:
+`Uptime` returns `Tick device`, while `Counter` returns `WireTick device`.
+Dictionary resolution checks the complete command and response schemas.
+Decoding requires the entire response frame, and combines uptime words in
+`Integer` before constructing the tick. The uint64-maximum test is a codec-domain
+check, not an argument about a machine's plausible operating lifetime.
+
+`Runtime.Klipper.Clock` owns a single outstanding query through a newtyped
+computation. It separates request acceptance, response arrival and local write
+completion. A reply cannot answer before the request is acknowledged, and an
+answer does not release the connection until the callback settles. Timeout,
+malformed reply and failed write retain the owner; a late reply cannot revive
+an expired operation. Unrelated response frames remain in the notice stream.
+
+Let `s` be the host time before the first command submission and `r` the host
+time when its response is delivered. If the response belongs to this query on
+the continuing, ordered connection, the firmware sampling event lies between
+those events. A transport replay can cause later execution or recover an ACK;
+it cannot justify replacing `s` with the replay's issue time. The owner therefore
+retains the original `s`. This gives a causal bracket, not a midpoint estimate,
+an oscillator accuracy bound, or a measurement of one-way latency. Pure callers
+must supply truthful timestamps; the I/O runner obtains them from its monotonic
+clock. The firmware protocol has no query identifier: absence of an earlier
+outstanding query of the same response kind and continuity of the MCU epoch
+are explicit caller obligations, not properties inferred from an ACK alone.
+
+The subprocess witness samples a synthetic timer at request execution:
+`ticks(ns) = 2^32 + floor(12,000,000 * ns / 10^9)`, using the same machine's
+monotonic clock source as the host runner. It verifies that full uptime lies
+between the bracket's endpoint readings and that the subsequent wrapped word
+has one representative in its bracket. This checks the acquisition path with
+a coherent timer model; it does not measure a physical MCU oscillator.
+Pure tests separately exercise reply-before-callback ordering, a pre-ACK reply,
+replay framing and timestamp retention, malformed responses, deadline equality,
+late completion and write failure. The replay test initially compared whole
+writes and failed because replay prepends a resynchronization byte; its corrected
+observation is identity of the decoded command frame.
+
+No sample is automatically inserted into `ClockBounds`. Its constant-rate and
+rate-band assumptions remain explicit, and neither a regression estimator nor
+Klipper's secondary-clock recalibration policy has been selected. Fresh query
+retries, periodic service, reconnect epochs and shared connection scheduling
+remain open. These interfaces are provisional.
 
 ## Remaining review and work
 

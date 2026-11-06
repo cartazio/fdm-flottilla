@@ -79,6 +79,7 @@ library backend
     import: defaults
     hs-source-dirs: src/backend
     exposed-modules: Fleetholm.Backend.Klipper.Dictionary
+                     Fleetholm.Backend.Klipper.Clock
                      Fleetholm.Driver.TMC2209
                      Fleetholm.Backend.Klipper.Configuration
                      Fleetholm.Backend.Klipper.Configuration.Image
@@ -106,6 +107,7 @@ library runtime
                      Fleetholm.Runtime.Identify
                      Fleetholm.Runtime.Identify.Exchange
                      Fleetholm.Runtime.Klipper.Connection
+                     Fleetholm.Runtime.Klipper.Clock
                      Fleetholm.Runtime.Klipper.Configure
                      Fleetholm.Runtime.Klipper.Run
                      Fleetholm.Runtime.Klipper.UART
@@ -189,7 +191,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery
     ghc-options: -threaded -rtsopts
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
