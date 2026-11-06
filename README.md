@@ -298,9 +298,11 @@ It works directly on compressed runs. In Klipper, proof that a run's first pulse
 occurred also proves its move record was freed when loaded; that backend argument
 is distinct from the generic progress analysis. The [derivation and limits](docs/resource-reservations.md#progress-without-a-release-deadline)
 explain the correspondence required. This analysis is exercised against the
-pipe peer's readbacks. A separate protocol-composition test maps run credit to
-allocation tickets and returns capacity across packed-frame receipts; maintaining
-that association in a streaming owner and continuous refill remain unfinished.
+pipe peer's readbacks. `Host.Klipper.MoveReservations` associates each original
+run with its allocation ticket and converts newly established progress into
+release evidence. Motor streams share one pool while retaining distinct index
+origins; packed-frame receipt and partial-run refill tests exercise the component.
+Composing it with publication/query ownership for continuous refill remains unfinished.
 
 ## Code organization
 

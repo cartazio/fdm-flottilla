@@ -179,6 +179,7 @@ library host
                      Fleetholm.Host.Klipper.Position
                      Fleetholm.Host.Klipper.Contact
                      Fleetholm.Host.Klipper.Probe
+                     Fleetholm.Host.Klipper.MoveReservations
                      Fleetholm.Host.Configuration.File Fleetholm.Host.Configuration.Shaper Fleetholm.Host.Configuration.Stepper
     other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob Fleetholm.Host.Configuration.Field
     build-depends: functional-print-controller-fleetholm,
@@ -187,6 +188,7 @@ library host
                    functional-print-controller-fleetholm:backend,
                    functional-print-controller-fleetholm:runtime,
                    bytestring >=0.12 && <0.13,
+                   containers >=0.8 && <0.9,
                    directory >=1.3 && <1.4,
                    filepath >=1.5 && <1.6,
                    text >=2.1 && <2.2

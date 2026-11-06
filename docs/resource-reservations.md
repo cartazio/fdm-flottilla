@@ -243,14 +243,45 @@ feeds the primary motor's index to this analysis. This checks composition with
 real protocol acquisition through the pipe peer. It does not test continuous
 refill or physical hardware.
 
-The reservation API can now return capacity from these release witnesses; the
-protocol-composition test retains the run-to-ticket association explicitly. A
-production streaming owner still needs to maintain that association alongside
-publication and query ownership, and exercise their interleaving against bounded
-occupancy. It also needs an explicit policy for keeping sufficient future motion
-queued. Progress inference alone
-does not guarantee liveness: an out-and-back trace can withhold credit until a
-more informative observation arrives, possibly indefinitely after motion ends.
+[`Host.Klipper.MoveReservations`](../src/host/Fleetholm/Host/Klipper/MoveReservations.hs)
+now maintains the run-to-ticket association. Each motor has a `Stream` with its
+own progress cursor and pending ticket sequence; multiple streams use the same
+pool state. `reserve` first acquires a slot and then appends both the run summary
+and ticket. Failure returns neither an advanced stream nor a changed pool. The
+caller retains the ticket in original publication metadata, including on replay.
+
+The representation invariant is simple: pending tickets correspond in order to
+exactly the runs whose first pulses have not yet been established. If an
+observation advances the entered-run count by `d`, precisely the first `d`
+tickets supply release evidence. Those tickets leave the stream; any awaiting
+processing notifications remain represented by the shared ledger. Thus repeated
+observations do not resubmit already retired tickets. Also, `d` is bounded by the
+pending sequence's length, so converting it to the sequence's `Int` index does
+not impose a limit on the lifetime pulse or run ordinals.
+
+An observation applies all of its ticket updates atomically. An impossible index
+or an unknown ticket returns no updated states, including when earlier tickets
+in that same prefix could have retired. The pool argument remains separate from
+the motor stream so interleaving streams cannot each spend a private copy of the
+physical capacity. As elsewhere, callers must use one state lineage; immutable
+branches do not create independent ownership.
+
+`ReservationReceipt` now exercises this library component through the packed
+wire receipts described above. It also checks two motor types with distinct index
+origins sharing a two-slot pool, refusal at capacity, appending a successor while
+the preceding run is partially executed, and retirement of a newly allocated
+ticket after slot reuse. An intentionally stale second ticket checks rejection
+of the whole observation. Compile-fail probes reject coercions across pool,
+motor and device identities.
+
+Publication and query ownership still need to be composed with these states in
+a streaming runner. This component neither sends commands nor acquires counters;
+its correspondence assumptions are the ones stated above. After an abort, the
+caller must reconcile outstanding tickets and any pending notifications before
+discarding the old stream. Automatic live refill and the policy for keeping
+sufficient future motion queued remain unfinished. Progress inference alone does
+not guarantee liveness: an out-and-back trace can withhold credit until a more
+informative observation arrives, possibly indefinitely after motion ends.
 
 [`StepProgressLaws`](../test/unit/StepProgressLaws.hs) compares the run analysis
 with an independently expanded pulse-prefix oracle for 341 direction/count
