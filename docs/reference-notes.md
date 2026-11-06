@@ -4534,6 +4534,58 @@ of that fixed-grid assumption; the original zero-origin, 80 steps/mm case remain
 valid. An exact rational grid does not establish physical calibration. Kinematic reconstruction still
 has to map the resulting joint coordinates through the selected machine model.
 
+## Reconstructing a coupled commanded pose after stopping
+
+A motor coordinate is not generally a tool coordinate. The connected CoreXY
+case composes the existing operations in order: counter reconciliation corrects
+the binding's direction, each grid maps its index to an actuator coordinate, and
+`Machine.fromActuators` applies the configured inverse kinematics. For CoreXY,
+with all four coordinates expressed in millimetres,
+
+```text
+A = X + Y,        B = X - Y,
+X = (A + B)/2,    Y = (A - B)/2.
+```
+
+The synthetic case has 80 steps/mm on both motors, zero grid origins, and reversed
+B wiring. It approaches `X1 Y0.5`, with the persistent input triggering at A's
+raw counter 40. A shared stop yields raw counters `(40,-13)`. Reconciliation gives
+logical indices `(40,13)`, hence `(A,B) = (0.5,0.1625)` mm and
+`(X,Y) = (0.33125,0.16875)` mm. The readbacks occur sequentially; the fixture's
+stopped motors remain unchanged between them. Z and extrusion retain their
+explicitly supplied zero coordinates.
+
+The next motion requests a 0.25 mm tool-X retraction while holding tool Y.
+It is compiled from that reconstructed start through the same CoreXY model, with
+both motors monitored by a watchdog-only trigger group. The expected final
+logical indices are `(20,-7)`, while reversed B wiring produces raw counters
+`(20,7)`. Mapping back yields `(0.08125,0.16875)` mm: X has decreased by 0.25 mm
+and Y is unchanged. The persistent input must also report release. This checks
+the sign conversion across zero and the coupled next-move compilation, beyond
+an isolated forward/inverse matrix identity.
+
+The reconstructed pose describes commanded grid centers. Quantization can put
+that point off the original continuous path; the reconstruction does not recover
+sub-step trajectory phase or establish a measured tool pose. Calibration,
+reference knowledge, and physical tracking remain separate. `Simulation.coreXY`
+shares the synthetic settings with `Simulation.cartesian`; the connected fixture
+now passes the selected profile explicitly into planning and clock lowering.
+No production homing policy is selected by this example.
+
+The first connected attempt failed admission: zero-error compression of the
+approach required 78 move records, exceeding the fixture's 64-slot pool. The
+diagonal tool path produces nonintegral nominal motor intervals at the selected
+clock, so exact reproduction of quantized request ticks can fragment runs.
+The test retains that rejection and explicitly selects a one-tick early-error
+allowance for this approach, reducing demand to 57 records. It decodes the emitted command recurrence and checks
+every pulse's direction and `0 <= requestedTick - emittedTick <= 1`; the finite
+pool remains unchanged. One tick is nominally 83.3 ns at 12 MHz. This allowance
+is relative to the already quantized request, so root enclosure and initial tick
+rounding remain separate contributors. Neither timing arithmetic nor a successful
+finite preload establishes physical accuracy. Programs that exceed the pool under
+their chosen timing contract still need continuous refill; this example does not
+implement it or silently relax their timing contract.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

@@ -229,6 +229,16 @@ fixed steps/mm conversion. A second connected case uses 100 steps/mm, origin
 0.2 mm and initial index -20: raw counter 40 maps to index 20 and commanded
 coordinate 0.4 mm. Retraction reaches counter 15/index -5 at 0.15 mm, and reprobe
 returns to counter 40/index 20. The grid is supplied, not calibrated by this test.
+A CoreXY case reconstructs tool coordinates from both stopped motor grids and
+then compiles a tool-X retraction on the same connection. Reversed B wiring is
+handled before the inverse map: raw counters (40,-13) become logical indices
+(40,13), then tool coordinates (0.33125,0.16875) mm. Retraction by 0.25 mm in X
+ends at raw counters (20,7), logical indices (20,-7), and (0.08125,0.16875) mm.
+These are commanded grid-center coordinates under the supplied machine model.
+The CoreXY approach uses an explicit one-tick early-compression allowance relative
+to quantized requests; zero error requires more records than its 64-slot pool.
+Every decoded pulse is checked against that allowance. This finite case does not
+implement continuous queue refill.
 `Host.Klipper.Contact` interprets a successful endstop cycle's retained
 `next_clock` using its sampling parameters and explicit clock bounds. It separates
 the first qualifying sample's scheduled tick from the confirming sample's tick,

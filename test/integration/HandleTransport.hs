@@ -20,6 +20,7 @@ import TriggerOwner qualified
 import TriggerComposition qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
+import Firmware qualified
 import TriggerTimerChecks qualified
 import TriggerTimers qualified as Timers
 import FixtureClock qualified
@@ -51,8 +52,12 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Path qualified as Path
+import Fleetholm.Motion.Compile qualified as Compile
+import Fleetholm.Motion.Machine qualified as Machine
+import Fleetholm.Vector (Vector3 (..))
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Motion.Compression qualified as Compression
+import Fleetholm.Motion.Pulse qualified as Pulse
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Host.Klipper.Position qualified as Position
@@ -93,7 +98,7 @@ right = either (fail . show) pure
 run :: IO ()
 run = do
     TriggerTimerChecks.run
-    finished <- timeout 55000000 $ do
+    finished <- timeout 60000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
             observed <- withPeer "identify" $ do
@@ -171,7 +176,7 @@ run = do
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
             forM_ ["search","search-readback-shutdown","search-contact","search-contact-confirmation","search-contact-unreported","search-renew","search-timeout",
                     "search-multi-contact","search-multi-readback-shutdown","probe-query-shutdown","probe-invalid-evidence",
-                    "probe-offset-grid"] $ \mode -> withPeer mode $ do
+                    "probe-offset-grid","probe-corexy"] $ \mode -> withPeer mode $ do
                 connection <- pendingIdentificationWithMetadata
                 now <- Port.now
                 discovered <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous)
@@ -300,23 +305,38 @@ searchMotion mode dictionary identified = do
         source | multiPeer mode = "G1 X1 Y0.5 F60\n"
                | mode == "search-contact-confirmation" = "G1 X1 F300\n"
                | otherwise = "G1 X1 F60\n"
-    (profile,lowering,program) <- BufferedMotion.preparePlan source tracked setupBy settled
+    profile <- liftIO (right (if mode == "probe-corexy" then Sim.coreXY else Sim.cartesian))
+    (nominalLowering,program) <- BufferedMotion.preparePlan profile source tracked setupBy settled
+    tolerance <- liftIO (right (Compression.maxEarlyTicks (if mode == "probe-corexy" then 1 else 0)))
     spacing <- liftIO (right (Steps.pitch (millimetres (1/100))))
     let shifted = mode == "probe-offset-grid"
+        lowering = nominalLowering {Host.compressionTolerance=tolerance}
         grid = if shifted then Steps.grid spacing (millimetres (1/5)) else Sim.grid profile
         initial = Steps.stepIndex (if shifted then -20 else 0)
     output <- liftIO (right (Host.channel lowering Path.MotorA grid initial program))
+    when (mode == "probe-corexy") (liftIO (checkEarlyTicks 1 output))
     (before,observed) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId binding)) settled
     expected <- liftIO (right (Position.expect binding output before))
     (trackedSecond,ready) <- case secondBinding hardware of
         Nothing -> pure (Nothing,observed)
         Just other -> do
             otherOutput <- liftIO (right (Host.channel lowering Path.MotorB (Sim.grid profile) (Steps.stepIndex 0) program))
+            when (mode == "probe-corexy") (liftIO (checkEarlyTicks 1 otherOutput))
             (prior,next) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId other)) observed
             expectedOther <- liftIO (right (Position.expect other otherOutput prior))
             pure (Just (Preload.channel other otherOutput,expectedOther),next)
     batch <- liftIO (right (Preload.assemble (freeMoves hardware)
         (Preload.channel binding output :| [channel | Just (channel,_) <- [trackedSecond]])))
+    when (mode == "probe-corexy") $ do
+        other <- liftIO (maybe (fail "CoreXY needs both motors") pure (secondBinding hardware))
+        exactA <- liftIO (right (Host.channel nominalLowering Path.MotorA grid initial program))
+        exactB <- liftIO (right (Host.channel nominalLowering Path.MotorB (Sim.grid profile) (Steps.stepIndex 0) program))
+        liftIO (check "zero-error CoreXY publication exceeds the same finite move pool"
+            (case Preload.assemble (freeMoves hardware) (Preload.channel binding exactA :| [Preload.channel other exactB]) of
+                Left faults -> any (\case Preload.InsufficientMoves demand capacity -> demand > fromIntegral capacity; _ -> False) faults
+                Right _ -> False))
+        liftIO (putStrLn ("CoreXY one-tick compression fits " ++ show (Preload.moveCount batch)
+            ++ " moves in the unchanged " ++ show (freeMoves hardware) ++ "-slot pool; all pulse timing bounds checked"))
     let samplePeriod = if mode == "search-contact-confirmation" then 12000 else 180
     samples <- liftIO (right (EndstopCodec.sampling samplePeriod 4 12000 False))
     -- Legacy cases fit within one lease; timed cases must renew to finish.
@@ -352,6 +372,7 @@ searchMotion mode dictionary identified = do
                 "search-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-contact-confirmation" -> reason == TriggerCodec.endstopHit && count == 41 && QueryOwner.receivedAt sample < cutoff
                 "probe-offset-grid" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
+                "probe-corexy" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-multi-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-contact-unreported" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.issuedAt sample >= cutoff
                 "search-timeout" -> reason == TriggerCodec.commsTimeout && count > 0 && count < 80 && QueryOwner.receivedAt sample < cutoff
@@ -365,12 +386,13 @@ searchMotion mode dictionary identified = do
                 other <- liftIO (maybe (fail "search omitted its second counter") pure
                     (Search.counter (Image.objectId second) counters))
                 liftIO (check "one trigger stops both axes; readback retains distinct values and observation intervals"
-                    (QueryOwner.reading other == -20 && QueryOwner.receivedAt sample <= QueryOwner.issuedAt other
+                    (QueryOwner.reading other == (if mode == "probe-corexy" then -13 else -20)
+                        && QueryOwner.receivedAt sample <= QueryOwner.issuedAt other
                         && QueryOwner.receivedAt other < cutoff))
             forM_ trackedSecond $ \(_,expectedOther) -> do
                 reconciledOther <- liftIO (right (Position.reconcile expectedOther counters))
                 liftIO (check "reversed direction readback reconciles to the positive geometric index"
-                    (Steps.stepCount (QueryOwner.reading reconciledOther) == 20))
+                    (Steps.stepCount (QueryOwner.reading reconciledOther) == (if mode == "probe-corexy" then 13 else 20)))
             liftIO (check "only an endstop stop supplies sampling evidence"
                 (case contactEvidence of Nothing -> reason /= TriggerCodec.endstopHit; Just _ -> reason == TriggerCodec.endstopHit))
             forM_ contactEvidence $ \evidence -> do
@@ -400,6 +422,11 @@ searchMotion mode dictionary identified = do
                 when shifted $ liftIO (check "the shifted grid maps a stopped counter to its commanded coordinate"
                     (Steps.gridPosition grid (QueryOwner.reading reconciled) == millimetres (2/5)))
                 retractMotion hardware grid (QueryOwner.reading reconciled) (if shifted then 25 else 20) released
+            when (mode == "probe-corexy") $ case trackedSecond of
+                Nothing -> liftIO (fail "CoreXY continuation needs both motor observations")
+                Just (_,expectedOther) -> do
+                    other <- liftIO (right (Position.reconcile expectedOther counters))
+                    retractCoreXY hardware profile (QueryOwner.reading reconciled) (QueryOwner.reading other) released
         ("search-readback-shutdown",Probe.MotionRetained (Search.ReadbackRetained report _ 1
             (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner))) ->
             liftIO (check "failed readback retains the established stop report and the actual failed query owner"
@@ -480,7 +507,8 @@ moveFromIndex hardware grid initial displacement speed detection connection = do
     start <- liftIO (maybe (fail "invalid fixture start") pure (IR.position (IR.XYZE (inMillimetres x) 0 0 0)))
     target <- liftIO (maybe (fail "invalid fixture target") pure (IR.position (IR.XYZE (inMillimetres (add x displacement)) 0 0 0)))
     feed <- liftIO (maybe (fail "invalid fixture feed") pure (IR.feedRate (inMillimetresPerSecond speed)))
-    (profile,lowering) <- BufferedMotion.prepareLowering tracked setupBy settled
+    profile <- liftIO (right Sim.cartesian)
+    lowering <- BufferedMotion.prepareLowering profile tracked setupBy settled
     let Host.Report _ compiled = Host.fromIR (Sim.planner profile) Path.EndpointKnots start
             (IR.Program [Located location (IR.Move (IR.Motion target feed))])
     program <- liftIO (right compiled)
@@ -501,13 +529,87 @@ moveFromIndex hardware grid initial displacement speed detection connection = do
             pure (report,raw,after,released)
         _ -> liftIO (fail (show outcome))
 
+-- Decode the emitted recurrence independently of chunk anchors, then compare
+-- with every requested pulse. This bounds command timing, not physical accuracy.
+checkEarlyTicks :: Integer -> Host.Output dimension source actuator device -> IO ()
+checkEarlyTicks allowance output = do
+    decoded <- Firmware.executeFrom (Host.anchorTick output)
+        [command | Host.Device command <- Host.instructions output]
+    let requested = concat [toList (Compression.requests chunk) | Host.Run chunk <- Host.events output]
+    check "compression preserves every direction and the declared early-tick allowance"
+        (length decoded == length requested && and
+            [direction == Pulse.direction request && actual <= Pulse.atTick request
+                && C.tickCount (Pulse.atTick request)-C.tickCount actual <= allowance
+            | ((direction,actual),request) <- zip decoded requested])
+
+-- Reconstruct one stopped commanded pose from two motor grids before compiling
+-- the next tool-space move. Z and E remain at this fixture's supplied zeroes.
+-- Readbacks are sequential, but the stopped motors stay unchanged between them.
+retractCoreXY :: Configured device -> Sim.Profile -> Steps.StepIndex BufferedMotion.Motor -> Steps.StepIndex SecondMotor
+    -> Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
+retractCoreXY hardware profile initialA initialB connection = do
+    second <- liftIO (maybe (fail "CoreXY needs its second configured motor") pure (secondBinding hardware))
+    let first = motorBinding hardware
+        gridA = Sim.grid profile
+        gridB = Sim.grid profile
+        transform = Machine.transformOf (Compile.configuredMachine (Sim.planner profile))
+        pose a b = Machine.fromActuators transform (Machine.ActuatorPosition
+            (Vector3 (Steps.gridPosition gridA a) (Steps.gridPosition gridB b) (millimetres 0)))
+        stopped@(Machine.ToolPosition (Vector3 x y z)) = pose initialA initialB
+        target = Machine.ToolPosition (Vector3 (difference x (millimetres (1/4))) y z)
+        toIR (Machine.ToolPosition coordinates) = do
+            Vector3 px py pz <- traverse approximate coordinates
+            IR.position (IR.XYZE (inMillimetres px) (inMillimetres py) (inMillimetres pz) 0)
+    liftIO (check "CoreXY stop reconstruction uses both logical motor coordinates"
+        (transform == Machine.CoreXY && stopped == Machine.ToolPosition (millimetres <$> Vector3 (53/160) (27/160) 0)))
+    startPosition <- liftIO (maybe (fail "unrepresentable CoreXY start") pure (toIR stopped))
+    targetPosition <- liftIO (maybe (fail "unrepresentable CoreXY target") pure (toIR target))
+    feed <- liftIO (maybe (fail "invalid CoreXY retraction speed") pure (IR.feedRate 1))
+    (settled,tracked) <- queryClock connection
+    now <- Port.now
+    let setupBy = C.after (seconds 2) now
+        options = Search.Options setupBy (C.after (seconds 5) now) Replay.Contiguous
+        location = Span (Source "corexy-retraction" 1) 1 1
+        Host.Report _ compiled = Host.fromIR (Sim.planner profile) Path.EndpointKnots startPosition
+            (IR.Program [Located location (IR.Move (IR.Motion targetPosition feed))])
+    program <- liftIO (right compiled)
+    lowering <- BufferedMotion.prepareLowering profile tracked setupBy settled
+    outputA <- liftIO (right (Host.channel lowering Path.MotorA gridA initialA program))
+    outputB <- liftIO (right (Host.channel lowering Path.MotorB gridB initialB program))
+    (beforeA,next) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId first)) settled
+    (beforeB,ready) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId second)) next
+    expectedA <- liftIO (right (Position.expect first outputA beforeA))
+    expectedB <- liftIO (right (Position.expect second outputB beforeB))
+    batch <- liftIO (right (Preload.assemble (freeMoves hardware)
+        (Preload.channel first outputA :| [Preload.channel second outputB])))
+    schedule <- liftIO (right (TriggerRuntime.schedule (Preload.earliestStart batch) 600000 4800000))
+    let plan = TriggerRuntime.Plan (stopGroup hardware) TriggerRuntime.NoEndstop
+            (TriggerRuntime.motor (Image.objectId first) :| [TriggerRuntime.motor (Image.objectId second)]) schedule
+    outcome <- Search.run options tracked batch plan (const (pure ())) (Right ()) ready
+    case outcome of
+        Search.Finished report counters released -> do
+            afterA <- liftIO (right (Position.reconcile expectedA counters))
+            afterB <- liftIO (right (Position.reconcile expectedB counters))
+            rawA <- liftIO (maybe (fail "missing CoreXY A readback") pure (Search.counter (Image.objectId first) counters))
+            rawB <- liftIO (maybe (fail "missing CoreXY B readback") pure (Search.counter (Image.objectId second) counters))
+            liftIO (check "tool-X retraction changes both motor indices and respects reversed B wiring across zero"
+                (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime
+                    && QueryOwner.reading rawA == 20 && QueryOwner.reading rawB == 7
+                    && Steps.stepCount (QueryOwner.reading afterA) == 20 && Steps.stepCount (QueryOwner.reading afterB) == -7
+                    && pose (QueryOwner.reading afterA) (QueryOwner.reading afterB) == target
+                    && target == Machine.ToolPosition (millimetres <$> Vector3 (13/160) (27/160) 0)
+                    && Connection.inFlight released == 0 && not (Connection.writePending released)))
+            (switch,_) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) released
+            liftIO (check "coupled retraction releases the persistent switch" (QueryCodec.pinHigh (QueryOwner.reading switch)))
+        _ -> liftIO (fail (show outcome))
+
 timedPeer :: String -> Bool
 timedPeer mode = contactPeer mode || mode `elem` ["search-renew","search-timeout"]
 contactPeer :: String -> Bool
 contactPeer mode = multiPeer mode || mode `elem` ["search-contact","search-contact-confirmation","search-contact-unreported",
     "probe-query-shutdown","probe-invalid-evidence","probe-offset-grid"]
 multiPeer :: String -> Bool
-multiPeer mode = mode `elem` ["search-multi-contact","search-multi-readback-shutdown"]
+multiPeer mode = mode `elem` ["search-multi-contact","search-multi-readback-shutdown","probe-corexy"]
 data Configured device = Configured
     { motorBinding :: Image.Binding BufferedMotion.Motor device
     , secondBinding :: Maybe (Image.Binding SecondMotor device)

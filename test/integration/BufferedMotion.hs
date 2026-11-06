@@ -73,24 +73,24 @@ prepare source binding = prepareAxes source (axis Path.MotorA binding :| [])
 prepareAxes :: Text.Text -> NonEmpty (Axis device) -> Word16 -> Tracking.Tracker device
     -> C.Instant C.Host -> Connection.Session link device a -> Port.Transport link (Preload.Batch device)
 prepareAxes source axes available tracked deadline connection = do
-    (profile,lowering,plan) <- preparePlan source tracked deadline connection
+    profile <- liftIO (right Sim.cartesian)
+    (lowering,plan) <- preparePlan profile source tracked deadline connection
     channels <- liftIO (right (traverse (\(Axis selected binding) -> Preload.channel binding <$>
         Host.channel lowering selected (Sim.grid profile) (Steps.stepIndex 0) plan) axes))
     liftIO (right (Preload.assemble available channels))
 
-preparePlan :: Text.Text -> Tracking.Tracker device -> C.Instant C.Host -> Connection.Session link device a
-    -> Port.Transport link (Sim.Profile,Host.Lowering device,Host.Plan)
-preparePlan source tracked deadline connection = do
-    (profile,lowering) <- prepareLowering tracked deadline connection
+preparePlan :: Sim.Profile -> Text.Text -> Tracking.Tracker device -> C.Instant C.Host -> Connection.Session link device a
+    -> Port.Transport link (Host.Lowering device,Host.Plan)
+preparePlan profile source tracked deadline connection = do
+    lowering <- prepareLowering profile tracked deadline connection
     let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
             source
     (plan,_) <- liftIO (right compiled)
-    pure (profile,lowering,plan)
+    pure (lowering,plan)
 
-prepareLowering :: Tracking.Tracker device -> C.Instant C.Host -> Connection.Session link device a
-    -> Port.Transport link (Sim.Profile,Host.Lowering device)
-prepareLowering tracked deadline connection = do
-    profile <- liftIO (right Sim.cartesian)
+prepareLowering :: Sim.Profile -> Tracking.Tracker device -> C.Instant C.Host -> Connection.Session link device a
+    -> Port.Transport link (Host.Lowering device)
+prepareLowering profile tracked deadline connection = do
     dictionary <- liftIO (maybe (fail "motion needs the acquired dictionary") pure (Connection.dictionary connection))
     rate <- liftIO (right (Dictionary.clockRate dictionary))
     firstTick <- liftIO (right (Preload.startAfter tracked deadline))
@@ -99,7 +99,7 @@ prepareLowering tracked deadline connection = do
         lowering = Host.Lowering (C.printTime (seconds 0))
             (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
             firstTick (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
-    pure (profile,lowering)
+    pure lowering
 
 data Peer device = Peer !Int32 !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
     | Halted !(C.Tick device) !Int32

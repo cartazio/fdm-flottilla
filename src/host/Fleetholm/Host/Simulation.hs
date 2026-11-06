@@ -1,6 +1,6 @@
 -- Explicit synthetic machine profile for offline integration.
 -- Author: Carter Schonwald
-module Fleetholm.Host.Simulation (Device, Profile, cartesian, planner, lowering, grid, tags, compensation) where
+module Fleetholm.Host.Simulation (Device, Profile, cartesian, coreXY, planner, lowering, grid, tags, compensation) where
 
 import Data.Bifunctor (first)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -48,11 +48,15 @@ compensation = do
 -- extrusion is permitted, each motor uses 80 steps/mm, the clock is 1 MHz,
 -- and the dictionary's command IDs are fabricated. The 1 ps root enclosure
 -- is an arithmetic setting, not a physical clock-accuracy claim.
-cartesian :: Either String Profile
-cartesian = do
+cartesian, coreXY :: Either String Profile
+cartesian = profile Machine.Cartesian
+coreXY = profile Machine.CoreXY
+
+profile :: Machine.Transform -> Either String Profile
+profile transform = do
     xy <- checked (Machine.interval (millimetres 0) (millimetres 235))
     z <- checked (Machine.interval (millimetres 0) (millimetres 250))
-    machine <- checked (Machine.machine Machine.Cartesian (Vector3 xy xy z)
+    machine <- checked (Machine.machine transform (Vector3 xy xy z)
         (millimetresPerSecond 5) (millimetresPerSecondSquared 100))
     extruder <- checked (Extrusion.policy (Extrusion.Spec (millimetres 0.4) (squareMillimetres 2.4)
         (squareMillimetres 0.6) (millimetresPerSecond 20) (millimetresPerSecondSquared 200)
