@@ -111,6 +111,17 @@ run = do
         (case Preload.admit now deadline tracked farBatch of
             Left faults -> any (\case Preload.TimerHorizon _ _ _ -> True; _ -> False) faults
             Right _ -> False)
+    firstFar <- case [C.tickCount (Compression.anchor chunk)
+            + Compression.intervalTicks (Compression.command chunk) | Host.Run chunk <- Host.events farOutput] of
+        at:_ -> pure at
+        [] -> fail "the timer-horizon witness needs a scheduled step"
+    let fractionalCounter = fromInteger (firstFar-2147483648) + 1/2
+    fractional <- right (Observation.observation now now
+        (C.tickPosition fractionalCounter) (C.tickPosition fractionalCounter))
+    check "preload timer admission respects the floor counter at a fractional clock bound"
+        (case Preload.admit now deadline (Tracking.begin band fractional) farBatch of
+            Left faults -> any (\case Preload.TimerHorizon _ _ _ -> True; _ -> False) faults
+            Right _ -> False)
     let runs = [chunk | Host.Run chunk <- Host.events linearOutput]
     check "preload resource demand counts run allocations, not pulses"
         (sum (map (Compression.pulseCount . Compression.command) runs) == 20)

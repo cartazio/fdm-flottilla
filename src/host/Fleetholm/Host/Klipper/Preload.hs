@@ -97,6 +97,7 @@ startAfter tracked deadline = do
 -- The first activation of each idle stepper is scheduled from the command
 -- handler. Its low-word time must remain inside the signed timer horizon even
 -- at the earliest possible dispatch. Later activations use validated intervals.
+-- The firmware reads a floor counter, including at fractional clock bounds.
 admit :: C.Instant C.Host -> C.Instant C.Host -> Tracking.Tracker device -> Batch device
     -> Either (NonEmpty (TimingProblem device)) ()
 admit now deadline tracked batch@(Batch _ _ firstSteps _)
@@ -108,7 +109,7 @@ admit now deadline tracked batch@(Batch _ _ firstSteps _)
             faults = [StartNotAfterDeadline start latest
                      | fromInteger (C.tickCount start) <= C.tickCoordinate (Observation.upper latest)]
                 ++ [TimerHorizon object at current | (object,at) <- firstSteps,
-                    fromInteger (C.tickCount at) - C.tickCoordinate (Observation.lower current) >= 2147483648]
+                    C.tickCount at - C.tickCount (C.floorTick (Observation.lower current)) >= 2147483648]
         case faults of [] -> Right (); problem:rest -> Left (problem :| rest)
 
 -- The steppers must be configured, idle, enabled appropriately and referenced
