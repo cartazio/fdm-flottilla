@@ -3244,8 +3244,9 @@ The callback supplied to `Driver.run` completes an entire UART exchange. It must
 bound its waits, serialize access for the whole operation, and prevent stale
 responses from satisfying later requests. The step source must be quiescent
 while the edge mode changes. These are embedding obligations, not properties
-established by the callback's Haskell type. The current tests instantiate the
-effect with state; a live connection-backed implementation remains work.
+established by the callback's Haskell type. Tests now instantiate this effect
+both with a register peer and through the established protocol connection, as
+described below. Physical I/O and whole-operation bus arbitration remain work.
 
 `Backend.Klipper.TMCUART` resolves the exact `tmcuart_send` and `tmcuart_response`
 schemas, adds UART start/stop bits, and handles Klipper's length-prefixed buffer
@@ -3267,9 +3268,10 @@ read/write failures, wrong register readback, counter interference, and transpor
 failure after a side effect. GHC checks bus/schema device roles and accessor
 opacity. The bus binding now comes from the same compiled object image as the
 stepper. A separate startup witness executes that image through the existing
-connection owner. The register peer still substitutes for live bus/mux
-arbitration, connection response ownership and physical driver timing. Those
-remain required integration work, along with the rest of driver initialization.
+connection owner. The register peer substitutes for physical driver behavior;
+the additional connection-backed witness below covers response ownership.
+Live bus/mux arbitration and physical driver timing remain integration work,
+along with the rest of driver initialization.
 
 ### UART objects in the configuration compiler
 
@@ -3312,6 +3314,61 @@ Additional tests cover one/two-wire wiring, cross-family pin and label conflicts
 reserved pins, retained claims on failure, and bit-period diagnostics. GHC
 checks the shared pin, setup tag and bit-time device roles. UART setup and these
 builder changes remain provisional candidates for Carter's review.
+
+### Owning one UART exchange on the established connection
+
+`Runtime.Klipper.UART.Session` retains the existing `Connection.Session`; its
+newtyped `Control` computation advances that owner without constructing a new
+link or resetting its sequence. Starting requires an identified dictionary,
+no unaccepted host commands, no outstanding physical-write callback, and a
+future deadline. The caller additionally attests that the bus has no earlier
+UART operation outstanding. An idle host link does not establish an idle bus.
+
+There are three distinct observations. A host-frame acknowledgement permits
+the exchange to consume its bus's UART response. That response supplies the
+UART bytes. The local physical-write callback settles the transport's output
+ownership. A successful result, and release of the connection for another
+operation, require all three. Responses received before acknowledgement do
+not answer the pending request; acknowledgement and response in one frame
+work because the connection reports acceptance before its payload.
+
+The envelope decoder separates the bus identity and packed buffer from the
+request-specific length and character checks. This permits skipping another
+bus's response before a matching response in the same payload. Object numbers
+are checked before narrowing to a byte. The owner returns every connection
+notice to its caller. It does not implement general message dispatch: an
+unknown response tag stops its scan of that payload, so a matching response
+after an unknown message still requires a dictionary-driven dispatcher.
+
+Link replay resends the original command under the original sequence. This
+candidate does not issue fresh UART requests after an acknowledged command.
+That is an explicit compatibility gap: the pinned host's
+[`RetryAsyncCommand`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/mcu.py#L40)
+issues fresh retries while waiting. The firmware
+[silently drops requests while its UART is active](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/tmcuart.c#L191),
+and its completion report contains an object number and data, without an
+attempt identifier. Retry and recovery must therefore account for operations
+whose completion was lost, and for responses to prior attempts. This owner
+only covers a single original transaction under the stated idle-bus assumption.
+
+Expiry occurs at deadline equality, before processing the arriving event.
+Failure is retained; late input and physical callbacks may settle the link
+but cannot turn the operation into success. A failed owner does not release a
+connection through the successful-release API. Reset, recovery and fresh
+application retry remain unimplemented, not discharged by this restriction.
+The clock continues to reject regression after failure.
+
+The startup harness supplies the allocated bus and configured connection to
+this owner. Its register callback runs `Driver.configureEdges` through five
+successive exchanges on that same connection. An independent bit-list peer
+interprets each emitted request; starting with CHOPCONF `0x10000053` and IFCNT
+255, it observes the write to `0x30000053`, counter rollover to zero, and the
+final readback. Other cases cover reply-before-write-callback, old-frontier
+responses, another bus's response in the same payload, link replay, an ACK
+without UART completion, malformed data, write failure and late completion
+after expiry. These are protocol execution witnesses with a synthetic peer,
+not hardware timing measurements. The owner and its contracts remain
+provisional candidates for Carter's review.
 
 ## Remaining review and work
 

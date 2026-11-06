@@ -27,6 +27,7 @@ import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Runtime.Stream qualified as Stream
 import ConfigureChecks qualified
+import UARTExchange qualified
 
 -- Object allocation/finalization rules come from src/basecmd.c; stepper
 -- fields and clock initialization come from src/stepper.c at the pinned revision.
@@ -132,6 +133,7 @@ run dictionary sequence' now session = do
         (capacity peer == Just 2 && motors peer == Map.singleton 0 (Motor 3 7 0 24 Nothing)
             && uarts peer == Map.singleton 1 (Uart 5 1 5 300) && executions peer == 8)
     released <- maybe (fail "successful owner retains connection") pure (Configure.release finished)
+    UARTExchange.run (snd (Image.bindings image)) at released (Right "uart-exchange")
     -- A separate immutable branch exercises attachment without reallocation.
     -- A distinct initialization value makes restart-before-initialize observable.
     initialize <- right (W.payload (Image.encode (fst (Image.bindings image)) (Command.ResetClock (Clock.wireTick 42))))

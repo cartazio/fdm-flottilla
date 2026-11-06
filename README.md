@@ -131,8 +131,12 @@ CHOPCONF readback. The Klipper UART adapter supplies bit-packed command payloads
 and validates response framing. Tests connect a compiled signal to this operation
 through a register peer, using a bus binding allocated by the image compiler.
 Startup tests execute both object configurations on the same connection.
-Live exchange ownership, full driver
-initialization, board aliases and other firmware object families remain work.
+`Runtime.Klipper.UART` owns one exchange on that established connection, separating
+host-frame acceptance, UART completion and the physical-write callback. Tests
+run the full register operation through this owner and a peer that interprets
+the emitted bytes. Link replay retains the original command; fresh UART retries,
+failed-exchange recovery and shared-bus arbitration remain work, along with full
+driver initialization, board aliases and other firmware object families.
 Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 

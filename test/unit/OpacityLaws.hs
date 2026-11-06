@@ -42,6 +42,7 @@ run = do
         , ("Fleetholm.Motion.Compile",["offsetTime","startsAt","endsAt","startsFrom","endsAtPosition","profile","events","finalPosition","duration"])
         , ("Fleetholm.Runtime.Klipper.Connection",["failure"])
         , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
+        , ("Fleetholm.Runtime.Klipper.UART",["failure"])
         , ("Fleetholm.Backend.Klipper.Configuration.Image",["bindings","configurationIdentity","creation","restart","objectId","signal"])
         , ("Fleetholm.Backend.Klipper.StepperSignal",["edge","pulse","driverMode","requestedDuration","durationEncoding","reason"])
         , ("Fleetholm.Backend.Klipper.TMCUART",["busNumber","bitTicks"])
