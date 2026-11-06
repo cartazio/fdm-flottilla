@@ -10,6 +10,10 @@ import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.Wire qualified as Wire
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Diagnostic (Located (..), diagnosticCode)
+import Fleetholm.Diagnostic qualified as D
+import Fleetholm.GCode.Analysis qualified as Analysis
+import Fleetholm.GCode.Klipper qualified as G
+import Fleetholm.IR qualified as IR
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Mechanics (inSeconds)
@@ -86,8 +90,10 @@ integration = do
     Schedule.run
     profile <- right Sim.cartesian
     let source = "G1 X1 E0.02 F600\nM400\nG4 P20\nG1 X0 E0\nM400\nM400\nG4 P50\n"
-        Host.Report _ result = Host.gcode (Sim.planner profile) Path.EndpointKnots "roundtrip.gcode" source
-    (plan,_) <- right result
+    block <- case G.parseBlock "roundtrip.gcode" source of D.Report _ result -> right result
+    analyzed <- case Analysis.analyze G.initial block of D.Report _ result -> right result
+    let Host.Report _ result = Host.fromIR (Sim.planner profile) Path.EndpointKnots IR.origin (Analysis.program analyzed)
+    plan <- right result
     listings <- traverse (\(label,channel,oid) -> do
         output <- right (Host.channel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) plan)
         let runs = [r | Host.Run r <- Host.events output]

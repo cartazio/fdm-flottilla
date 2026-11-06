@@ -7,6 +7,7 @@ import Data.Void (Void)
 import Extended qualified
 import Prepared qualified
 import Saved qualified
+import Analysis qualified
 import Fleetholm.Diagnostic
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.IR qualified as IR
@@ -31,6 +32,7 @@ main = do
     Prepared.run
     Extended.run
     Saved.run
+    Analysis.run
     (moves, _) <- script "g1x10y20f600 ; comment\nG91\nG1X-2E1\nG90\nG1X0E2"
     check "compact syntax, case, modal motion, feed conversion"
         (targets moves == [(IR.XYZE 10 20 0 0,10),(IR.XYZE 8 20 0 1,10),(IR.XYZE 0 20 0 2,10)])

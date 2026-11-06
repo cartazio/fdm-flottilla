@@ -39,7 +39,7 @@ library
 library frontend
     import: defaults
     hs-source-dirs: src/frontend
-    exposed-modules: Fleetholm.GCode.Klipper Fleetholm.Config.Klipper
+    exposed-modules: Fleetholm.GCode.Klipper Fleetholm.GCode.Analysis Fleetholm.Config.Klipper
     other-modules: Fleetholm.GCode.Decode Fleetholm.GCode.Interpret Fleetholm.GCode.Syntax
     build-depends: functional-print-controller-fleetholm,
                    text >=2.1 && <2.2,
@@ -290,7 +290,7 @@ test-suite gcode
     type: exitcode-stdio-1.0
     hs-source-dirs: test/frontend
     main-is: Main.hs
-    other-modules: Extended Prepared Saved
+    other-modules: Analysis Extended Prepared Saved
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    text >=2.1 && <2.2
