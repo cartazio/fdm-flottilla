@@ -2,12 +2,12 @@
 -- Forward reachable ticks under a positive, possibly varying rate band.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.ClockTracking
-    ( Tracker, begin, anchor, rates, bounds, predict, refine, counter, Problem (..) ) where
+    ( Tracker, begin, anchor, rates, bounds, predict, pastTick, refine, counter, Problem (..) ) where
 
 import Data.Bifunctor (first)
 import Data.List.NonEmpty (NonEmpty (..))
 import Fleetholm.Clock qualified as C
-import Fleetholm.Mechanics (inSeconds)
+import Fleetholm.Mechanics (inSeconds,seconds)
 import Fleetholm.Runtime.ClockObservation qualified as O
 
 type role Tracker nominal
@@ -44,6 +44,17 @@ predict state at
     dt = inSeconds (C.elapsed at (anchor state))
     lo = C.tickCoordinate (O.lower (bounds state)) + C.ticksPerSecond (O.lowerRate (rates state)) * dt
     hi = C.tickCoordinate (O.upper (bounds state)) + C.ticksPerSecond (O.upperRate (rates state)) * dt
+
+-- Earliest time at/after the anchor when the integer counter is certainly past
+-- the target under this model. Invert the lower reachable clock, using the
+-- integer successor because firmware counters are floors. This predicts clock
+-- progress, not executed motor steps or physical position. The continuing epoch
+-- and rate-band assumptions still apply; a device reset invalidates the result.
+pastTick :: Tracker device -> C.Tick device -> C.Instant C.Host
+pastTick state target = C.after (seconds (max 0 (distance / slow))) (anchor state)
+  where
+    distance = fromInteger (C.tickCount target + 1) - C.tickCoordinate (O.lower (bounds state))
+    slow = C.ticksPerSecond (O.lowerRate (rates state))
 
 -- Non-overlapping brackets make the current tick interval a sufficient state.
 -- At s, admissible x must lie in [A,B] and satisfy x<=u. At e, admissible y

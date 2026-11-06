@@ -3825,8 +3825,9 @@ checks, not timing admission: the host still owes nominal-to-device conversion,
 timer-horizon checks, feasible sampling cadence and an appropriate watchdog.
 
 The connected witness configures a group alongside its motor and switch, preloads
-compiled motion, then cancels through the library activation owner. The peer
-checks that the registered motor queue was discarded. This scenario finishes
+compiled motion, arms the future sampling/expiry timers, then waits for a scheduled
+host cancellation through the library activation owner. The peer checks that
+sampling was disabled before firing and the registered motor queue was discarded. This scenario finishes
 before the first scheduled report: the peer admits its timer fields but does not
 execute periodic reports, sampled pin transitions or expiry timers. Mechanical
 stopping is not simulated or claimed as tested.
@@ -4011,6 +4012,52 @@ hit. Neither this admission nor the deadline monitor proves a transmission-laten
 bound. Sampling-period validity, subsequent renewal admission, motion ordering,
 and recovery after a partial setup remain separate obligations. APIs remain
 provisional.
+
+## Requesting a stop when a search interval has elapsed
+
+A finite search needs a normal stop request when its time interval ends, in
+addition to a deadline for a failed operation. `Trigger.cancelAt` adds that
+request to the existing protocol state and wakeup calculation. The I/O runner
+needs no second loop: an idle activation wakes, requests cancellation, disables
+sampling and fires the trigger through the usual processed-command path. The
+activation deadline remains exclusive and takes precedence over a request due
+at that same instant. A request does not manufacture a successful result.
+
+The earliest scheduled request is retained, with the first request winning ties.
+An immediate cancellation supersedes an unfired timer. An observed stop removes
+the pending request from the wakeup calculation. If an endstop hit races a host
+request, the final firmware report retains the actual first reason; requesting
+`PAST_END_TIME` does not turn an `ENDSTOP_HIT` into an exhausted search.
+
+`ClockTracking.pastTick` supplies one way to choose a request time. If the tracker
+has anchor time `a`, lower reachable coordinate `l`, and minimum rate `r`, then
+the first host time at which its floor counter is certainly beyond integer tick
+`k` is:
+
+```
+tau = a + max(0, (k + 1 - l) / r)
+```
+
+For every `t >= a`, `tau <= t` exactly when the tracker's lower reachable floor
+counter at `t` exceeds `k`. The clock tests check this forward/inverse law across
+fractional bounds, rate bands and counter wraps. A caller can compose
+`cancelAt (ClockTracking.pastTick tracked searchEnd) pastEndTime`. This uses the
+continuing epoch and supplied rate band. It predicts clock passage; it is not
+evidence that all motor steps executed or that a physical position was reached.
+
+This candidate differs from the pinned host's
+[`_handle_trsync_state`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/mcu.py#L233),
+which requests `PAST_END_TIME` after lifting an active report's clock past its
+search end. Our clock-bound request avoids requiring another report solely to
+wake the host, but depends on the explicit rate/epoch assumptions already used
+for admission. No equivalence of request timing is claimed.
+
+The pipe witness now waits idle until a scheduled host cancellation, completes
+cleanup and queries the stopped command counter. Its timers remain in the future;
+it does not yet demonstrate a completed search or a sampled hit. Integrating the
+cutoff with an admitted search trajectory, renewing throughout that trajectory,
+and interpreting all stopped actuator counters remain host-composition work.
+The request API and cutoff policy remain provisional.
 
 ## Remaining review and work
 

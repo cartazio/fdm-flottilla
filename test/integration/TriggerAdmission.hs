@@ -39,6 +39,14 @@ run = do
                 (Trigger.firstSample schedule == C.tick start
                     && Trigger.initialExpiry schedule == C.tick (start+1200000))
         schedule <- right (Trigger.schedule (C.tick (origin+2400000)) 360000 1200000)
+        let finalTick = C.tick (origin+3600000)
+            stopAt = Tracking.pastTick tracked finalTick
+        reached <- right (Tracking.predict tracked stopAt)
+        before <- right (Tracking.predict tracked (C.after (seconds (-1/12000000)) stopAt))
+        check "search cutoff uses the slow clock bound and a strict integer successor"
+            (C.floorTick (O.lower reached) > finalTick && C.floorTick (O.lower before) <= finalTick)
+        check "a clock bound already beyond the search tick needs no extra wait"
+            (Tracking.pastTick tracked (C.tick (origin-1)) == now)
         check "setup needs a future host budget" (isLeft (Host.admit now now tracked schedule))
         check "admission cannot predict before the tracker's anchor"
             (isLeft (Host.admit (C.hostTime (seconds (-1))) deadline tracked schedule))

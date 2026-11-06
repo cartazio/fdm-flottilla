@@ -198,7 +198,9 @@ The pipe fixture cancels
 preloaded motion through this library operation. Report clocks do not identify
 the trigger instant, and unsolicited reports are not ordinary query replies.
 `Host.Klipper.Trigger` admits the initial timers against tracked clock bounds;
-the runtime enforces a separate setup deadline. Search-motion integration,
+the runtime enforces a separate setup deadline. Scheduled cancellation shares
+the existing runner and cleanup path; `ClockTracking.pastTick` can derive a
+conservative request time beyond a search tick. Search-motion integration,
 position reconciliation and
 reference establishment remain unfinished host integration work.
 `Runtime.Klipper.Query` owns

@@ -45,6 +45,7 @@ run = do
             _ -> fail "tracking disagrees with independent trajectory feasibility"
     physicalTrace
     epochCases
+    counterPassage
     initial <- observation 0 1 0 1
     overlap <- observation (1/2) 2 1 3
     let state = T.begin band initial
@@ -52,7 +53,7 @@ run = do
         (case T.refine overlap state of Left (T.Overlapping _ _) -> True; _ -> False)
     check "forward tracker refuses retrospective projection"
         (case T.predict state (host 0) of Left (T.BeforeAnchor _ _) -> True; _ -> False)
-    putStrLn ("clock tracking: " ++ show (length cases) ++ " exhaustive trajectory cases; varying 12 MHz rate, overlap, conflicts and epoch ambiguity passed")
+    putStrLn ("clock tracking: " ++ show (length cases) ++ " exhaustive trajectory cases; counter-passage duality, varying 12 MHz rate, overlap, conflicts and epoch ambiguity passed")
   where
     paths :: Int -> [Integer] -> [[Integer]]
     paths count starts = [scanl (+) start increments | start <- starts,increments <- sequences count]
@@ -78,6 +79,24 @@ physicalTrace = do
     bad <- observation 103 103 760000000 760000000
     check "contradiction retains prior tracking state and rejected observation"
         (T.refine bad second == Left (T.Inconsistent second bad))
+
+-- Inverse/forward law: the conservative passage time has arrived exactly when
+-- every reachable integer counter is past the target. Exercise fractional
+-- bounds, varying rates and epochs on both sides of a low-word wrap.
+counterPassage :: IO ()
+counterPassage = forM_ [(1000000,1000000),(11998800,12001200)] $ \(slow,fast) -> do
+    band <- rates slow fast
+    forM_ [0,4294967290,8589934592 :: Integer] $ \origin ->
+        forM_ [0,1/2,3/2] $ \fraction -> do
+            sample <- observation 100 100 (fromInteger origin+fraction) (fromInteger origin+fraction+2)
+            let state = T.begin band sample
+            forM_ [-1,0,1,1200000] $ \offset -> do
+                let target = C.tick (origin+offset)
+                    passage = T.pastTick state target
+                forM_ [host 100,host (100+1/1000000),host (100+1/10),host 101,passage] $ \at -> do
+                    possible <- right (T.predict state at)
+                    check "counter passage is dual to the forward lower reachable bound"
+                        ((passage <= at) == (C.floorTick (O.lower possible) > target))
 
 epochCases :: IO ()
 epochCases = do

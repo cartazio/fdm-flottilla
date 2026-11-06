@@ -2,7 +2,7 @@
 -- Author: Carter Schonwald
 module TriggerOwner (run) where
 
-import Control.Monad (unless)
+import Control.Monad (forM_,unless)
 import Data.ByteString qualified as B
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Word (Word32)
@@ -148,6 +148,32 @@ run now connection metadata = do
     let (pastSetup,monitoring) = Owner.run renewed (Owner.service (C.after (seconds 2) now) Replay.Contiguous)
     check "a settled activation no longer carries the setup deadline"
         (pastSetup == Right Link.NoOutput && Owner.failure monitoring == Nothing && Owner.nextWake monitoring == Just expires)
+    -- A scheduled request is an operation event, not the runner's failure
+    -- deadline. It must wake an otherwise idle connection and run cleanup.
+    let stopAt = C.after (seconds 3) now
+        ((),scheduled) = Owner.run monitoring (Owner.cancelAt stopAt T.pastEndTime)
+        (early,stillWaiting) = Owner.run scheduled
+            (Owner.service (C.after (seconds (-1/100)) stopAt) Replay.Contiguous)
+    check "scheduled cancellation wakes idle monitoring without stopping early"
+        (early == Right Link.NoOutput && Owner.nextWake stillWaiting == Just stopAt)
+    forM_ [T.pastEndTime,T.endstopHit] $ \actualReason -> do
+        (cleanupAt,cleaning) <- exchange [21,1,0,0,0,0,0,0,0] [] (stopAt,stillWaiting)
+        (_,stopped) <- exchange [27,2,3] [[29,2,0,fromIntegral (T.reasonCode actualReason),0]] (cleanupAt,cleaning)
+        check "scheduled stop performs cleanup and preserves the MCU's winning reason"
+            (case Owner.result stopped of Just report -> T.triggerReason report == actualReason; _ -> False)
+    let ((),atExpiry) = Owner.run monitoring (Owner.cancelAt expires T.pastEndTime)
+        (expiredRequest,_) = Owner.run atExpiry (Owner.service expires Replay.Contiguous)
+    check "an activation deadline is failure, not a scheduled successful stop"
+        (expiredRequest == Left (Owner.Lifecycle (Owner.Expired expires)))
+    let ((),laterFirst) = Owner.run monitoring (Owner.cancelAt (C.after (seconds 4) now) T.hostRequest)
+        ((),earlierLast) = Owner.run laterFirst (Owner.cancelAt stopAt T.pastEndTime)
+        ((),sameTime) = Owner.run earlierLast (Owner.cancelAt stopAt T.hostRequest)
+    (earlyCleanup,earlyCleaning) <- exchange [21,1,0,0,0,0,0,0,0] [] (stopAt,sameTime)
+    _ <- exchange [27,2,3] [[29,2,0,3,0]] (earlyCleanup,earlyCleaning)
+    let ((),manual) = Owner.run scheduled (Owner.cancel T.hostRequest)
+    (manualAt,manualCleaning) <- exchange [21,1,0,0,0,0,0,0,0] [] (C.after (seconds (1/100)) (C.after (seconds 2) now),manual)
+    _ <- exchange [27,2,2] [[29,2,0,2,0]] (manualAt,manualCleaning)
+    pure ()
   where isLeft (Left _) = True; isLeft _ = False
 
 -- Exercise real framing, ACK processing and callback ownership. Data responses

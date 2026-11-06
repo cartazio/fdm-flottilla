@@ -4,7 +4,7 @@
 module Fleetholm.Runtime.Klipper.Trigger
     ( Motor, motor, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
     , Session, Control, run, begin, StartProblem (..), Problem (..), Failure (..)
-    , cancel, withdrawn, result, release, failure, nextWake, service, receive, complete ) where
+    , cancel, cancelAt, withdrawn, result, release, failure, nextWake, service, receive, complete ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
 import Data.Bifunctor (first)
@@ -85,6 +85,8 @@ withProtocol action = Control $ State.state $ \state ->
     let (value,next) = P.run (protocol state) action in (value,state {protocol=next})
 cancel :: T.Reason -> Control link event sensor device a ()
 cancel = withProtocol . P.cancel
+cancelAt :: C.Instant C.Host -> T.Reason -> Control link event sensor device a ()
+cancelAt at = withProtocol . P.cancelAt at
 stop :: Problem link -> Control link event sensor device a ()
 stop problem = Control (State.modify' (\state -> if isJust (failure state) then state else state {failed=Just problem}))
 

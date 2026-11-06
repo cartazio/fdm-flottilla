@@ -6,7 +6,7 @@ module HandleTransport (run, peerMain) where
 import Codec.Compression.Zlib qualified as Zlib
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, try)
-import Control.Monad (foldM, forever, unless, when)
+import Control.Monad (foldM, forM_, forever, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.State.Strict qualified as State
@@ -55,6 +55,7 @@ import Fleetholm.Runtime.Klipper.Run qualified as Run
 import Fleetholm.Runtime.Klipper.Trigger qualified as TriggerRuntime
 import Fleetholm.Host.Klipper.Trigger qualified as TriggerHost
 import Fleetholm.Runtime.Link qualified as Link
+import Fleetholm.Runtime.Outbox qualified as Outbox
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Runtime.RoundTrip qualified as RT
@@ -129,14 +130,18 @@ run = do
                                 (TriggerRuntime.motor (Image.objectId binding) :| []) samples triggerSchedule
                             expires = C.after (seconds 5) cancelAt
                             setupBy = min horizon (C.after (seconds 1) cancelAt)
+                            requestedAt = C.after (seconds 2) cancelAt
                         activation <- liftIO (right (TriggerHost.begin stopPlan (Right ()) cancelAt setupBy expires triggerClock verified))
-                        let ((),stopping) = TriggerRuntime.run activation (TriggerRuntime.cancel TriggerCodec.hostRequest)
+                        let ((),stopping) = TriggerRuntime.run activation (TriggerRuntime.cancelAt requestedAt TriggerCodec.hostRequest)
                         stopOutcome <- Run.trigger (Run.Options expires Replay.Contiguous) (const (pure ())) stopping
                         cancelled <- case stopOutcome of
                             Run.Stopped problem _ -> liftIO (fail (show problem))
                             Run.Completed report owner -> do
+                                finishedAt <- Port.now
                                 liftIO (check "library trigger owner returns the explicit cancellation reason"
                                     (TriggerCodec.triggerReason report == TriggerCodec.hostRequest))
+                                liftIO (check "idle trigger monitoring wakes for a scheduled request after complete arming"
+                                    (finishedAt >= requestedAt && null (Outbox.pending (TriggerRuntime.withdrawn owner))))
                                 liftIO (maybe (fail "trigger cleanup did not release") pure (TriggerRuntime.release owner))
                         (stopped,_) <- sampleQuery position cancelled
                         liftIO (check "explicit group trigger cancels the pending motion before its scheduled start"
@@ -459,6 +464,8 @@ peer shutdownOnClock compressed input output = do
                     fields <- integers body
                     group <- case fields of [27,oid,_] -> pure oid; _ -> fail "malformed trigger command"
                     let attached = ConfigurationPeer.armedMotors group configuration
+                    check "cleanup disables the fixture endstop before firing"
+                        (ConfigurationPeer.samplingGroup 2 configuration == Nothing)
                     (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
                     at <- FixtureClock.sample
                     stopped <- foldM (\moving motor -> do
@@ -474,6 +481,19 @@ peer shutdownOnClock compressed input output = do
                             check "fixture's reporting timer starts after setup"
                                 (C.nearestRepresentative now (C.wireTick clock) > now)
                         _ -> pure ()
+                    (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
+                    payload <- right (W.payload raw)
+                    pure (payload,(expected,changed,registers,motion),False,False)
+                _ | tag `elem` [21,26] -> do
+                    fields <- integers body
+                    let scheduled = case fields of
+                            [21,_,clock,_,count,_,_,_,_] | count /= 0 -> Just clock
+                            [26,_,clock] -> Just clock
+                            _ -> Nothing
+                    forM_ scheduled $ \clock -> do
+                        now <- FixtureClock.sample
+                        check "fixture's sampling and expiry timers are still in the future"
+                            (C.nearestRepresentative now (C.wireTick clock) > now)
                     (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
                     payload <- right (W.payload raw)
                     pure (payload,(expected,changed,registers,motion),False,False)

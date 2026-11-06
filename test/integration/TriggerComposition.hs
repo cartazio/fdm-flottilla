@@ -38,6 +38,7 @@ run now connection metadata = do
     (t3,c3,monitoring) <- batch t2 c2 p2 metadata []
     let (offered,unchanged) = P.run monitoring (P.offer t3)
     check "monitoring occupies no publication lane" (offered == Right Nothing && P.result unchanged == Nothing)
+    let ((),scheduled) = P.run monitoring (P.cancelAt (C.after (seconds (1/10)) t3) T.pastEndTime)
     owner <- right (Query.begin Q.Counter metadata t3 (C.after (seconds 5) t3) c3)
     let (issued,writing) = Query.run owner (Query.service t3 Replay.Contiguous)
     output <- right issued >>= emitted
@@ -53,12 +54,14 @@ run now connection metadata = do
     notices <- right received
     let protocol = foldl' (\state notice -> case notice of
             Connection.Unparsed bytes -> snd (P.run state (P.observe at bytes))
-            _ -> state) monitoring notices
+            _ -> state) scheduled notices
         (completed,settled) = Query.run answered (Query.complete at (Link.identifier output) Link.Submitted)
     _ <- right completed
     sample <- maybe (fail "independent clock query lost its result") pure (Query.result settled)
     check "query and trigger consume their own observations from the same read"
         (C.wireValue (Query.reading sample) == 1600100 && P.failure protocol == Nothing && P.result protocol == Nothing)
+    check "an earlier hit removes the scheduled request from the next wakeup"
+        (P.nextWake protocol == Just (C.after (seconds 60) now))
     released <- maybe (fail "clock query did not release") pure (Query.release settled)
     (_,_,finished) <- batch (C.after (seconds (2/100)) t3) released protocol metadata [[29,2,0,1,0]]
     check "trigger cleanup retains the hit reason after unrelated service traffic"

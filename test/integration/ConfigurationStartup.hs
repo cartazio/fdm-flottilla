@@ -2,7 +2,7 @@
 -- Connected configuration witness; the peer implements only the fixture's
 -- control commands. It is not a physical device model or a host startup API.
 -- Author: Carter Schonwald
-module ConfigurationStartup (run, Peer, initial, execute, configuredUart, configuredStepper, receive, stepClock, expectedSequence, armedMotors, triggerReason) where
+module ConfigurationStartup (run, Peer, initial, execute, configuredUart, configuredStepper, receive, stepClock, expectedSequence, armedMotors, triggerReason, samplingGroup) where
 
 import Control.Monad (unless)
 import Data.Bifunctor (first)
@@ -34,7 +34,7 @@ import UARTExchange qualified
 -- UART setup fields come from src/tmcuart.c at the same revision.
 data Motor = Motor Word32 Word32 Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 data Uart = Uart Word32 Word32 Word32 Word32 deriving (Eq,Show)
-data Endstop = Endstop Word32 Word32 deriving (Eq,Show)
+data Endstop = Endstop Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 -- This peer implements explicit triggers with no sampled switch or timeout
 -- scheduler. The connected scenario cancels before the first report timer;
 -- it admits that timer's fields but does not execute periodic reports.
@@ -61,6 +61,11 @@ armedMotors oid peer = case Map.lookup oid (triggers peer) of
 triggerReason :: Word32 -> Peer -> Maybe Word32
 triggerReason oid peer = case Map.lookup oid (triggers peer) of
     Just (Trigger False why _) -> Just why
+    _ -> Nothing
+
+samplingGroup :: Word32 -> Peer -> Maybe Word32
+samplingGroup oid peer = case Map.lookup oid (endstops peer) of
+    Just (Endstop _ _ target) -> target
     _ -> Nothing
 
 configuredUart :: Word32 -> Peer -> Bool
@@ -110,16 +115,23 @@ execute fields peer = case fields of
         , pull <= 1, period > 0 ->
             Right (B.empty,peer { uarts = Map.insert oid (Uart rx pull tx period) (uarts peer) })
     [20,oid,pin,pull] | unused oid, pin < 16, pull <= 1 ->
-        Right (B.empty,peer {endstops=Map.insert oid (Endstop pin pull) (endstops peer)})
-    [21,oid,_,_,0,_,_,_,_] | Map.member oid (endstops peer) -> Right (B.empty,peer)
+        Right (B.empty,peer {endstops=Map.insert oid (Endstop pin pull Nothing) (endstops peer)})
+    [21,oid,_,_,0,_,_,_,_] | Just (Endstop pin pull _) <- Map.lookup oid (endstops peer) ->
+        Right (B.empty,peer {endstops=Map.insert oid (Endstop pin pull Nothing) (endstops peer)})
+    [21,oid,_,sample,count,rest,high,target,why]
+        | Just (Endstop pin pull _) <- Map.lookup oid (endstops peer)
+        , Map.member target (triggers peer), count > 0, count <= 255
+        , count == 1 || sample > 0, rest > 0, high <= 1, why <= 255 ->
+            Right (B.empty,peer {endstops=Map.insert oid (Endstop pin pull (Just target)) (endstops peer)})
     -- This fixture's switch is idle and electrically high. It implements no
     -- sampling/trigger behavior; pull-up configuration is not a measurement.
-    [22,oid] | identity peer /= Nothing, Map.member oid (endstops peer) ->
-        Right (B.concat (map (W.encodeWord32 W.NativeBits) [23,oid,0,0,1]),peer)
+    [22,oid] | identity peer /= Nothing, Just (Endstop _ _ target) <- Map.lookup oid (endstops peer) ->
+        Right (B.concat (map (W.encodeWord32 W.NativeBits) [23,oid,maybe 0 (const 1) target,0,1]),peer)
     [24,oid] | unused oid ->
         Right (B.empty,peer {triggers=Map.insert oid (Trigger False 0 []) (triggers peer)})
     [25,oid,_,_,why] | Map.member oid (triggers peer), why <= 255 ->
         Right (B.empty,peer {triggers=Map.insert oid (Trigger True 0 []) (triggers peer)})
+    [26,oid,_] | Map.member oid (triggers peer) -> Right (B.empty,peer)
     [28,motor,oid] | Map.member motor (motors peer)
         , Just (Trigger active why attached) <- Map.lookup oid (triggers peer)
         , all (\(Trigger _ _ members) -> motor `notElem` members) (triggers peer) ->

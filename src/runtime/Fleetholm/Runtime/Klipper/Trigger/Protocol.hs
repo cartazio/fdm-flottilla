@@ -5,7 +5,7 @@
 module Fleetholm.Runtime.Klipper.Trigger.Protocol
     ( Motor, motor, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
     , State, Control, run, prepare, Preparation (..), Failure (..)
-    , Batch, payloads, Ticket, ticket, offer, processed, observe, advance, cancel
+    , Batch, payloads, Ticket, ticket, offer, processed, observe, advance, cancel, cancelAt
     , result, failure, nextWake, withdrawRequested ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
@@ -72,6 +72,7 @@ data State event sensor device = State
     { phase :: !(Phase event device), plan :: !(Plan event sensor device), tags :: !(T.Tags device)
     , disable :: !W.Payload, attachments :: ![W.Payload], arm :: ![W.Payload]
     , setupDeadline :: !(C.Instant C.Host), deadline :: !(C.Instant C.Host), requested :: !(Maybe T.Reason)
+    , scheduled :: !(Maybe (C.Instant C.Host,T.Reason))
     , observed :: !(Maybe (T.Report event device)), installed :: !Word32, desired :: !Word32
     , serial :: !Integer, failed :: !(Maybe Failure) } deriving (Eq,Show)
 
@@ -104,7 +105,7 @@ prepare specification dictionary now setupBy expires = do
     stopSampling <- payload (E.encodeDisable endstop sensor)
     let initial = Ticket 0
     pure (Batch initial [start],State (Waiting Starting initial) specification codec stopSampling attach [timeout,sample]
-        setupBy expires Nothing Nothing expiry expiry 1 Nothing)
+        setupBy expires Nothing Nothing Nothing expiry expiry 1 Nothing)
 
 newtype Control event sensor device value = Control (State.State (State event sensor device) value)
     deriving newtype (Functor,Applicative,Monad)
@@ -117,8 +118,12 @@ result state | not (isJust (failure state)), Finished <- phase state = observed 
              | otherwise = Nothing
 nextWake :: State event sensor device -> Maybe (C.Instant C.Host)
 nextWake state | isJust (failure state) || isJust (result state) = Nothing
-              | settingUp (phase state) = Just (min (setupDeadline state) (deadline state))
-              | otherwise = Just (deadline state)
+              | otherwise = Just (minimum (deadline state : setup ++ request))
+  where
+    setup = [setupDeadline state | settingUp (phase state)]
+    request = [at | Just (at,_) <- [scheduled state], not (stopping state)]
+stopping :: State event sensor device -> Bool
+stopping state = isJust (requested state) || isJust (observed state)
 settingUp :: Phase event device -> Bool
 settingUp (Ready stage _) = setupStage stage
 settingUp (Waiting stage _) = setupStage stage
@@ -140,15 +145,27 @@ advance now = do
     state <- Control State.get
     if not (isJust (result state)) && now >= deadline state then stop (Expired (deadline state))
     else if settingUp (phase state) && now >= setupDeadline state then stop (SetupExpired (setupDeadline state))
-    else pure ()
+    else case scheduled state of
+        Just (at,why) | now >= at, not (isJust (failure state)), not (stopping state) -> cancel why
+        _ -> pure ()
     status
 cancel :: T.Reason -> Control event sensor device ()
 -- Request a firmware effect; neither cancellation nor a processed batch is
 -- physical evidence that the mechanism stopped. The MCU retains its first reason.
 cancel why = do
     Control (State.modify' (\state -> case requested state of
-        Nothing -> state {requested=Just why}; Just _ -> state))
+        Nothing -> state {requested=Just why,scheduled=Nothing}; Just _ -> state))
     normalize
+
+-- Schedule a request, not a failure deadline or a certificate of stopped motion.
+-- The earliest request wins; ties retain the first. An immediate request or an
+-- observed firmware stop takes precedence over a timer that has not fired yet.
+-- Time is validated by the connection before advance can fire the request.
+cancelAt :: C.Instant C.Host -> T.Reason -> Control event sensor device ()
+cancelAt at why = Control (State.modify' (\state ->
+    if stopping state || isJust (failure state) then state else case scheduled state of
+        Just (earlier,_) | earlier <= at -> state
+        _ -> state {scheduled=Just (at,why)}))
 
 -- An arming batch can lose ONLY its unissued suffix. The driver retains that
 -- suffix and drains all issued commands before acknowledging the batch ticket.
@@ -213,7 +230,6 @@ normalize = do
                         Left problem -> stop (Encoding problem)
                         Right body -> ready (Renewing (desired state)) [body]
         _ -> pure ()
-  where stopping state = isJust (requested state) || isJust (observed state)
 
 observe :: C.Instant C.Host -> ByteString -> Control event sensor device (Either Failure ())
 observe now body = do
