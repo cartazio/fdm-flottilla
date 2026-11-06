@@ -2,7 +2,7 @@
 {-# LANGUAGE GADTs #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, Axis, axis, prepare, prepareAxes, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
+module BufferedMotion (Motor, Axis, axis, prepare, prepareAxes, preparePlan, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -73,6 +73,14 @@ prepare source binding = prepareAxes source (axis Path.MotorA binding :| [])
 prepareAxes :: Text.Text -> NonEmpty (Axis device) -> Word16 -> Tracking.Tracker device
     -> C.Instant C.Host -> Connection.Session link device a -> Port.Transport link (Preload.Batch device)
 prepareAxes source axes available tracked deadline connection = do
+    (profile,lowering,plan) <- preparePlan source tracked deadline connection
+    channels <- liftIO (right (traverse (\(Axis selected binding) -> Preload.channel binding <$>
+        Host.channel lowering selected (Sim.grid profile) (Steps.stepIndex 0) plan) axes))
+    liftIO (right (Preload.assemble available channels))
+
+preparePlan :: Text.Text -> Tracking.Tracker device -> C.Instant C.Host -> Connection.Session link device a
+    -> Port.Transport link (Sim.Profile,Host.Lowering device,Host.Plan)
+preparePlan source tracked deadline connection = do
     profile <- liftIO (right Sim.cartesian)
     let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
             source
@@ -85,9 +93,7 @@ prepareAxes source axes available tracked deadline connection = do
         lowering = Host.Lowering (C.printTime (seconds 0))
             (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
             firstTick (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
-    channels <- liftIO (right (traverse (\(Axis selected binding) -> Preload.channel binding <$>
-        Host.channel lowering selected (Sim.grid profile) (Steps.stepIndex 0) plan) axes))
-    liftIO (right (Preload.assemble available channels))
+    pure (profile,lowering,plan)
 
 data Peer device = Peer !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
     | Halted !(C.Tick device) !Int32

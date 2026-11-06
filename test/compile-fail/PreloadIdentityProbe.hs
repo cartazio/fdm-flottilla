@@ -6,6 +6,7 @@ import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Klipper.Preload qualified as Preload
 import Fleetholm.Host.Klipper.Search qualified as Search
+import Fleetholm.Host.Klipper.Position qualified as Position
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics (Length)
 
@@ -41,4 +42,10 @@ wrongCounters = coerce
 #elif PROBE == 8
 forgedObjects :: Preload.Batch DeviceA -> Preload.Batch DeviceA
 forgedObjects batch = batch { Preload.objects = undefined }
+#elif PROBE == 9
+wrongExpectedDevice :: Position.Expected MotorA DeviceA -> Position.Expected MotorA DeviceB
+wrongExpectedDevice = coerce
+#elif PROBE == 10
+wrongExpectedMotor :: Position.Expected MotorA DeviceA -> Position.Expected MotorB DeviceA
+wrongExpectedMotor = coerce
 #endif

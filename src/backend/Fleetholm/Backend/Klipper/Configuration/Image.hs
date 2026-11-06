@@ -7,7 +7,7 @@ module Fleetholm.Backend.Klipper.Configuration.Image
     , Uart (..), UartWiring (..), uart
     , Endstop (..), endstop
     , trigger
-    , Binding, objectId, signal, encode, Image, bindings, configurationIdentity, creation, restart
+    , Binding, objectId, signal, bindingDirection, encode, Image, bindings, configurationIdentity, creation, restart
     ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
@@ -65,6 +65,8 @@ objectId :: Binding actuator device -> Command.ObjectId actuator device
 objectId (Binding oid _ _ _) = oid
 signal :: Binding actuator device -> Signal.Selection device
 signal (Binding _ _ _ selected) = selected
+bindingDirection :: Binding actuator device -> DirectionSense
+bindingDirection (Binding _ _ sense _) = sense
 
 -- Direction polarity is applied at this boundary, not by changing geometry or
 -- pretending config_stepper contains a direction-inversion field.

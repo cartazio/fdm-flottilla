@@ -188,12 +188,12 @@ run = do
     let runs = [chunk | Host.Run chunk <- Host.events linearOutput]
     check "preload resource demand counts run allocations, not pulses"
         (sum (map (Compression.pulseCount . Compression.command) runs) == 20)
-    forM_ [0..8 :: Int] $ \variant -> do
+    forM_ [0..10 :: Int] $ \variant -> do
         (status,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024",
              "-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-isrc/host",
              "-DPROBE=" ++ show variant,"test/compile-fail/PreloadIdentityProbe.hs"] ""
         check ("preload identity probe " ++ show variant ++ ": " ++ errors)
             (if variant == 0 then status == ExitSuccess else status /= ExitSuccess
-                && (if variant <= 4 || variant == 7 then "Couldn't match" else "does not export record field") `isInfixOf` errors)
+                && (if variant `elem` [5,6,8] then "does not export record field" else "Couldn't match") `isInfixOf` errors)
     putStrLn "preload: heterogeneous channels, retained dwell/end bounds, shared move admission, barriers, duplicate objects, strict clock placement and timer horizon passed"

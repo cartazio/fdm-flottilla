@@ -210,9 +210,13 @@ renewal through a complete 80-pulse move, firmware expiry when active reports ar
 lost, an earlier contact recovered only through the final stop reply, and shutdown
 during readback. The fixture advances firmware timers independently of host
 traffic; it models commanded pulses and a scripted switch. A two-motor case stops
-at distinct counters 40 and 20; failure on the second query preserves the first
-sample and stop report while leaving the second counter absent. Position reconciliation,
-retract/reprobe and reference establishment remain unfinished host work.
+at raw counters 40 and -20 with the second direction reversed; failure on the
+second query preserves the first sample and stop report while leaving the second
+counter absent. `Host.Klipper.Position` reconciles those observations to commanded
+indices 40 and 20 using a pre-move counter/index correspondence, binding direction,
+and bounds over all compiled prefixes. It preserves observation intervals and
+rejects missing, out-of-order or out-of-trace readings. Kinematic reconciliation,
+retract/reprobe and physical reference establishment remain unfinished host work.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

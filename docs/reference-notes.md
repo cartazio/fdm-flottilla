@@ -4184,7 +4184,8 @@ host-side control path:
 - A two-motor variant compiles `G1 X1 Y0.5 F60` once and lowers both channels on
   the same clock mapping. The trigger attaches the motors in the reverse of
   publication/readback order. One trigger event stops both independently
-  decoded streams at counters 40 and 20. The second sample's request follows the
+  decoded streams at raw counters 40 and -20 (the second binding reverses its
+  direction). Their commanded indices reconcile to 40 and 20. The second sample's request follows the
   first sample's receipt; their observation intervals remain distinct.
 - Injecting firmware shutdown on the second motor's query retains the first
   sample, the `ENDSTOP_HIT` report and the actual failed query owner. Lookup of
@@ -4200,8 +4201,67 @@ or repeated single-motor peer substitutes for group stopping.
 The switch is a deterministic fixture input derived from commanded pulses, not a
 model of mechanical compliance, missed steps, electrical noise or physical
 position accuracy. These tests establish the composition's protocol behavior;
-coordinate reconciliation, repeated homing/probing and physical calibration need
+kinematic reconciliation, repeated homing/probing and physical calibration need
 their own semantics and evidence.
+
+## From a counter observation to a commanded step index
+
+`Host.Klipper.Position` retains a proposed correspondence between a pre-move
+counter observation and the starting index of one compiled channel. Its caller
+asserts that the motor was idle at that index, the supplied program is the one
+published, no other producer moved it, and the firmware epoch continues. These
+are execution obligations; a counter sample alone cannot establish them or a
+physical reference.
+
+Let `n0` be the compiled starting index, `c0` its observed firmware counter, and
+`sigma` be +1 for a normal binding or -1 for a reversed binding. For a later
+counter `c`, the corresponding commanded index is
+
+```text
+n = n0 + sigma * (c - c0).
+```
+
+Subtracting integer counts precedes direction correction. Counter origin and
+host grid origin need not agree. The pinned host likewise corrects direction
+before updating its commanded-position offset in
+[`_query_mcu_position`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/stepper.py#L212).
+Our operation returns a typed index with the original readback interval; it does
+not silently reset a cursor, extrapolate a contact time or assign machine coordinates.
+
+The consistency check must include every possible stopping prefix. For each
+encoded run, take its signed pulse count `dj`, and let `pj` be the cumulative
+sum, including the initial zero. Each run walks consecutive integer indices in
+one direction. Consequently all its intermediate values lie between its two
+endpoints, and the entire trace lies in
+
+```text
+[n0 + minimum pj, n0 + maximum pj].
+```
+
+The final cursor supplies `nEnd`, so `n0 = nEnd - sum dj`; no extra independently
+maintained starting index is needed. A strict fold over runs computes these
+bounds without expanding pulses. A returning move can have `sum dj = 0` and a
+nonzero excursion. Conversely, several prefixes may have the same index: this
+check cannot reconstruct which prefix executed or when it stopped.
+
+There is also a firmware representation condition, separate from machine travel
+limits. The pinned [`stepper.c`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c#L319)
+uses a bias `B = 2^30` and the stored value's high bit to encode direction. In the
+strict interior `-B < c < B`, the two representations `+(B+c)` and `-(B+c)` have
+the intended opposite high bits, and position decoding recovers `c`. The operation
+requires the predicted raw-counter range over all prefixes to remain in that
+interior. It does not invent a modulo-counter unwrapping rule at the boundary.
+These large constants describe a wire/firmware representation check, not credible
+machine travel or an argument about physical precision.
+
+Tests cover counter-offset translation, reversed wiring, shifted grid indices,
+returning motion, out-of-trace readings, overlapping observation brackets and
+representation-domain rejection. Compile-fail probes preserve actuator/device
+identity. The connected two-axis test now obtains baselines before publication
+and applies this operation to the actual stopped readbacks, including the retained
+first sample after second-query shutdown. Missing readbacks remain explicit errors.
+The mapping and its API remain provisional; turning a commanded index into a
+calibrated tool pose is a further operation with different evidence requirements.
 
 ## Remaining review and work
 

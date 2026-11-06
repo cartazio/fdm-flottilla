@@ -13,6 +13,7 @@ import Control.Monad.Trans.State.Strict qualified as State
 import ConfigurationStartup qualified as ConfigurationPeer
 import ClockQuery qualified
 import PositionQuery qualified
+import PositionReconciliation qualified
 import Shutdown qualified
 import Endstop qualified
 import TriggerOwner qualified
@@ -48,6 +49,10 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Path qualified as Path
+import Fleetholm.Motion.Steps qualified as Steps
+import Fleetholm.Host qualified as Host
+import Fleetholm.Host.Simulation qualified as Sim
+import Fleetholm.Host.Klipper.Position qualified as Position
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Query qualified as QueryOwner
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
@@ -105,6 +110,7 @@ run = do
                         -- write's nominal pacing cannot depend on test CPU speed.
                         liftIO (ClockQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PositionQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
+                        liftIO (PositionReconciliation.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (Shutdown.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (Endstop.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (TriggerOwner.run (C.after (seconds 1) at) settled (Right ()))
@@ -284,9 +290,19 @@ searchMotion mode dictionary identified = do
         options = Search.Options setupBy (C.after (seconds 7) now) Replay.Contiguous
         binding = motorBinding hardware
         source = if multiPeer mode then "G1 X1 Y0.5 F60\n" else "G1 X1 F60\n"
-        axes = BufferedMotion.axis Path.MotorA binding :|
-            [BufferedMotion.axis Path.MotorB second | Just second <- [secondBinding hardware]]
-    batch <- BufferedMotion.prepareAxes source axes (freeMoves hardware) tracked setupBy settled
+    (profile,lowering,program) <- BufferedMotion.preparePlan source tracked setupBy settled
+    output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) program))
+    (before,observed) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId binding)) settled
+    expected <- liftIO (right (Position.expect binding output before))
+    (trackedSecond,ready) <- case secondBinding hardware of
+        Nothing -> pure (Nothing,observed)
+        Just other -> do
+            otherOutput <- liftIO (right (Host.channel lowering Path.MotorB (Sim.grid profile) (Steps.stepIndex 0) program))
+            (prior,next) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId other)) observed
+            expectedOther <- liftIO (right (Position.expect other otherOutput prior))
+            pure (Just (Preload.channel other otherOutput,expectedOther),next)
+    batch <- liftIO (right (Preload.assemble (freeMoves hardware)
+        (Preload.channel binding output :| [channel | Just (channel,_) <- [trackedSecond]])))
     samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
     -- Legacy cases fit within one lease; timed cases must renew to finish.
     let (period,lease) = if timedPeer mode then (600000,4800000) else (60000000,120000000)
@@ -297,10 +313,10 @@ searchMotion mode dictionary identified = do
         plan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware) motors samples schedule
     refused <- Search.run options tracked batch plan {TriggerRuntime.motors=
         TriggerRuntime.motor (Image.objectId binding) :| [TriggerRuntime.motor (Image.objectId binding)]}
-        (const (pure ())) (Right ()) settled
+        (const (pure ())) (Right ()) ready
     liftIO (check "search rejects duplicate stop ownership before changing the connection"
-        (case refused of Search.Rejected _ retained -> retained == settled; _ -> False))
-    result <- Search.run options tracked batch plan (const (pure ())) (Right ()) settled
+        (case refused of Search.Rejected _ retained -> retained == ready; _ -> False))
+    result <- Search.run options tracked batch plan (const (pure ())) (Right ()) ready
     case (mode,result) of
         (_,Search.Finished report counters released) | mode `notElem` ["search-readback-shutdown","search-multi-readback-shutdown"] -> do
             sample <- liftIO (maybe (fail "search omitted its motor counter") pure
@@ -308,6 +324,11 @@ searchMotion mode dictionary identified = do
             let count = QueryOwner.reading sample
                 reason = TriggerCodec.triggerReason report
                 cutoff = Tracking.pastTick tracked (Preload.endTick batch)
+            reconciled <- liftIO (right (Position.reconcile expected counters))
+            liftIO (check "reconciliation retains the readback bracket and commanded step index"
+                (Steps.stepCount (QueryOwner.reading reconciled) == toInteger count
+                    && QueryOwner.issuedAt reconciled == QueryOwner.issuedAt sample
+                    && QueryOwner.receivedAt reconciled == QueryOwner.receivedAt sample))
             liftIO (check ("search termination and commanded counter: " ++ mode) (case mode of
                 "search-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-multi-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
@@ -323,8 +344,12 @@ searchMotion mode dictionary identified = do
                 other <- liftIO (maybe (fail "search omitted its second counter") pure
                     (Search.counter (Image.objectId second) counters))
                 liftIO (check "one trigger stops both axes; readback retains distinct values and observation intervals"
-                    (QueryOwner.reading other == 20 && QueryOwner.receivedAt sample <= QueryOwner.issuedAt other
+                    (QueryOwner.reading other == -20 && QueryOwner.receivedAt sample <= QueryOwner.issuedAt other
                         && QueryOwner.receivedAt other < cutoff))
+            forM_ trackedSecond $ \(_,expectedOther) -> do
+                reconciledOther <- liftIO (right (Position.reconcile expectedOther counters))
+                liftIO (check "reversed direction readback reconciles to the positive geometric index"
+                    (Steps.stepCount (QueryOwner.reading reconciledOther) == 20))
         ("search-readback-shutdown",Search.ReadbackRetained report _ 1
             (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) ->
             liftIO (check "failed readback retains the established stop report and the actual failed query owner"
@@ -337,6 +362,11 @@ searchMotion mode dictionary identified = do
             liftIO (check "partial readback retains the stop reason and first counter, without fabricating the second"
                 (TriggerCodec.triggerReason report == TriggerCodec.endstopHit && QueryOwner.reading first == 40
                     && Search.counter (Image.objectId second) counters == Nothing && QueryOwner.release owner == Nothing))
+            _ <- liftIO (right (Position.reconcile expected counters))
+            forM_ trackedSecond $ \(_,expectedOther) -> liftIO (check "reconciliation preserves an absent later readback"
+                (case Position.reconcile expectedOther counters of
+                    Left problems -> Position.MissingCounter 4 `elem` problems
+                    Right _ -> False))
         _ -> liftIO (fail (show result))
 
 timedPeer :: String -> Bool
@@ -367,7 +397,7 @@ configureDriverWith multiple dictionary connection = do
         motor = Image.Stepper (Located origin "motor") (Located origin "PA3") (Located origin "PA7")
             Signal.ActiveHigh Image.Normal (Located origin (seconds (2/1000000)))
         secondMotor = Image.Stepper (Located origin "second-motor") (Located origin "PA0") (Located origin "PA1")
-            Signal.ActiveHigh Image.Normal (Located origin (seconds (2/1000000)))
+            Signal.ActiveHigh Image.Reversed (Located origin (seconds (2/1000000)))
         limit = Image.Endstop (Located origin "limit") (Located origin "PA6") True
         token = Config.identity 0x12345678
         Report warnings compiled = Image.compile origin dictionary Stepper.RoundUpNominal token
@@ -590,7 +620,8 @@ peer mode compressed input output = do
                         (BufferedMotion.requireHalted (motionFor oid motion))
                     at <- FixtureClock.sample
                     position <- BufferedMotion.positionAt at (motionFor oid motion)
-                    let response = if mode == "search-readback-shutdown" || mode == "search-multi-readback-shutdown" && oid == 4
+                    let failReadback = mode == "search-readback-shutdown" || mode == "search-multi-readback-shutdown" && oid == 4
+                        response = if failReadback && maybe False (> 0) (ConfigurationPeer.triggerReason 3 configuration)
                             then B.concat (map (W.encodeWord32 W.NativeBits) [18,123,7])
                             else W.encodeWord32 W.NativeBits 17 <> W.encodeWord32 W.NativeBits oid
                                 <> W.encodeInt32 W.NativeBits position
