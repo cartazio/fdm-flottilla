@@ -1,8 +1,8 @@
--- Provisional offline composition of the nominal motion compiler.
+-- Provisional offline composition of frontend, motion and device lowering.
 -- Author: Carter Schonwald
 module Fleetholm.Host
     ( Report (..), Notice (..), Problem (..), Plan, path, fromIR, gcode
-    , Lowering (..), ChannelProblem (..), channel, schedule, scheduledChannel, Attribution (..)
+    , Lowering (..), ChannelProblem (..), channel, schedule, scheduledChannel, jointChannel, Attribution (..)
     , Output, events, finalCursor, Event (..), Instruction (..), instructions
     ) where
 
@@ -20,6 +20,7 @@ import Fleetholm.Mechanics (Length)
 import Fleetholm.Motion.Compile qualified as Compile
 import Fleetholm.Motion.Audit qualified as Audit
 import Fleetholm.Motion.Compression qualified as Compression
+import Fleetholm.Motion.JointPath qualified as JointPath
 import Fleetholm.Motion.Machine qualified as Machine
 import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Pulse qualified as Pulse
@@ -70,28 +71,28 @@ data Lowering device = Lowering
     , compressionTolerance :: !(Compression.ErrorLimit device)
     } deriving (Show)
 
-data ChannelProblem device = StepProblem !Steps.Problem | ScheduleProblem !Schedule.StepProblem
-    | QuantizationProblem !Attribution !(Pulse.QuantizationProblem device)
+data ChannelProblem source device = StepProblem !Steps.Problem | ScheduleProblem !Schedule.StepProblem
+    | QuantizationProblem !source !(Pulse.QuantizationProblem device)
     | CompressionProblem !(Compression.Problem device)
     deriving (Eq, Show)
 
 data Attribution = Nominal !Span | Transformed !Schedule.Attribution deriving (Eq, Show)
-type Run actuator device = Compression.Chunk actuator device (Attribution,Steps.Crossing Length actuator)
-data Event actuator device = Run !(Run actuator device) | Await !(Located (Clock.Instant Clock.Print))
+type Run dimension source actuator device = Compression.Chunk actuator device (source,Steps.Crossing dimension actuator)
+data Event dimension source actuator device = Run !(Run dimension source actuator device) | Await !(Located (Clock.Instant Clock.Print))
     deriving (Eq, Show)
-data Output actuator device = Output !(Clock.Tick device) [Event actuator device] !(Steps.Cursor Length actuator)
+data Output dimension source actuator device = Output !(Clock.Tick device) [Event dimension source actuator device] !(Steps.Cursor dimension actuator)
     deriving (Show)
 
-events :: Output actuator device -> [Event actuator device]
+events :: Output dimension source actuator device -> [Event dimension source actuator device]
 events (Output _ output _) = output
-finalCursor :: Output actuator device -> Steps.Cursor Length actuator
+finalCursor :: Output dimension source actuator device -> Steps.Cursor dimension actuator
 finalCursor (Output _ _ cursor) = cursor
 
 -- The nominal path is deliberately explicit: this entry point does not yet
 -- compose input shaping or pressure advance. No pulse cancellation is hidden.
 -- Every wait splits compression, so a run can never straddle a source barrier.
 channel :: Lowering device -> Path.Channel -> Steps.Grid Length actuator -> Steps.StepIndex actuator
-    -> Plan -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
+    -> Plan -> Either (NonEmpty (ChannelProblem Attribution device)) (Output Length Attribution actuator device)
 channel config selected grid initial (Plan model track) = do
     (crossings,cursor) <- first ((:| []) . StepProblem)
         (Path.steps (Machine.transformOf model) selected (crossingPrecision config) grid initial (printOrigin config) track)
@@ -109,7 +110,7 @@ schedule transforms joins spatial extrusion (Plan model track) = Schedule.compil
     (Schedule.Admission (Machine.transformOf model) (Audit.fromMachine model <> spatial) extrusion joins) track
 
 scheduledChannel :: Lowering device -> Path.Channel -> Steps.Grid Length actuator -> Steps.StepIndex actuator
-    -> Schedule.Schedule -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
+    -> Schedule.Schedule -> Either (NonEmpty (ChannelProblem Attribution device)) (Output Length Attribution actuator device)
 scheduledChannel config selected grid initial compiled = do
     (crossings,cursor) <- first ((:| []) . ScheduleProblem)
         (Schedule.steps selected (crossingPrecision config) grid initial (printOrigin config) compiled)
@@ -118,11 +119,23 @@ scheduledChannel config selected grid initial compiled = do
     convert (Schedule.Crossing sources crossing) = Cross (Transformed sources) crossing
     convert (Schedule.Await marker) = Marker marker
 
-data CrossingEvent actuator = Cross !Attribution !(Steps.Crossing Length actuator)
+-- Admission owns the coordinate law and its limits. This entry point only
+-- lowers that retained law, using the same quantization/compression and command
+-- emission as printer channels. Attribution belongs to the embedding client;
+-- a programmatic joint path need not invent a G-code source span.
+jointChannel :: Lowering device -> source -> Steps.Grid q actuator -> Steps.StepIndex actuator
+    -> JointPath.Admitted q v a
+    -> Either (NonEmpty (ChannelProblem source device)) (Output q source actuator device)
+jointChannel config source grid initial admitted = do
+    (crossings,cursor) <- first ((:| []) . StepProblem)
+        (JointPath.steps (crossingPrecision config) grid initial (printOrigin config) admitted)
+    lower config (map (Cross source) crossings) cursor
+
+data CrossingEvent dimension source actuator = Cross !source !(Steps.Crossing dimension actuator)
     | Marker !(Located (Clock.Instant Clock.Print))
 
-lower :: Lowering device -> [CrossingEvent actuator] -> Steps.Cursor Length actuator
-    -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
+lower :: Lowering device -> [CrossingEvent dimension source actuator] -> Steps.Cursor dimension actuator
+    -> Either (NonEmpty (ChannelProblem source device)) (Output dimension source actuator device)
 lower config crossings cursor = do
     output <- batches (initialTick config) crossings
     pure (Output (initialTick config) output cursor)
@@ -151,7 +164,7 @@ lower config crossings cursor = do
 data Instruction actuator device = Device !(Command.Command actuator device)
     | WaitUntil !(Located (Clock.Instant Clock.Print)) deriving (Eq, Show)
 
-instructions :: Output actuator device -> [Instruction actuator device]
+instructions :: Output dimension source actuator device -> [Instruction actuator device]
 instructions (Output initial output _) = Device (Command.ResetClock (Clock.lowWord initial)) : go Nothing output
   where
     go _ [] = []

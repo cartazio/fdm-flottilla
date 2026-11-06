@@ -645,6 +645,24 @@ pulses, and B emits 1,000 forward pulses. Y/A/C emit none but retain the full
 five-second duration under the rest-to-rest law below. All six finish at the
 same print time, with zero entry and exit velocity.
 
+The witness enters the host library through `Host.jointChannel`: an admitted
+coordinate path, a dimension-matching step grid, an initial step index, clock
+and lowering choices, and caller-owned attribution. `Host.Output` retains both
+the coordinate dimension and attribution type. The printer's nominal and shaped
+entry points specialize those parameters to linear distance and printer source
+evidence; programmatic joint paths need no fabricated G-code span. All three
+entry points share quantization, compression and instruction emission.
+
+The firmware test decodes the emitted reset, direction and queue commands and
+interprets them from a fresh zero clock epoch. It reconstructs time and direction
+from that command sequence, rather than borrowing them from compression chunks.
+The head witness compares every resulting pulse against independently quantized
+joint crossings. A separate rotary out-and-back witness exercises direction
+changes and an interior hold through the same host entry. Coarse crossing
+enclosures that straddle device ticks are rejected with caller attribution.
+This is offline channel compilation: coordinating publication across channels,
+live transport ownership and general machine planning remain separate work.
+
 ### Rest-to-rest timing by polynomial substitution
 
 `Motion.TimeLaw.restToRest` validates a supplied sequence of dimensionless

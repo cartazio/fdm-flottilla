@@ -3,13 +3,12 @@ module Head (run) where
 
 import Control.Monad (forM_, unless)
 import Data.Foldable (toList)
-import Data.ByteString qualified as B
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
 import Data.Word (Word8)
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
-import Fleetholm.Backend.Klipper.Wire qualified as Wire
 import Fleetholm.Clock qualified as C
+import Fleetholm.Host qualified as Host
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Compression qualified as K
 import Fleetholm.Motion.JointPath qualified as J
@@ -19,6 +18,7 @@ import Fleetholm.Motion.Steps qualified as S
 import Fleetholm.Motion.TimeLaw qualified as Law
 import Fleetholm.Reference.HeadFunction qualified as H
 import Fleetholm.Vector (Vector3 (..))
+import Firmware qualified
 
 data Device
 data Motor
@@ -72,6 +72,7 @@ run = do
     tags <- right (Command.tags (Command.tag 1) (Command.tag 2) (Command.tag 3))
     let origin = C.printTime (seconds 1)
         clock = C.clock (C.printTime (seconds 0)) (C.tickPosition 0) rate :: C.Clock C.Print Device
+        lowering = Host.Lowering origin clock (C.tick 0) precision P.NearestTiesUp K.LatestEnd tolerance
         linearBounds = J.Limits (millimetres 0) (millimetres 235)
             (millimetresPerSecond 3) (millimetresPerSecondSquared 3)
         rotaryBounds = J.Limits (radians (-1)) (radians 1)
@@ -86,22 +87,18 @@ run = do
                 oid = Command.objectId object :: Command.ObjectId Motor Device
             (crossings,final) <- right (J.steps precision grid (S.stepIndex 0) origin admitted)
             requests <- traverse (right . P.quantize P.NearestTiesUp clock) crossings
-            chunks <- right (K.compress K.LatestEnd tolerance (C.tick 0) requests)
-            decodedPulses <- traverse (\chunk -> do
-                let command = Command.QueueSteps (K.command chunk)
-                    direction = Command.SetDirection (K.direction chunk)
-                (decoded,rest) <- right (Command.decode tags oid (Command.encode Wire.NativeBits tags oid command))
-                (decodedDirection,directionRest) <- right (Command.decode tags oid (Command.encode Wire.NativeBits tags oid direction))
-                check "head firmware command round trip" (decoded == command && B.null rest)
-                check "head firmware direction round trip" (decodedDirection == direction && B.null directionRest)
-                case (decodedDirection,decoded) of
-                    (Command.SetDirection d,Command.QueueSteps encoded) -> pure (map (d,) (NE.toList (K.expand (K.anchor chunk) encoded)))
-                    _ -> fail "head queue decoded as another command") chunks
+            output <- right (Host.jointChannel lowering object grid (S.stepIndex 0) admitted)
+            check "host joint lowering retains the admitted path's final cursor"
+                (Host.finalCursor output == final)
+            let chunks = [chunk | Host.Run chunk <- Host.events output]
+            check "host joint lowering retains caller attribution on every pulse"
+                (all (all ((== object) . fst . P.payload) . K.requests) chunks)
+            decodedPulses <- Firmware.pulses tags oid (Host.instructions output)
             check "head firmware runs retain all requested ticks and directions"
-                (concat decodedPulses == map (\r -> (P.direction r,P.atTick r)) requests)
+                (decodedPulses == map (\r -> (P.direction r,P.atTick r)) requests)
             check "every head pulse is within the shared time interval"
                 (all (\event -> S.earliest event >= origin && S.latest event <= C.after (Law.duration timeLaw) origin) crossings)
-            pure (Result (concat decodedPulses) (S.stepCount (S.index final)) (S.time final))
+            pure (Result decodedPulses (S.stepCount (S.index final)) (S.time final))
         linearBoundary a b = J.Boundaries (millimetresPerSecond a) (millimetresPerSecond b)
         rotaryBoundary a b = J.Boundaries (radiansPerSecond a) (radiansPerSecond b)
     linearResults <- Vector3

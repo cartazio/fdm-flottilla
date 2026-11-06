@@ -9,6 +9,7 @@ import Data.List.NonEmpty qualified as NE
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.Wire qualified as Wire
 import Fleetholm.Clock qualified as C
+import Fleetholm.Host qualified as Host
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Compression qualified as K
 import Fleetholm.Motion.JointPath qualified as J
@@ -16,6 +17,7 @@ import Fleetholm.Motion.Pulse qualified as P
 import Fleetholm.Motion.Steps qualified as S
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
+import Firmware qualified
 
 data RotaryMotor
 data Device
@@ -87,6 +89,20 @@ run = do
     chunks <- right (K.compress K.LatestEnd tolerance (C.tick 0) requests)
     tags <- right (Command.tags (Command.tag 1) (Command.tag 2) (Command.tag 3))
     let oid = Command.objectId 4 :: Command.ObjectId RotaryMotor Device
+        lowering = Host.Lowering origin clock (C.tick 0) precision P.NearestTiesUp K.LatestEnd tolerance
+    output <- right (Host.jointChannel lowering "rotary return" grid (S.stepIndex 0) admitted)
+    hostPulses <- Firmware.pulses tags oid (Host.instructions output)
+    check "host joint entry preserves rotary reversal, hold timing and final cursor"
+        (hostPulses == map (\request -> (P.direction request,P.atTick request)) requests
+            && Host.finalCursor output == final)
+    coarse <- right (S.precision (seconds (1/1000)))
+    check "host joint quantization failure retains caller attribution"
+        (case Host.jointChannel (lowering { Host.crossingPrecision = coarse }) "rotary return"
+                grid (S.stepIndex 0) admitted of
+            Left problems -> any (\problem -> case problem of
+                Host.QuantizationProblem source (P.AmbiguousTicks lo hi) -> source == "rotary return" && lo < hi
+                _ -> False) problems
+            Right _ -> False)
     decoded <- traverse (\chunk -> do
         let command = Command.QueueSteps (K.command chunk)
             bytes = Command.encode Wire.NativeBits tags oid command

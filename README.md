@@ -68,9 +68,16 @@ their limits. These are working notes, not a finished architecture specification
 Passing tests is evidence about behavior, not approval of a design.
 
 [A stationary tool tip can require moving joints](docs/motion-and-kinematics.md)
-develops the next motion-boundary experiment: an XYZ/ABC rotary head, two
+develops the generalized motion experiment: an XYZ/ABC rotary head, alternative
 kinematic implementations, and dimensionally separate path/time derivatives.
-It is executable in the reference sublibrary, not wired into printer execution.
+Its compensated joint polynomials now run through whole-path admission and
+`Host.jointChannel` to firmware commands in the integration suite. This library
+entry accepts linear or rotary coordinates and caller-defined attribution;
+it shares quantization, compression and instruction emission with the printer
+entry points. The five-second rest-to-rest head witness and a rotary return
+with an interior hold are checked by decoding and interpreting emitted commands.
+The G-code compiler still uses the printer model; general machine planning and
+live execution remain unfinished.
 
 Exact arithmetic in a reference implementation does not establish physical
 accuracy or a production representation requirement. Printer-scale numerical
