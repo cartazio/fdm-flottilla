@@ -93,7 +93,11 @@ failure. A caller-supplied startup deadline bounds identification even when the
 peer never acknowledges or a driver callback stalls. Its `discover` entry point
 learns an unknown peer sequence using empty command frames, then proceeds through
 identification without replacing the decoder or write owner. Connected tests
-exercise every initial peer sequence, lost probes/replies, and application traffic.
+exercise every initial peer sequence, lost probes/replies, a configuration-status
+query, and application traffic. `Backend.Klipper.Configuration` resolves the
+configuration control schemas and retains configured/shutdown state, the stored
+host identity token, and move capacity. Object setup, identity construction and
+attachment policy are still unfinished.
 Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 

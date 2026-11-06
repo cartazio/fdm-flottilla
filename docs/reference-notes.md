@@ -2904,6 +2904,57 @@ exercise preservation of decoder and driver ownership across the transition.
 Corrupt input cannot establish a sequence, and silent discovery expires under
 the shared startup deadline. These remain executable candidates for approval.
 
+### Configuration status and identity boundary
+
+`Backend.Klipper.Configuration` describes the firmware control language:
+`get_config`, `allocate_oids count=%c`, `finalize_config crc=%u`, and
+`config is_config=%c crc=%u is_shutdown=%c move_count=%hu`.
+Command and response identifiers are resolved from their respective dictionary
+tables by complete schema. `Dictionary` now retains the response table and
+exposes separate lookup operations; a response cannot accidentally be resolved
+as a command just because its text is present elsewhere.
+
+The consumed `Status` retains the configured flag, stored identity, shutdown
+flag and move capacity independently. The codec rejects narrowing beyond the
+declared byte/unsigned-short fields and flag values other than zero or one.
+These flag domains agree with the pinned firmware's `is_finalized` and
+`sched_is_shutdown`, both of which explicitly return boolean values. Successful
+decoding does not decide whether attachment or new configuration is appropriate.
+
+`Identity` is a newtype over the firmware's stored 32-bit token. Its semantics
+come from [configuration finalization](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/basecmd.c#L242):
+the MCU stores the host-supplied value after finalizing allocation. It does not
+compute a checksum of the received object definitions. Python Klipper's
+[configuration builder](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/mcu.py#L1013)
+computes that value from UTF-8 configuration command text joined with newlines,
+after pin-name resolution and before appending `finalize_config`.
+
+There are two still-open attachment contracts. Reattaching to Python-Klipper
+configuration requires matching its identity construction, object numbering,
+setup semantics and restart initialization. A Fleetholm-owned configuration can
+choose its own identity construction but must still establish the object image
+and its initialization obligations. The common wire codec settles neither.
+This choice has been surfaced to Carter for review. No identity policy is
+inferred from the synthetic fixture's stored token.
+
+The pinned host's [connection procedure](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/mcu.py#L1042)
+first queries configuration and rejects shutdown. An unconfigured MCU receives
+allocation, object setup, finalization and initialization commands. An already
+configured MCU with the expected identity receives restart and initialization
+commands. Another query checks configuration and supplies the move count from
+which reserved slots are deducted. Identity equality therefore does not erase
+the initialization phase or establish current motion state.
+
+The integration path now queries configuration after dictionary discovery in
+all 96 unknown-sequence cases. A separately encoded synthetic peer response
+supplies its configured state, stored token and 64 move slots; the host decodes
+them and preserves query acknowledgement metadata before subsequent application
+traffic. Command/status roundtrips, all truncated prefixes, field-domain failures
+and incompatible full schemas are checked separately. This observes a declared
+peer configuration; it does not claim to create one. Object-definition codecs,
+the configuration transaction, identity construction, restart handling and
+capacity admission remain unfinished.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

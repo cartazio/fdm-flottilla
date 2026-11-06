@@ -2,7 +2,7 @@
 -- Firmware identity data and schema resolution, not connection ownership.
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.Dictionary
-    ( Dictionary, Problem (..), parse, identify, raw, stepperTags, clockRate ) where
+    ( Dictionary, Problem (..), parse, identify, raw, commandId, responseId, stepperTags, clockRate ) where
 
 import Codec.Compression.Zlib.Internal qualified as Zlib
 import Data.Aeson ((.:), (.:?), (.!=))
@@ -21,18 +21,18 @@ import Fleetholm.Clock qualified as Clock
 
 -- Keep the original uncompressed dictionary, including metadata/enumerations
 -- not interpreted by this slice. Parsing alone proves no live device identity.
-data Dictionary = Dictionary !ByteString !(Map Text Int32) !(Map Text JSON.Value)
+data Dictionary = Dictionary !ByteString !(Map Text Int32) !(Map Text Int32) !(Map Text JSON.Value)
     deriving (Eq, Show)
 
 data Problem = InvalidJSON !String | InvalidSchema !String
     | DuplicateMessageIds ![(Int32,[Text])]
-    | MissingCommand !Text | InvalidStepperTags !Command.TagProblem
+    | MissingCommand !Text | MissingResponse !Text | InvalidStepperTags !Command.TagProblem
     | MissingClockFrequency | InvalidClockFrequency
     | InvalidCompression !String | TrailingCompressedData
     deriving (Eq, Show)
 
 raw :: Dictionary -> ByteString
-raw (Dictionary bytes _ _) = bytes
+raw (Dictionary bytes _ _ _) = bytes
 
 -- Decode a complete uncompressed dictionary. Full schemas, not just command
 -- names, select the typed codec. Other schemas need not be understood yet.
@@ -44,7 +44,7 @@ parse bytes = do
             (kind,messages) <- [("command",commands),("response",responses),("output",outputs)],
             (format,identifier) <- Map.toList messages]
         collisions = Map.toAscList (Map.filter ((> 1) . length) ids)
-    if null collisions then Right (Dictionary bytes commands constants)
+    if null collisions then Right (Dictionary bytes commands responses constants)
         else Left (DuplicateMessageIds collisions)
   where
     tables :: JSON.Value -> Parser (Map Text Int32,Map Text Int32,Map Text Int32,Map Text JSON.Value)
@@ -65,19 +65,23 @@ identify bytes = do
         (L.fromStrict bytes)
     parse (B.concat chunks)
 
+commandId, responseId :: Text -> Dictionary -> Either Problem Int32
+commandId format (Dictionary _ commands _ _) = maybe (Left (MissingCommand format)) Right (Map.lookup format commands)
+responseId format (Dictionary _ _ responses _) = maybe (Left (MissingResponse format)) Right (Map.lookup format responses)
+
 stepperTags :: Dictionary -> Either Problem (Command.Tags device)
-stepperTags (Dictionary _ commands _) = do
+stepperTags dictionary = do
     queue <- require "queue_step oid=%c interval=%u count=%hu add=%hi"
     direction <- require "set_next_step_dir oid=%c dir=%c"
     reset <- require "reset_step_clock oid=%c clock=%u"
     first InvalidStepperTags (Command.tags queue direction reset)
   where
-    require format = maybe (Left (MissingCommand format)) (Right . Command.tag) (Map.lookup format commands)
+    require format = Command.tag <$> commandId format dictionary
 
 -- Nominal firmware tick frequency is not a measured clock correspondence.
 -- The connection's clock estimator still supplies anchors and drift bounds.
 clockRate :: Dictionary -> Either Problem (Clock.Rate device)
-clockRate (Dictionary _ _ constants) = case Map.lookup "CLOCK_FREQ" constants of
+clockRate (Dictionary _ _ _ constants) = case Map.lookup "CLOCK_FREQ" constants of
     Nothing -> Left MissingClockFrequency
     Just (JSON.Number frequency) -> first (const InvalidClockFrequency) (Clock.rate (toRational frequency))
     Just _ -> Left InvalidClockFrequency

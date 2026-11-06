@@ -30,6 +30,7 @@ import ShaperConfiguration qualified
 import Dictionary qualified
 import Identify qualified
 import Connection qualified
+import FirmwareConfiguration qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -43,6 +44,7 @@ main = do
     ConfigurationCLI.run
     ShaperConfiguration.run
     Dictionary.run
+    FirmwareConfiguration.run
     Identify.run
     Connection.run
     Publication.run

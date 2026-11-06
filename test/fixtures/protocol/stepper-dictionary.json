@@ -2,11 +2,17 @@
   "version": "fleetholm-test-fixture",
   "commands": {
     "identify offset=%u count=%c": 1,
+    "get_config": 2,
+    "allocate_oids count=%c": 3,
+    "finalize_config crc=%u": 4,
     "queue_step oid=%c interval=%u count=%hu add=%hi": -32,
     "set_next_step_dir oid=%c dir=%c": 42,
     "reset_step_clock oid=%c clock=%u": 320
   },
-  "responses": { "identify_response offset=%u data=%.*s": 0 },
+  "responses": {
+    "identify_response offset=%u data=%.*s": 0,
+    "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5
+  },
   "config": { "CLOCK_FREQ": 12000000, "MCU": "synthetic" },
   "enumerations": { "pin": { "PA0": [0, 16] } }
 }
