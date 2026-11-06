@@ -303,6 +303,12 @@ run with its allocation ticket and converts newly established progress into
 release evidence. Motor streams share one pool while retaining distinct index
 origins; packed-frame receipt and partial-run refill tests exercise the component.
 Composing it with publication/query ownership for continuous refill remains unfinished.
+An in-memory streaming experiment now exercises repeated publication/query
+handoffs over 40 runs and a three-record pool, alongside the existing `Delivery`
+planner on the same bounded peer model without counter queries. Both reconstruct
+the emitted pulse schedule. This is a test of the compositions under stated timing
+assumptions; the polling variant is not vanilla Klipper's normal pacing algorithm
+or a selected production strategy. See the [experiment and limits](docs/resource-reservations.md#streaming-composition-experiment).
 
 ## Code organization
 

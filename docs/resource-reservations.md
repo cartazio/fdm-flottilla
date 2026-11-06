@@ -119,6 +119,24 @@ The firmware-specific release-bound derivation remains unfinished. The connected
 pipe motion test still uses finite-preload admission; automatic live refill
 remains open.
 
+Vanilla Klipper's ordinary streaming path is schedule-based, not a loop that
+polls stepper counters to earn each replacement slot. Its pinned
+[`steppersync_flush`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/chelper/steppersync.c#L300)
+merges motor queues by required clock, replaces the earliest availability in a
+move-slot heap, and passes the resulting minimum transmission clock to
+`serialqueue`. In
+[`add_move`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/chelper/stepcompress.c#L346),
+the queued message initially carries the preceding step clock in the overloaded
+`min_clock` field. These source facts describe the upstream algorithm; they do
+not by themselves establish a deadline theorem for every timer implementation.
+
+Our `Delivery` and `Transmission` planners already contain schedule-based slot
+accounting, using a counted availability multiset rather than an array heap.
+Their command-release and transport-delay contracts remain explicit. The
+counter-progress path explored below is an alternative source of evidence,
+useful also for observed execution and stopping; it has not been selected as the
+normal streaming strategy or shown superior to the schedule-based baseline.
+
 The existing `Delivery`/`Transmission` planners assign conditional future arrivals
 and resource releases. This ledger instead records reservations against evidence
 as execution proceeds. It complements those models without turning their planned
@@ -291,3 +309,53 @@ repeated coordinates, impossible continuations, appending after partial progress
 and two maximum-sized firmware runs. These check the recurrence and representation;
 the firmware release implication still depends on the source argument and the
 caller-maintained correspondence above.
+
+## Streaming composition experiment
+
+[`MoveStreaming`](../test/integration/MoveStreaming.hs) is a test client and
+bounded firmware model, not a production streaming runner. It hands one
+identified connection repeatedly between `Publish.Processed` and `Query` while
+40 original runs traverse a three-record pool. A successful publication supplies
+processing evidence; a typed counter reply supplies a commanded index for
+`MoveReservations`. The model decodes the transmitted command payloads before
+acknowledging them and derives occupancy and pulses independently of the host's
+progress and reservation states.
+
+Each run contains two forward pulses; intervals alternate between 10 and 20 ms
+at 12 MHz. The initial clock anchor is 100 ms after the experiment starts. The model uses ideal
+single-edge timer execution and frees a queued record when loading it into active
+state. Even immediate loading must first acquire a record. Transactions take
+2 ms: dispatch/sample at 1 ms and reply delivery at 2 ms. Encoded request and
+response sizes are checked against the respective 1 ms budgets for a 250-kbit/s
+8N1 link. These are declared model parameters, not measured OS/USB/MCU latencies.
+The polling client waits an additional 0.5 ms before each counter query.
+
+A second client runs the same commands through `Delivery` without counter
+queries, against a fresh instance of the same peer and connection model. In this
+ideal timer model, `max(arrival, chunkAnchor)` bounds record release: an already
+queued successor loads at the preceding run's last pulse, while late-arriving
+idle work loads during dispatch. The planner combines that bound with the next
+transaction opportunity and the requirement to arrive before the first pulse.
+This exercises the schedule-based baseline without asserting that the model's
+release bound covers every real stepping mode or interrupt delay.
+
+Both clients must attain but never exceed the three-record capacity and reproduce
+all 80 requested pulse ticks and directions. The polling case must retain queued
+motion while unissued runs remain. It also demonstrates that all move records can
+be retired while the final run still has a pulse pending: resource release is not
+motion completion. Query count is printed to make this particular polling policy's
+traffic cost visible; this is neither a throughput benchmark nor a general
+scheduler comparison. Reversals, delayed/lost traffic, cross-motor arbitration,
+and a production I/O owner are not covered by this experiment. Those omissions
+prevent treating its success as general streaming readiness.
+
+The checked run produced:
+
+| Client | Original runs | Pool capacity / peak allocation | Reconstructed pulses | Counter queries |
+|---|---:|---:|---:|---:|
+| Fixed-interval observational polling | 40 | 3 / 3 | 80, all ticks matched | 480 |
+| Schedule-based `Delivery` admission | 40 | 3 / 3 | 80, all ticks matched | 0 |
+
+The query cost belongs to this explicit polling policy, not a lower bound for
+all observation-driven strategies. The result establishes an executable baseline
+and a cost to explain before choosing a strategy; it does not select a default.

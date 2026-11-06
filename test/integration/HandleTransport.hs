@@ -19,6 +19,7 @@ import Endstop qualified
 import TriggerOwner qualified
 import TriggerComposition qualified
 import PublicationOwner qualified
+import MoveStreaming qualified
 import BufferedMotion qualified
 import Firmware qualified
 import TriggerTimerChecks qualified
@@ -128,6 +129,7 @@ run = do
                         liftIO (TriggerOwner.run (C.after (seconds 1) at) settled (Right ()))
                         liftIO (TriggerComposition.run (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PublicationOwner.run (C.after (seconds 1) at) settled (Right ()))
+                        liftIO (MoveStreaming.run (C.after (seconds 1) at) settled (Right ()))
                         (configured,hardware) <- configureDriver dictionary settled
                         let binding = motorBinding hardware
                             position = QueryCodec.StepperPosition (Image.objectId binding)
