@@ -177,6 +177,7 @@ library host
                      Fleetholm.Host.Klipper.Search
                      Fleetholm.Host.Klipper.Position
                      Fleetholm.Host.Klipper.Contact
+                     Fleetholm.Host.Klipper.Probe
                      Fleetholm.Host.Configuration.File Fleetholm.Host.Configuration.Shaper Fleetholm.Host.Configuration.Stepper
     other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob Fleetholm.Host.Configuration.Field
     build-depends: functional-print-controller-fleetholm,

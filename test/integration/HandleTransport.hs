@@ -57,6 +57,7 @@ import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Host.Klipper.Position qualified as Position
 import Fleetholm.Host.Klipper.Contact qualified as Contact
+import Fleetholm.Host.Klipper.Probe qualified as Probe
 import Fleetholm.IR qualified as IR
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Query qualified as QueryOwner
@@ -92,7 +93,7 @@ right = either (fail . show) pure
 run :: IO ()
 run = do
     TriggerTimerChecks.run
-    finished <- timeout 40000000 $ do
+    finished <- timeout 45000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
             observed <- withPeer "identify" $ do
@@ -169,7 +170,7 @@ run = do
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
             forM_ ["search","search-readback-shutdown","search-contact","search-contact-confirmation","search-contact-unreported","search-renew","search-timeout",
-                    "search-multi-contact","search-multi-readback-shutdown"] $ \mode -> withPeer mode $ do
+                    "search-multi-contact","search-multi-readback-shutdown","probe-query-shutdown","probe-invalid-evidence"] $ \mode -> withPeer mode $ do
                 connection <- pendingIdentificationWithMetadata
                 now <- Port.now
                 discovered <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous)
@@ -325,9 +326,13 @@ searchMotion mode dictionary identified = do
         (const (pure ())) (Right ()) ready
     liftIO (check "search rejects duplicate stop ownership before changing the connection"
         (case refused of Search.Rejected _ retained -> retained == ready; _ -> False))
-    result <- Search.run options tracked batch plan (const (pure ())) (Right ()) ready
+    let probe = Probe.Plan (stopGroup hardware) (switchInput hardware) samples schedule
+    expired <- Probe.run options {Search.finishBy=now} tracked batch probe (const (pure ())) (Right ()) ready
+    liftIO (check "an expired contact-readback budget rejects before motion changes the connection"
+        (case expired of Probe.Rejected QueryOwner.InvalidDeadline retained -> retained == ready; _ -> False))
+    result <- Probe.run options tracked batch probe (const (pure ())) (Right ()) ready
     case (mode,result) of
-        (_,Search.Finished report counters released) | mode `notElem` ["search-readback-shutdown","search-multi-readback-shutdown"] -> do
+        (_,Probe.Finished report counters contactEvidence released) | mode `notElem` ["search-readback-shutdown","search-multi-readback-shutdown"] -> do
             sample <- liftIO (maybe (fail "search omitted its motor counter") pure
                 (Search.counter (Image.objectId binding) counters))
             let count = QueryOwner.reading sample
@@ -360,11 +365,13 @@ searchMotion mode dictionary identified = do
                 reconciledOther <- liftIO (right (Position.reconcile expectedOther counters))
                 liftIO (check "reversed direction readback reconciles to the positive geometric index"
                     (Steps.stepCount (QueryOwner.reading reconciledOther) == 20))
-            contactRead <- if reason /= TriggerCodec.endstopHit then pure released else do
-                (endstopRead,next) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) released
-                latest <- liftIO (right (Tracking.predict tracked (QueryOwner.receivedAt endstopRead)))
-                window <- liftIO (right (C.tickRange (TriggerRuntime.startTick schedule) (C.floorTick (Observation.upper latest))))
-                contact <- liftIO (right (Contact.locate window samples report (QueryOwner.reading endstopRead)))
+            liftIO (check "only an endstop stop supplies sampling evidence"
+                (case contactEvidence of Nothing -> reason /= TriggerCodec.endstopHit; Just _ -> reason == TriggerCodec.endstopHit))
+            forM_ contactEvidence $ \evidence -> do
+                let endstopRead = Probe.endstopReadback evidence
+                    contact = Probe.contact evidence
+                liftIO (check "contact evidence is acquired after stopped-counter readback"
+                    (QueryOwner.issuedAt endstopRead >= QueryOwner.receivedAt sample))
                 let ticks = concat [toList (Compression.expand (Compression.anchor chunk) (Compression.command chunk))
                                   | Host.Run chunk <- Host.events output]
                     start = C.tickCount (TriggerRuntime.startTick schedule)
@@ -383,14 +390,13 @@ searchMotion mode dictionary identified = do
                     check "confirmation travel is retained rather than assigned to the first contact sample"
                         (Steps.stepCount confirmingIndex-Steps.stepCount firstIndex == 1)
                     putStrLn "probe timing: first sample at index 40, confirming sample and stopped readback at 41 (12.5 micrometres of commanded travel)"
-                pure next
-            when (mode == "search-contact") (retractMotion hardware (QueryOwner.reading reconciled) contactRead)
-        ("search-readback-shutdown",Search.ReadbackRetained report _ 1
-            (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) ->
+            when (mode == "search-contact") (retractMotion hardware (QueryOwner.reading reconciled) released)
+        ("search-readback-shutdown",Probe.MotionRetained (Search.ReadbackRetained report _ 1
+            (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner))) ->
             liftIO (check "failed readback retains the established stop report and the actual failed query owner"
                 (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime && QueryOwner.release owner == Nothing))
-        ("search-multi-readback-shutdown",Search.ReadbackRetained report counters 4
-            (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) -> do
+        ("search-multi-readback-shutdown",Probe.MotionRetained (Search.ReadbackRetained report counters 4
+            (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner))) -> do
             second <- liftIO (maybe (fail "partial-readback fixture needs a second motor") pure (secondBinding hardware))
             first <- liftIO (maybe (fail "a later query failure discarded the first counter") pure
                 (Search.counter (Image.objectId binding) counters))
@@ -402,6 +408,20 @@ searchMotion mode dictionary identified = do
                 (case Position.reconcile expectedOther counters of
                     Left problems -> Position.MissingCounter 4 `elem` problems
                     Right _ -> False))
+        ("probe-query-shutdown",Probe.ReadbackRetained report counters
+            (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) -> do
+            after <- liftIO (right (Position.reconcile expected counters))
+            liftIO (check "failed endstop readback retains motion evidence and its actual query owner"
+                (TriggerCodec.triggerReason report == TriggerCodec.endstopHit
+                    && Steps.stepCount (QueryOwner.reading after) == 40 && QueryOwner.release owner == Nothing))
+        ("probe-invalid-evidence",Probe.EvidenceRejected report counters raw
+            (Probe.ContactProblem (Contact.CounterResolution _ _ C.NoCandidate)) released) -> do
+            after <- liftIO (right (Position.reconcile expected counters))
+            liftIO (check "inconsistent contact history retains raw evidence and the settled connection"
+                (TriggerCodec.triggerReason report == TriggerCodec.endstopHit
+                    && Steps.stepCount (QueryOwner.reading after) == 40
+                    && QueryOwner.issuedAt raw >= QueryOwner.receivedAt after
+                    && Connection.inFlight released == 0 && not (Connection.writePending released)))
         _ -> liftIO (fail (show result))
 
 -- Resume through the existing host API on the SAME configured connection.
@@ -473,7 +493,8 @@ moveFromIndex hardware initial displacement speed detection connection = do
 timedPeer :: String -> Bool
 timedPeer mode = contactPeer mode || mode `elem` ["search-renew","search-timeout"]
 contactPeer :: String -> Bool
-contactPeer mode = multiPeer mode || mode `elem` ["search-contact","search-contact-confirmation","search-contact-unreported"]
+contactPeer mode = multiPeer mode || mode `elem` ["search-contact","search-contact-confirmation","search-contact-unreported",
+    "probe-query-shutdown","probe-invalid-evidence"]
 multiPeer :: String -> Bool
 multiPeer mode = mode `elem` ["search-multi-contact","search-multi-readback-shutdown"]
 data Configured device = Configured
@@ -736,8 +757,10 @@ peer mode compressed input output = do
                     at <- FixtureClock.sample
                     position <- BufferedMotion.positionAt at (motionFor 1 motion)
                     observed <- case response of
+                        [23,_,_,_,_] | mode == "probe-query-shutdown" -> pure [18,123,7]
                         [23,oid,_,_,_] -> pure [23,oid,if Timers.homing timers then 1 else 0,
-                            C.wireValue (Timers.nextClock timers),if switchHigh position then 1 else 0]
+                            C.wireValue (Timers.nextClock timers) + (if mode == "probe-invalid-evidence" then 120000000 else 0),
+                            if switchHigh position then 1 else 0]
                         _ -> fail "invalid fixture endstop query response"
                     payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits) observed)))
                     pure (payload,(expected,changed,registers,motion),False,False)

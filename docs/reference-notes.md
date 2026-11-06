@@ -4452,6 +4452,54 @@ claim about Klipper's default sampling period, physical contact accuracy or
 interrupt-latency bounds. Reference assignment and homing policy remain separate
 unfinished operations, and these query APIs remain provisional.
 
+## Acquiring probe evidence as a library operation
+
+The pinned
+[`HomingMove.homing_move`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/homing.py#L78)
+combines monitored movement, endstop completion, historical step positions,
+kinematic reconstruction and coordinate assignment. Our current connected
+retract/reprobe fixture exercises only a Cartesian instance. Its fixed grid and
+coordinate conversion are fixture assumptions, not a general homing interface.
+
+`Host.Klipper.Probe.run` extracts the reusable acquisition sequence. It accepts
+the compiled batch, tracked clock, search deadlines, and a plan containing one
+endstop input, its sampling settings, one trigger group, and the timer schedule.
+Motor attachments are derived from the batch's existing object set. Thus the
+probe caller cannot accidentally supply a second, inconsistent attachment list.
+Multi-input and multi-MCU coordination remain separate unfinished work.
+
+The function preflights the final endstop query, then invokes `Search.run`. Search
+already owns publication, trigger monitoring, cleanup and counter readback. Only
+an `ENDSTOP_HIT` proceeds to the final input query and `Contact.locate`; another
+stop reason returns without contact evidence. A completed operation is therefore
+not necessarily a successful probe. The caller must interpret the stop reason.
+The original finish deadline covers all these stages, rather than restarting a
+budget after motion.
+
+Acquisition and interpretation can fail after motion has finished. The result
+retains the established stop report and counters when the final query fails,
+together with that query's actual owner. If a reply arrives but its historical
+timestamp cannot be interpreted, it retains the raw sample, the interpretation
+error, and the settled connection. Earlier search failures retain Search's own
+outcome, including partial counter observations. No branch fabricates rollback
+or a contact coordinate from the current pin level.
+
+Successful evidence pairs the original endstop sample with its recovered contact
+coordinates, behind an opaque sensor/device-indexed type. The composition uses
+ordinary Haskell in the existing newtyped transport monad. It adds neither a
+runtime DSL nor another protocol runner. Its ownership contract requires this
+input to be the source of the group's hit, with no intervening sampling cycle or
+MCU reset; it does not establish those physical/session facts from a wire reply.
+
+The connected client now consumes this library result before retraction. Fault
+cases shut down the MCU during the final input query or shift its reported
+`next_clock` ten seconds outside the activation window. They check preservation
+of the stopped counter and owner/raw evidence respectively. Deadline rejection
+checks the unchanged input connection before publication, and compile-fail probes
+prevent sensor/device coercion and replacement of the paired readback. The API
+remains provisional; successful acquisition still leaves homing policy, reference
+assignment and kinematic reconciliation to be designed and implemented.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

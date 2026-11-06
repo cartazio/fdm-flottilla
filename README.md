@@ -236,6 +236,15 @@ chosen 3 ms confirmation span places the first sample at index 40 and confirmati
 and stopped readback at 41: 12.5 micrometres of commanded travel at 80 steps/mm.
 This distinguishes contact sampling from stopped position; it does not establish
 physical positioning accuracy or identify execution from the schedule alone.
+`Host.Klipper.Probe.run` composes finite monitored motion, stopped-counter readback,
+and contact-evidence acquisition in the library. Its plan supplies one input and
+trigger group; motor attachments come from the compiled batch. The original finish
+deadline also covers endstop readback. Non-contact stop reasons remain explicit,
+and a failed query or inconsistent timestamp retains the earlier motion evidence
+and the actual protocol owner or settled connection. The connected tests use this
+operation, including shutdown during the final query and rejected contact history.
+Machine-specific retract/reprobe policy and coordinate-reference assignment remain
+caller work; the operation introduces no runtime instruction language.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

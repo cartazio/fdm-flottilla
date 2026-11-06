@@ -8,6 +8,7 @@ import Fleetholm.Host.Klipper.Preload qualified as Preload
 import Fleetholm.Host.Klipper.Search qualified as Search
 import Fleetholm.Host.Klipper.Position qualified as Position
 import Fleetholm.Host.Klipper.Contact qualified as Contact
+import Fleetholm.Host.Klipper.Probe qualified as Probe
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics (Length)
 
@@ -60,4 +61,13 @@ wrongContactDevice = coerce
 #elif PROBE == 13
 forgedContact :: Contact.Contact SensorA DeviceA -> Contact.Contact SensorA DeviceA
 forgedContact contact = contact { Contact.firstSampleTick = C.tick 0 }
+#elif PROBE == 14
+wrongObservationSensor :: Probe.Observation SensorA DeviceA -> Probe.Observation SensorB DeviceA
+wrongObservationSensor = coerce
+#elif PROBE == 15
+wrongObservationDevice :: Probe.Observation SensorA DeviceA -> Probe.Observation SensorA DeviceB
+wrongObservationDevice = coerce
+#elif PROBE == 16
+forgedObservation :: Probe.Observation SensorA DeviceA -> Probe.Observation SensorA DeviceA
+forgedObservation observation = observation { Probe.endstopReadback = undefined }
 #endif
