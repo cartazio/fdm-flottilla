@@ -216,7 +216,11 @@ counter absent. `Host.Klipper.Position` reconciles those observations to command
 indices 40 and 20 using a pre-move counter/index correspondence, binding direction,
 and bounds over all compiled prefixes. It preserves observation intervals and
 rejects missing, out-of-order or out-of-trace readings. Kinematic reconciliation,
-retract/reprobe and physical reference establishment remain unfinished host work.
+retract/reprobe policy and physical reference establishment remain unfinished host
+work. A connected Cartesian test does feed the reconciled index into a subsequent
+reverse move through the same library operations and connection: stopping at count
+40, resetting the step clock without zeroing the counter, and retracting 20 steps
+leaves count 20. This establishes post-stop command continuity, not homing accuracy.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

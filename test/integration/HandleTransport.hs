@@ -41,7 +41,7 @@ import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 import Fleetholm.Backend.Klipper.TMCUART qualified as Codec
 import Fleetholm.Config.Klipper qualified as SourceConfig
-import Fleetholm.Diagnostic (Report (..), Located (..))
+import Fleetholm.Diagnostic (Report (..), Located (..), Span (..), Source (..))
 import Fleetholm.Driver.TMC2209 qualified as Chip
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.Identify qualified as Identify
@@ -53,6 +53,7 @@ import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Host.Klipper.Position qualified as Position
+import Fleetholm.IR qualified as IR
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Query qualified as QueryOwner
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
@@ -272,7 +273,7 @@ run = do
             exceptional <- try @IOException (withPeer "idle" (liftIO (ioError (userError "caller failure"))) :: IO ())
             check "caller exceptions leave the I/O scope without hanging" (isLeft exceptional)
     check "pipe transport test completes within its wall-clock bound" (finished == Just ())
-    putStrLn "handle transport: subprocess discovery, configuration, driver register program, clock sampling, compiled motion with lost-ACK replay, publication credit, notices, retained timeout state, timed-output rejection, idle deadlines, EOF, write failure and exceptional shutdown passed"
+    putStrLn "handle transport: subprocess discovery, configuration, driver register program, clock sampling, compiled motion with lost-ACK replay, stopped-counter reconciliation and retraction, publication credit, notices, retained timeout state, timed-output rejection, idle deadlines, EOF, write failure and exceptional shutdown passed"
 
 -- A library client composes startup and the five-exchange driver program on
 -- one connection. Only the fixture peer knows how to answer emitted bytes.
@@ -350,6 +351,7 @@ searchMotion mode dictionary identified = do
                 reconciledOther <- liftIO (right (Position.reconcile expectedOther counters))
                 liftIO (check "reversed direction readback reconciles to the positive geometric index"
                     (Steps.stepCount (QueryOwner.reading reconciledOther) == 20))
+            when (mode == "search-contact") (retractMotion hardware (QueryOwner.reading reconciled) released)
         ("search-readback-shutdown",Search.ReadbackRetained report _ 1
             (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) ->
             liftIO (check "failed readback retains the established stop report and the actual failed query owner"
@@ -368,6 +370,47 @@ searchMotion mode dictionary identified = do
                     Left problems -> Position.MissingCounter 4 `elem` problems
                     Right _ -> False))
         _ -> liftIO (fail (show result))
+
+-- Resume through the existing host API on the SAME configured connection.
+-- This fixture's Cartesian grid is known to be zero-origin, 80 steps/mm.
+-- The starting coordinate is commanded bookkeeping, not a physical reference.
+retractMotion :: Configured device -> Steps.StepIndex BufferedMotion.Motor
+    -> Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
+retractMotion hardware initial connection = do
+    (settled,tracked) <- queryClock connection
+    now <- Port.now
+    let setupBy = C.after (seconds 2) now
+        options = Search.Options setupBy (C.after (seconds 5) now) Replay.Contiguous
+        binding = motorBinding hardware
+        x = fromInteger (Steps.stepCount initial) / 80
+        location = Span (Source "retract" 1) 1 1
+    start <- liftIO (maybe (fail "invalid fixture start") pure (IR.position (IR.XYZE x 0 0 0)))
+    target <- liftIO (maybe (fail "invalid fixture target") pure (IR.position (IR.XYZE (x-0.25) 0 0 0)))
+    feed <- liftIO (maybe (fail "invalid fixture feed") pure (IR.feedRate 1))
+    (profile,lowering) <- BufferedMotion.prepareLowering tracked setupBy settled
+    let Host.Report _ compiled = Host.fromIR (Sim.planner profile) Path.EndpointKnots start
+            (IR.Program [Located location (IR.Move (IR.Motion target feed))])
+    program <- liftIO (right compiled)
+    output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) initial program))
+    (before,ready) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId binding)) settled
+    expected <- liftIO (right (Position.expect binding output before))
+    batch <- liftIO (right (Preload.assemble (freeMoves hardware) (Preload.channel binding output :| [])))
+    samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
+    schedule <- liftIO (right (TriggerRuntime.schedule (Preload.earliestStart batch) 600000 4800000))
+    let plan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware)
+            (TriggerRuntime.motor (Image.objectId binding) :| []) samples schedule
+    outcome <- Search.run options tracked batch plan (const (pure ())) (Right ()) ready
+    case outcome of
+        Search.Finished report counters released -> do
+            after <- liftIO (right (Position.reconcile expected counters))
+            raw <- liftIO (maybe (fail "retraction omitted counter") pure (Search.counter (Image.objectId binding) counters))
+            liftIO (check "post-stop clock reset preserves the counter and the next move starts from the reconciled index"
+                (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime
+                    && QueryCodec.positionCount (QueryOwner.reading before) == 40
+                    && QueryOwner.reading raw == 20
+                    && Steps.stepCount (QueryOwner.reading after) == Steps.stepCount initial-20
+                    && Connection.inFlight released == 0 && not (Connection.writePending released)))
+        _ -> liftIO (fail (show outcome))
 
 timedPeer :: String -> Bool
 timedPeer mode = contactPeer mode || mode `elem` ["search-renew","search-timeout"]

@@ -3774,8 +3774,9 @@ and cross-MCU coercions. The subprocess startup now configures an endstop alongs
 the UART and motor, then reads the fixture's independently supplied high input
 over the same live I/O connection used for motion publication.
 
-The runtime activation owner is described below. Stop-position reconciliation,
-retract/reprobe policy, and reference establishment remain unfinished.
+The runtime activation owner and commanded-counter reconciliation are described
+below. Kinematic reconciliation, retract/reprobe policy, and reference
+establishment remain unfinished.
 In particular, no endstop query updates `Machine.Knowledge`.
 The input/configuration/query APIs are provisional candidates for Carter's review.
 
@@ -4262,6 +4263,28 @@ and applies this operation to the actual stopped readbacks, including the retain
 first sample after second-query shutdown. Missing readbacks remain explicit errors.
 The mapping and its API remain provisional; turning a commanded index into a
 calibrated tool pose is a further operation with different evidence requirements.
+
+The connected single-motor contact test also consumes this result. On the same
+configured connection, it refreshes the clock observation and compiles a reverse
+move from the reconciled index using `Host.fromIR` and `Host.channel`. In the
+fixture's zero-origin Cartesian grid at 80 steps/mm, index 40 corresponds to the
+commanded coordinate 0.5 mm. The requested 0.25 mm retraction therefore emits
+20 reverse steps and finishes at index/counter 20. The starting coordinate is
+fixture bookkeeping; the test does not establish a physical reference.
+
+The peer retains the stopped count while accepting the next `reset_step_clock`.
+This matches the pinned
+[`command_reset_step_clock`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c#L307):
+it sets the timer anchor and clears `SF_NEED_RESET`, leaving the position counter
+alone. Each new fixture batch must start with that reset. Its decoded pulse trace
+starts afresh, with the retained counter as its origin. The second publication
+again loses its first queue acknowledgment, exercising replay across the reused
+connection. Both monitored operations settle cleanup and readback. This test first
+failed at the peer's unsupported post-stop reset and then passed with counter
+preservation; resetting the count to zero would produce -20 instead of 20 and
+fail reconciliation. It exercises resumption, not a complete homing procedure:
+switch-release verification, a second approach, and reference-setting policy are
+still separate work.
 
 ## Remaining review and work
 

@@ -2,7 +2,7 @@
 {-# LANGUAGE GADTs #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, Axis, axis, prepare, prepareAxes, preparePlan, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
+module BufferedMotion (Motor, Axis, axis, prepare, prepareAxes, preparePlan, prepareLowering, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -81,10 +81,16 @@ prepareAxes source axes available tracked deadline connection = do
 preparePlan :: Text.Text -> Tracking.Tracker device -> C.Instant C.Host -> Connection.Session link device a
     -> Port.Transport link (Sim.Profile,Host.Lowering device,Host.Plan)
 preparePlan source tracked deadline connection = do
-    profile <- liftIO (right Sim.cartesian)
+    (profile,lowering) <- prepareLowering tracked deadline connection
     let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
             source
     (plan,_) <- liftIO (right compiled)
+    pure (profile,lowering,plan)
+
+prepareLowering :: Tracking.Tracker device -> C.Instant C.Host -> Connection.Session link device a
+    -> Port.Transport link (Sim.Profile,Host.Lowering device)
+prepareLowering tracked deadline connection = do
+    profile <- liftIO (right Sim.cartesian)
     dictionary <- liftIO (maybe (fail "motion needs the acquired dictionary") pure (Connection.dictionary connection))
     rate <- liftIO (right (Dictionary.clockRate dictionary))
     firstTick <- liftIO (right (Preload.startAfter tracked deadline))
@@ -93,28 +99,28 @@ preparePlan source tracked deadline connection = do
         lowering = Host.Lowering (C.printTime (seconds 0))
             (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
             firstTick (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
-    pure (profile,lowering,plan)
+    pure (profile,lowering)
 
-data Peer device = Peer !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
+data Peer device = Peer !Int32 !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
     | Halted !(C.Tick device) !Int32
 initial :: Peer device
-initial = Peer Nothing [] False
+initial = Peer 0 Nothing [] False
 
 -- Commanded pulse count at a fixture timer coordinate, not a mechanical sensor.
 positionAt :: C.Tick device -> Peer device -> IO Int32
-positionAt _ (Peer Nothing _ _) = pure 0
+positionAt _ (Peer origin Nothing _ _) = pure origin
 positionAt now (Halted at position) = do
     check "stopped-position observation follows the trigger" (now >= at)
     pure position
-positionAt now (Peer (Just epoch) reversed _) = do
+positionAt now (Peer origin (Just epoch) reversed _) = do
     pulses <- Firmware.executeFrom epoch (reverse reversed)
-    pure (sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
+    pure (origin + sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
         | (direction,at) <- pulses, at <= now])
 
 -- Fixture switch threshold derived from the received pulse stream, independently
 -- of the host's plan. A threshold after n pulses is not a measured tool position.
 pulseAt :: Int -> Peer device -> IO (Maybe (C.Tick device))
-pulseAt count (Peer (Just epoch) reversed _) | count > 0 = do
+pulseAt count (Peer _ (Just epoch) reversed _) | count > 0 = do
     pulses <- Firmware.executeFrom epoch (reverse reversed)
     pure (case drop (count-1) pulses of (_,at):_ -> Just at; [] -> Nothing)
 pulseAt _ _ = pure Nothing
@@ -134,28 +140,35 @@ requireHalted _ = fail "trigger did not discard the fixture motor's pending moti
 -- This peer uses fixed fixture schemas and consumes only the bytes received.
 -- Its reconstruction has no access to the compiler's chunks or expected ticks.
 accept :: Word8 -> B.ByteString -> Peer device -> IO (Peer device,Bool)
-accept _ _ (Halted _ _) = fail "this finite fixture does not implement post-stop reset/resumption"
-accept oid body (Peer epoch commands lost) = do
+accept oid body peer = do
     tags <- right (Command.tags (Command.tag (-32)) (Command.tag 42) (Command.tag 320))
     (command,rest) <- right (Command.decode tags (Command.objectId oid) body)
     check "motion frame contains one complete command for the allocated stepper" (B.null rest)
+    -- stepper_stop discards queued moves and sets NEED_RESET; reset_step_clock
+    -- clears that flag and places the next timer anchor, retaining position.
+    -- A clock reset therefore begins a fresh command trace, not a fresh counter.
+    (origin,epoch,commands,lost) <- case peer of
+        Peer base anchor pending dropped -> pure (base,anchor,pending,dropped)
+        Halted _ position -> case command of
+            Command.ResetClock _ -> pure (position,Nothing,[],False)
+            _ -> fail "post-stop batch must reset the step clock before supplying motion"
     anchor <- case command of
         Command.ResetClock low -> do
-            check "preload resets the initially idle stepper exactly once" (case epoch of Nothing -> True; _ -> False)
+            check "each finite batch resets its idle stepper exactly once" (case epoch of Nothing -> True; _ -> False)
             now <- FixtureClock.sample
             let lifted = C.nearestRepresentative now low
             check "fixture receives its initialization before the declared start" (lifted > now)
             pure (Just lifted)
         _ -> maybe (fail "motion before clock initialization") (pure . Just) epoch
     let dropAck = case command of Command.QueueSteps _ -> not lost; _ -> False
-    pure (Peer anchor (command:commands) (lost || dropAck),dropAck)
+    pure (Peer origin anchor (command:commands) (lost || dropAck),dropAck)
 
 -- A subsequent ordinary uptime query asks the fixture to check the complete
 -- received batch. This is a test assertion, not an extra firmware command.
 verify :: Peer device -> IO ()
 verify (Halted _ _) = pure ()
-verify (Peer Nothing _ _) = pure ()
-verify (Peer (Just epoch) reversed lost) = do
+verify (Peer _ Nothing _ _) = pure ()
+verify (Peer _ (Just epoch) reversed lost) = do
     receivedAt <- FixtureClock.sample
     check "peer received the complete preload before its sample-derived start" (receivedAt < epoch)
     pulses <- Firmware.executeFrom epoch (reverse reversed)
