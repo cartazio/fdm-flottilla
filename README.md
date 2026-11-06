@@ -165,9 +165,9 @@ remain unfinished; the CLI still uses its synthetic device. These APIs remain
 provisional. The Windows subprocess fixture currently requires GHC's default
 `mio` manager; its `winio` shutdown case remains unresolved.
 
-`Backend.Klipper.Clock` distinguishes full uptime queries from wrapped counter
-queries in their result types. `Runtime.Klipper.Clock` owns one such exchange;
-`Runtime.Klipper.Run.clock` executes it through I/O. Samples retain the host time
+`Backend.Klipper.Query` distinguishes full uptime, wrapped timer counters and
+per-stepper position queries in their result types. `Runtime.Klipper.Query` owns
+one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay
 does not move that lower bound forward. Their interpretation requires a fresh,
 exclusively owned query on an ordered connection within one MCU epoch. The pipe
@@ -175,6 +175,10 @@ test checks these brackets against its synthetic timer running 25 ppm above
 the advertised 12 MHz nominal frequency.
 This is sample acquisition, not a selected clock estimator: regression, drift
 policy, periodic querying and multi-MCU synchronization remain unfinished.
+Stepper positions retain both actuator and MCU identity around the signed wire
+counter. They are commanded pulse counts, not encoder measurements or evidence
+that a queue is empty. The pipe test reads position before and after queuing
+future motion; both readings are zero while the latter has motion pending.
 
 `Runtime.ClockTracking` is a second clock-model candidate: forward reachable
 ticks with a rate that may vary inside an explicit band. It consumes serial,

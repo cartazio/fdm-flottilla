@@ -29,7 +29,7 @@ this model's calculations. It supplies no additional physical precision.
 
 The [Klipper timer handlers](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/basecmd.c#L284)
 read the counter while executing their query. The
-[sampling owner](../src/runtime/Fleetholm/Runtime/Klipper/Clock.hs) retains a host
+[sampling owner](../src/runtime/Fleetholm/Runtime/Klipper/Query.hs) retains a host
 timestamp before first submission and another at response delivery. Interpreting
 those as a bracket requires the response to belong to that query on a continuing,
 ordered connection. Neither nominal `CLOCK_FREQ` nor an acknowledgement alone

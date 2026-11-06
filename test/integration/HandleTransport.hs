@@ -12,6 +12,7 @@ import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.State.Strict qualified as State
 import ConfigurationStartup qualified as ConfigurationPeer
 import ClockQuery qualified
+import PositionQuery qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
 import FixtureClock qualified
@@ -21,7 +22,7 @@ import Data.ByteString.Lazy qualified as BL
 import Data.Either (isLeft)
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
-import Fleetholm.Backend.Klipper.Clock qualified as ClockCodec
+import Fleetholm.Backend.Klipper.Query qualified as QueryCodec
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
@@ -35,7 +36,7 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
-import Fleetholm.Runtime.Klipper.Clock qualified as ClockQueryOwner
+import Fleetholm.Runtime.Klipper.Query qualified as QueryOwner
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.UART qualified as UART
 import Fleetholm.Runtime.Driver.TMC2209 qualified as Driver
@@ -84,13 +85,22 @@ run = do
                         -- Pure branches use a later virtual time so the previous
                         -- write's nominal pacing cannot depend on test CPU speed.
                         liftIO (ClockQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
+                        liftIO (PositionQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PublicationOwner.run (C.after (seconds 1) at) settled (Right ()))
                         (configured,binding) <- configureDriver dictionary settled
-                        (sampled,tracked) <- queryClock configured
+                        let position = QueryCodec.StepperPosition (Image.objectId binding)
+                        (before,positioned) <- sampleQuery position configured
+                        liftIO (check "configured stepper reports its initial pulse count"
+                            (QueryCodec.positionCount (QueryOwner.reading before) == 0))
+                        (sampled,tracked) <- queryClock positioned
                         (published,horizon,firstTick) <- BufferedMotion.publish binding tracked sampled
                         liftIO (check "sample-derived start is after the deadline on the nonnominal peer clock"
                             (FixtureClock.coordinate horizon < C.tickPosition (fromInteger (C.tickCount firstTick))))
-                        _ <- queryClock published
+                        (queued,positionRead) <- sampleQuery position published
+                        liftIO (check "queued future motion leaves the reported position unchanged"
+                            (QueryOwner.receivedAt queued < horizon
+                                && QueryCodec.positionCount (QueryOwner.reading queued) == 0))
+                        _ <- queryClock positionRead
                         pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
@@ -233,45 +243,46 @@ configureDriver dictionary connection = do
             && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
     pure (settled,binding)
 
+sampleQuery :: QueryCodec.Query device value -> Connection.Session link device (Either Configure.Attempt ())
+    -> Port.Transport link (QueryOwner.Sample value,Connection.Session link device (Either Configure.Attempt ()))
+sampleQuery query state = do
+    now <- Port.now
+    let expires = C.after (seconds 5) now
+    owner <- liftIO (right (QueryOwner.begin query (Right ()) now expires state))
+    outcome <- Run.query (Run.Options expires Replay.Contiguous) (const (pure ())) owner
+    case outcome of
+        Run.Stopped problem _ -> liftIO (fail (show problem))
+        Run.Completed observed finished -> do
+            next <- liftIO (maybe (fail "query owner did not release") pure (QueryOwner.release finished))
+            pure (observed,next)
+
 queryClock :: forall link device. Connection.Session link device (Either Configure.Attempt ())
     -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),Tracking.Tracker device)
 queryClock connection = do
-    let sample :: ClockCodec.Query device value -> Connection.Session link device (Either Configure.Attempt ())
-            -> Port.Transport link (ClockQueryOwner.Sample value,Connection.Session link device (Either Configure.Attempt ()))
-        sample query state = do
-            now <- Port.now
-            let expires = C.after (seconds 5) now
-            owner <- liftIO (right (ClockQueryOwner.begin query (Right ()) now expires state))
-            outcome <- Run.clock (Run.Options expires Replay.Contiguous) (const (pure ())) owner
-            case outcome of
-                Run.Stopped problem _ -> liftIO (fail (show problem))
-                Run.Completed observed finished -> do
-                    next <- liftIO (maybe (fail "clock owner did not release") pure (ClockQueryOwner.release finished))
-                    pure (observed,next)
-    (uptime,next) <- sample ClockCodec.Uptime connection
-    (counter,settled) <- sample ClockCodec.Counter next
+    (uptime,next) <- sampleQuery QueryCodec.Uptime connection
+    (counter,settled) <- sampleQuery QueryCodec.Counter next
     let fixtureTick = C.floorTick . FixtureClock.coordinate
-        lower observed = fixtureTick (ClockQueryOwner.issuedAt observed)
-        upper observed = fixtureTick (ClockQueryOwner.receivedAt observed)
+        lower observed = fixtureTick (QueryOwner.issuedAt observed)
+        upper observed = fixtureTick (QueryOwner.receivedAt observed)
     range <- liftIO (right (C.tickRange (lower counter) (upper counter)))
     -- Explicit fixture assumption, not a band inferred from CLOCK_FREQ.
     slow <- liftIO (right (C.rate 11998800))
     fast <- liftIO (right (C.rate 12001200))
     band <- liftIO (right (Observation.rateBand slow fast))
-    first <- liftIO (right (Observation.counterObservation (ClockQueryOwner.issuedAt uptime)
-        (ClockQueryOwner.receivedAt uptime) (ClockQueryOwner.reading uptime)))
-    tracked <- liftIO (right (Tracking.counter (ClockQueryOwner.issuedAt counter) (ClockQueryOwner.receivedAt counter)
-        (ClockQueryOwner.reading counter) (Tracking.begin band first)))
-    atReceipt <- liftIO (right (Tracking.predict tracked (ClockQueryOwner.receivedAt counter)))
-    let trueCoordinate = FixtureClock.coordinate (ClockQueryOwner.receivedAt counter)
+    first <- liftIO (right (Observation.counterObservation (QueryOwner.issuedAt uptime)
+        (QueryOwner.receivedAt uptime) (QueryOwner.reading uptime)))
+    tracked <- liftIO (right (Tracking.counter (QueryOwner.issuedAt counter) (QueryOwner.receivedAt counter)
+        (QueryOwner.reading counter) (Tracking.begin band first)))
+    atReceipt <- liftIO (right (Tracking.predict tracked (QueryOwner.receivedAt counter)))
+    let trueCoordinate = FixtureClock.coordinate (QueryOwner.receivedAt counter)
     liftIO (check "actual I/O samples feed the varying-rate tracker without losing the synthetic clock"
         (Observation.lower atReceipt <= trueCoordinate && trueCoordinate <= Observation.upper atReceipt))
     liftIO (check "pipe clock observations enclose the peer's synthetic 12 MHz +25 ppm timer sampling"
-        (lower uptime <= ClockQueryOwner.reading uptime && ClockQueryOwner.reading uptime <= upper uptime
-            && (case C.resolve range (ClockQueryOwner.reading counter) of C.Unique _ -> True; _ -> False)
-            && ClockQueryOwner.issuedAt uptime <= ClockQueryOwner.receivedAt uptime
-            && ClockQueryOwner.receivedAt uptime <= ClockQueryOwner.issuedAt counter
-            && ClockQueryOwner.issuedAt counter <= ClockQueryOwner.receivedAt counter
+        (lower uptime <= QueryOwner.reading uptime && QueryOwner.reading uptime <= upper uptime
+            && (case C.resolve range (QueryOwner.reading counter) of C.Unique _ -> True; _ -> False)
+            && QueryOwner.issuedAt uptime <= QueryOwner.receivedAt uptime
+            && QueryOwner.receivedAt uptime <= QueryOwner.issuedAt counter
+            && QueryOwner.issuedAt counter <= QueryOwner.receivedAt counter
             && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
     pure (settled,tracked)
 
@@ -358,6 +369,16 @@ peer compressed input output = do
                     pure (payload,(expected,configuration,changed,motion),True,False)
                 12 -> BufferedMotion.verify motion >> clockReply True state body
                 14 -> clockReply False state body
+                16 -> do
+                    (_,afterTag) <- right (W.decodeWord32 body)
+                    (oid,rest) <- right (W.decodeWord32 afterTag)
+                    check "position query names a configured stepper with no trailing fields"
+                        (oid == 1 && ConfigurationPeer.configuredStepper oid configuration && B.null rest)
+                    at <- FixtureClock.sample
+                    position <- BufferedMotion.positionAt at motion
+                    payload <- right (W.payload (W.encodeWord32 W.NativeBits 17 <> W.encodeWord32 W.NativeBits oid
+                        <> W.encodeInt32 W.NativeBits position))
+                    pure (payload,state,False,False)
                 _ | tag `elem` [-32,42,320] -> do
                     check "motion requires the configured stepper" (ConfigurationPeer.configuredStepper 1 configuration)
                     (changed,dropReply) <- BufferedMotion.accept body motion

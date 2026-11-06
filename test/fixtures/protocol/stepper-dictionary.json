@@ -10,6 +10,7 @@
     "config_tmcuart oid=%c rx_pin=%u pull_up=%c tx_pin=%u bit_time=%u": 9,
     "get_uptime": 12,
     "get_clock": 14,
+    "stepper_get_position oid=%c": 16,
     "queue_step oid=%c interval=%u count=%hu add=%hi": -32,
     "set_next_step_dir oid=%c dir=%c": 42,
     "reset_step_clock oid=%c clock=%u": 320
@@ -19,6 +20,7 @@
     "tmcuart_response oid=%c read=%*s": 8,
     "uptime high=%u clock=%u": 13,
     "clock clock=%u": 15,
+    "stepper_position oid=%c pos=%i": 17,
     "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5
   },
   "config": { "CLOCK_FREQ": 12000000, "MCU": "synthetic" },

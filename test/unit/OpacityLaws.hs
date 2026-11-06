@@ -23,6 +23,13 @@ run = do
             (fail ("configuration identity role probe " ++ show variant ++ ": " ++ errors))
     putStrLn ("opacity: GHC rejects record updates through all " ++ show (sum (length . snd <$> protected))
         ++ " audited candidate accessors; public record positive control compiles")
+    forM_ [0..3 :: Int] $ \variant -> do
+        (exit,_,errors) <- readProcessWithExitCode "cabal"
+            ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/motion","-isrc/backend",
+             "-DPROBE=" ++ show variant,"test/compile-fail/QueryIdentityProbe.hs"] ""
+        unless (if variant == 0 then exit == ExitSuccess
+            else exit /= ExitSuccess && "Couldn't match" `isInfixOf` errors)
+            (fail ("query identity role probe " ++ show variant ++ ": " ++ errors))
   where
     probe name field = readProcessWithExitCode executable (prefix ++
         ["-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-ireference",
@@ -43,6 +50,8 @@ run = do
         , ("Fleetholm.Runtime.Klipper.Connection",["failure"])
         , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
         , ("Fleetholm.Runtime.Klipper.UART",["failure"])
+        , ("Fleetholm.Runtime.Klipper.Query",["failure"])
+        , ("Fleetholm.Backend.Klipper.Query",["positionCount"])
         , ("Fleetholm.Runtime.Link",["serviceMode"])
         , ("Fleetholm.Runtime.ClockTracking",["anchor","rates","bounds"])
         , ("Fleetholm.Runtime.ClockObservation",["lowerRate","upperRate","earliest","latest","reading","lower","upper"])

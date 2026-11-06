@@ -1,12 +1,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, publish, Peer, initial, accept, verify) where
+module BufferedMotion (Motor, publish, Peer, initial, accept, verify, positionAt) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.ByteString qualified as B
 import Data.IORef (newIORef, modifyIORef', readIORef)
+import Data.Int (Int32)
 import Data.Text qualified as Text
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
@@ -84,6 +85,14 @@ publish binding tracked connection = do
 data Peer device = Peer !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
 initial :: Peer device
 initial = Peer Nothing [] False
+
+-- Commanded pulse count at a fixture timer coordinate, not a mechanical sensor.
+positionAt :: C.Tick device -> Peer device -> IO Int32
+positionAt _ (Peer Nothing _ _) = pure 0
+positionAt now (Peer (Just epoch) reversed _) = do
+    pulses <- Firmware.executeFrom epoch (reverse reversed)
+    pure (sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
+        | (direction,at) <- pulses, at <= now])
 
 -- This peer uses fixed fixture schemas and consumes only the bytes received.
 -- Its reconstruction has no access to the compiler's chunks or expected ticks.

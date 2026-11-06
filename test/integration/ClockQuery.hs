@@ -5,12 +5,12 @@ module ClockQuery (run) where
 import Control.Monad (unless)
 import Data.ByteString qualified as B
 import Data.Either (isLeft)
-import Fleetholm.Backend.Klipper.Clock qualified as Codec
+import Fleetholm.Backend.Klipper.Query qualified as Codec
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
-import Fleetholm.Runtime.Klipper.Clock qualified as Query
+import Fleetholm.Runtime.Klipper.Query qualified as Query
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Replay qualified as Replay

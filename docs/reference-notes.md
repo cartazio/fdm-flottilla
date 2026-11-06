@@ -3452,7 +3452,7 @@ contract is verified by its embedding backend.
 ### Running protocol owners through I/O
 
 `Runtime.Klipper.Run` supplies provisional library entry points:
-`identify`, `configure`, `uart`, `clock` and `publish`. Each interprets the existing
+`identify`, `configure`, `uart`, `query` and `publish`. Each interprets the existing
 owner's service, receive and completion transitions through `Transport.Handle`; their common
 loop is private. The protocol owners still choose commands, retries and phase
 transitions. The runner submits emitted bytes, waits for transport events, and
@@ -3491,14 +3491,14 @@ device evidence or approval of the proposed API.
 The pinned firmware reads the timer while handling
 [`get_clock` and `get_uptime`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/basecmd.c#L284).
 The former returns a 32-bit word; the latter also returns the high word maintained
-by firmware. `Backend.Klipper.Clock.Query device value` records this difference:
+by firmware. `Backend.Klipper.Query.Query device value` records this difference:
 `Uptime` returns `Tick device`, while `Counter` returns `WireTick device`.
 Dictionary resolution checks the complete command and response schemas.
 Decoding requires the entire response frame, and combines uptime words in
 `Integer` before constructing the tick. The uint64-maximum test is a codec-domain
 check, not an argument about a machine's plausible operating lifetime.
 
-`Runtime.Klipper.Clock` owns a single outstanding query through a newtyped
+`Runtime.Klipper.Query` owns a single outstanding query through a newtyped
 computation. It separates request acceptance, response arrival and local write
 completion. A reply cannot answer before the request is acknowledged, and an
 answer does not release the connection until the callback settles. Timeout,
@@ -3543,6 +3543,32 @@ shared evidence types; `ClockBounds` re-exports its original interface. The
 solver-checked obligations, numerical interpretation and executable comparison.
 The subprocess test explicitly supplies its rate band and feeds its acquired
 samples through the varying-rate path; this does not infer hardware bounds.
+
+### Per-stepper position observations
+
+The typed query vocabulary now includes `StepperPosition objectId`. The same
+query owner and I/O runner handle it; the former `Klipper.Clock` modules have
+been renamed to `Klipper.Query`, and `Run.clock` to `Run.query`. These provisional
+interfaces describe firmware queries, not a language of Haskell runtime effects.
+
+The codec resolves the full `stepper_get_position oid=%c` and
+`stepper_position oid=%c pos=%i` schemas. `Position actuator device` retains the
+signed 32-bit wire value with nominal actuator/device roles. It does not unwrap
+the counter, identify a homed coordinate, or become a planner `StepIndex`.
+Another valid object's reply remains unrelated traffic; an object outside the
+byte domain is malformed. The selected reply must consume its whole frame.
+
+The pinned [position query](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c#L321)
+reports the firmware's pulse-accounting state, not a physical encoder. A position
+can repeat during reversals, and a stationary reading can coexist with queued
+future motion. It therefore does not establish queue completion or a move-record
+release bound. The pipe test makes that distinction concrete by reading zero
+before publication and again after queuing the future out-and-back program.
+
+Codec/owner tests cover signed wire extrema, object routing, malformed framing,
+response-before-write-callback ordering and causal sample brackets. Compile-fail
+probes reject actuator/device coercions and mismatched query-result identities.
+Existing clock replay, expiry and failure tests continue through the shared owner.
 
 ### Publishing compiled motion on the established connection
 

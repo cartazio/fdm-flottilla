@@ -1,7 +1,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
--- One timer query on an exclusively owned, established connection.
+-- One typed observation query on an exclusively owned, established connection.
 -- Author: Carter Schonwald
-module Fleetholm.Runtime.Klipper.Clock
+module Fleetholm.Runtime.Klipper.Query
     ( Session, Control, run, begin, StartProblem (..), Problem (..), Failure (..)
     , Sample, issuedAt, receivedAt, reading, result, failure, release
     , nextWake, service, receive, complete ) where
@@ -11,7 +11,7 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (traverse_)
 import Data.Maybe (catMaybes, isJust)
-import Fleetholm.Backend.Klipper.Clock qualified as Codec
+import Fleetholm.Backend.Klipper.Query qualified as Codec
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
@@ -37,8 +37,8 @@ data Session link device a value = Session
     , payload :: !W.Payload, metadata :: a, phase :: !(Phase value)
     , deadline :: !(C.Instant C.Host), failed :: !(Maybe Failure) } deriving (Eq,Show)
 
--- No earlier query of this response kind may remain outstanding, and the
--- ordered transport must belong to one continuing MCU epoch. The reply carries
+-- No earlier query of this response kind and selected object may remain
+-- outstanding, and the ordered transport must belong to one continuing MCU epoch. The reply carries
 -- no request ID. Under those preconditions the first issue time and delivered
 -- response time bracket firmware sampling. Replay keeps the first issue time;
 -- OS submission/completion time is neither the sampling instant nor a midpoint.
@@ -140,6 +140,7 @@ receive now bytes = do
             if isJust (failure state) then pure () else
                 case Codec.decodeResponse (tags state) body of
                     Left (Codec.UnexpectedResponse _) -> pure ()
+                    Left (Codec.UnexpectedObject _ _) -> pure ()
                     Left problem -> stop (Malformed problem)
                     Right value | AwaitReply issued <- phase state ->
                         Control (State.modify' (\s -> s {phase=Answered (Sample issued now value)}))
