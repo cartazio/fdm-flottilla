@@ -73,9 +73,14 @@ Use Carter's canonical .agent preferences and design standard. On this Windows
 machine, use native Windows tools. Do not use Git worktrees without explicit
 authorization for the concrete task.
 
-The executable offers the G-code interpreter and an offline nominal compiler
+The `fleetholm` executable offers the G-code interpreter and an offline nominal compiler
 listing using an explicitly synthetic simulation profile. It performs no device
 I/O. `compile-demo --config` can read motion and motor settings from a file while
 retaining explicit offline homing, extrusion-permission and device assumptions.
+`fleetholm-desktop` serves stock Mainsail through a development HTTP/WebSocket
+adapter. Its clocked backend samples compiled nominal trajectories; it does not
+execute firmware, simulate a physical plant, or connect to a physical printer.
+The demonstrated desktop connection does not discharge the remaining full-host
+services or hardware execution requirements. See README for the supported surface.
 The library/API and experimental representations remain provisional until
 Carter approves them.

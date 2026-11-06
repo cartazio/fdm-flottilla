@@ -4,7 +4,7 @@ module Fleetholm.GCode.Klipper
     ( GCode, Session, Mode (..), Snapshot (..), initial, snapshot, run
     , interpretLine, interpretText, interpretBlock, lower
     , PreparedBlock, prepareBlock, interpretPrepared
-    , Parameter (..), Command (..), Block (..), parseBlock
+    , Parameter (..), Command (..), Block (..), parseBlock, parseLine
     ) where
 
 import Fleetholm.GCode.Interpret

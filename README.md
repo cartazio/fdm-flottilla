@@ -5,6 +5,53 @@ Author: Carter Schonwald
 A Haskell rearchitecture of Klipper's host compiler and runtime. MCU firmware is
 outside this project's scope. Interfaces remain under design review.
 
+## Desktop Mainsail integration
+
+`fleetholm-desktop` serves an unmodified Mainsail distribution and a selected
+Moonraker-compatible API on loopback. It runs the Haskell interpreter/planner and
+samples its actual timed trajectories as a **nominal simulation**. No MCU, heater,
+or physical printer is attached. The synthetic CoreXY profile is not a Voron
+configuration, and its assumed reference state is not a homing result.
+
+Extract the official [Mainsail v2.19.0 release](https://github.com/mainsail-crew/mainsail/releases/tag/v2.19.0)
+outside this repository, then run:
+
+```powershell
+cabal run fleetholm-desktop -- --mainsail ..\upstream\mainsail-v2.19.0
+```
+
+Open `http://127.0.0.1:7125/console` in Firefox or another desktop browser.
+`--port PORT` selects a different port. Direct navigation and refresh work on
+Mainsail's history routes; missing assets remain HTTP 404.
+
+For example, submit `G1 X20 Y10 F600`, `M400`, and `M114`. The first command is
+admitted and planned; `M400` waits for nominal execution; `M114` reports the
+frontend's admitted coordinate. `motion_report.live_position` follows the timed
+trajectory, while `gcode_move.position` and `toolhead.position` retain commanded
+position semantics. `M112` stops the simulation; `RESTART` resets it to the declared
+initial state. Stop/restart invalidate earlier queued scripts. Reconnecting a
+browser preserves the running controller.
+
+The executable is a thin client of the `chrome` sublibrary. The transport-free
+clocked controller lives in `Host.Simulation.Controller`; JSON-RPC envelopes,
+status projection and human-facing diagnostics stay in the compatibility layer.
+Script commands commit individually. A later rejected move preserves prior
+accepted work; the development service drains at each interactive script end.
+This policy deliberately does not claim production streaming/lookahead behaviour.
+
+The adapter implements the connection/status/subscription and console subset of
+the [Moonraker printer API](https://moonraker.readthedocs.io/en/latest/external_api/printer/).
+It is not Moonraker itself or a complete replacement for its services. UI
+preferences are read-only development defaults. File printing, pause/resume,
+macros, homing, thermal/fan services, runtime limit updates, durable history and
+the production device owner remain unfinished. Mainsail's missing-configuration
+notice reflects those omissions. Unsupported commands fail explicitly.
+
+`cabal test desktop --offline --test-show-details=direct` checks clocked motion,
+idle-time rebasing, stop, admission rollback, HTTP history routing, JSON-RPC
+identity, real WebSocket command handling, field-selective subscriptions,
+reconnection and emergency stop while a completion barrier is pending.
+
 ## Build and test
 
 ```powershell
@@ -321,7 +368,8 @@ One Cabal package contains a common library and internal sublibraries:
 | `motion` | `src/motion` | Planning, kinematics, shaping, pressure compensation, steps and compression |
 | `backend` | `src/backend` | Klipper dictionary resolution, command and wire codecs |
 | `runtime` | `src/runtime` | History, delivery, transport ownership, retry and thermal control |
-| `host` | `src/host` | Library composition and an explicit offline simulation profile |
+| `host` | `src/host` | Library composition, explicit simulation profile and clocked nominal controller |
+| `chrome` | `src/chrome` | Selected Moonraker-compatible protocol, status projection and development service |
 | `reference` | `reference` | Alternative API and numerical experiments outside the execution path |
 
 The executable is in `app/fleetholm`. Tests live under `test/frontend`,

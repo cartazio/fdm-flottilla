@@ -4,6 +4,14 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Connect stock Mainsail to a Haskell development service through HTTP and
+  WebSocket JSON-RPC. Project admitted and nominal live positions separately;
+  run the existing planner's timed trajectories against a host clock. Retain
+  per-command failure semantics, source line numbers, field-selective status,
+  reconnect state and stop/restart cancellation. Serve history routes on direct
+  navigation. This is a nominal development backend, not MCU or plant execution;
+  printing, homing, thermal services and complete Moonraker compatibility remain open.
+
 * Connect shaping and pressure compensation through an offline drained schedule
   and `compile-demo --compensated`. Share barrier partitioning and nominal time;
   retain separate spatial/extrusion admission and source attribution. Check

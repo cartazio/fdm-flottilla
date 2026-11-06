@@ -2,7 +2,7 @@
 -- Provisional persistent compiler with a finite-program adapter. Author: Carter Schonwald
 -- Emits a relative print timeline; it performs no runtime or device effects.
 module Fleetholm.Motion.Compile
-    ( SettingsSpec (..), Settings, SettingsProblem (..), settings, configuredMachine
+    ( SettingsSpec (..), Settings, SettingsProblem (..), settings, specification, configuredMachine
     , Compile, Session, begin, resume, release, run, position, emit, emitProgram, Compilation (..), Problem (..), Notice (..)
     , Trace, events, finalPosition, duration, Event (..), Scheduled
     , PrintOffset, offsetTime, startsAt, endsAt, startsFrom, endsAtPosition, direction, profile, extrusionAdmission, samplePosition
@@ -41,6 +41,10 @@ data SettingsSpec = SettingsSpec
     , machineModel :: !Machine.Machine, referenceKnowledge :: !Machine.Knowledge }
     deriving (Eq, Show)
 newtype Settings = Settings SettingsSpec deriving (Eq, Show)
+
+-- Read-only projection of the validated configuration for library clients.
+specification :: Settings -> SettingsSpec
+specification (Settings spec) = spec
 
 configuredMachine :: Settings -> Machine.Machine
 configuredMachine (Settings spec) = machineModel spec
