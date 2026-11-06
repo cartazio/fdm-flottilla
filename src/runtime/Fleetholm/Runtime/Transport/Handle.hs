@@ -5,10 +5,10 @@
 module Fleetholm.Runtime.Transport.Handle
     ( Transport, withHandles, now, submit, next, Event (..), SubmitProblem (..) ) where
 
-import Control.Concurrent (forkIOWithUnmask, killThread, rtsSupportsBoundThreads)
+import Control.Concurrent (forkIOWithUnmask, killThread, newEmptyMVar, putMVar, takeMVar, rtsSupportsBoundThreads)
 import Control.Concurrent.STM qualified as STM
-import Control.Exception (IOException, bracket, bracket_, try)
-import Control.Monad (unless, when)
+import Control.Exception (IOException, finally, mask, onException, try)
+import Control.Monad (unless)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Trans.Reader qualified as Reader
 import Data.ByteString qualified as B
@@ -18,9 +18,7 @@ import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Link qualified as Link
 import GHC.Clock (getMonotonicTimeNSec)
-import GHC.IO.SubSystem (isWindowsNativeIO)
 import System.IO
-import System.Info (os)
 
 data Event link = Input !B.ByteString | Submitted !(Link.WriteId link)
     | WriteFailed !(Link.WriteId link) !IOException | ReadFailed !IOException | Closed | Wake
@@ -33,27 +31,33 @@ newtype Transport link a = Transport (Reader.ReaderT (Port link) IO a)
     deriving newtype (Functor,Applicative,Monad,MonadIO)
 
 -- Takes exclusive ownership of both handles, configures binary unbuffered I/O,
--- and closes them on scope exit. Reader/writer threads are cancelled first.
+-- and closes them on scope exit. The supplied shutdown must unblock pending
+-- reads AND writes (e.g. socket shutdown or termination of an owned process).
+-- Shutdown runs before worker cancellation; killThread alone cannot interrupt
+-- every Handle backend's foreign I/O. It must be safe under exception masking.
 -- The caller must discard protocol state on scope exit: cancellation can leave
--- a submitted write's outcome uncertain. Requires a threaded executable and,
--- on Windows, WinIO with cancellable native handles (not legacy CRT FDs).
-withHandles :: Handle -> Handle -> (forall link. Transport link a) -> IO a
-withHandles input output action = bracket_ (pure ()) close $ do
-    unless rtsSupportsBoundThreads (ioError (userError "handle transport requires -threaded"))
-    when (os == "mingw32" && not isWindowsNativeIO)
-        (ioError (userError "handle transport requires --io-manager=winio on Windows"))
-    mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) handles
-    port <- Port <$> STM.newTBQueueIO 16 <*> STM.newEmptyTMVarIO <*> STM.newTVarIO False <*> STM.newTVarIO False
-    bracket (forkIOWithUnmask (\unmask -> unmask (reader port))) (stop "reader") $ \_ ->
-        bracket (forkIOWithUnmask (\unmask -> unmask (writer port))) (stop "writer") $ \_ ->
-            case action of Transport body -> Reader.runReaderT body port
+-- a submitted write's outcome uncertain. Requires a threaded executable.
+withHandles :: Handle -> Handle -> IO () -> (forall link. Transport link a) -> IO a
+withHandles input output shutdown action = mask $ \restore -> do
+    port <- (do
+        unless rtsSupportsBoundThreads (ioError (userError "handle transport requires -threaded"))
+        mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) handles
+        Port <$> STM.newTBQueueIO 16 <*> STM.newEmptyTMVarIO <*> STM.newTVarIO False <*> STM.newTVarIO False)
+        `onException` (shutdown `finally` close)
+    readThread <- spawn (reader port)
+        `onException` (shutdown `finally` close)
+    writeThread <- spawn (writer port)
+        `onException` (shutdown `finally` (stop readThread `finally` close))
+    let cleanup = shutdown `finally` (stop writeThread `finally` (stop readThread `finally` close))
+    (case action of Transport body -> restore (Reader.runReaderT body port)) `finally` cleanup
   where
     handles = nub [input,output]
-    stop label thread = hPutStrLn stderr ("transport stopping " ++ label) >> killThread thread >> hPutStrLn stderr ("transport stopped " ++ label)
-    close = do
-        hPutStrLn stderr "transport closing handles"
-        mapM_ (\handle -> do _ <- try @IOException (hClose handle); pure ()) handles
-        hPutStrLn stderr "transport closed handles"
+    spawn work = do
+        done <- newEmptyMVar
+        thread <- forkIOWithUnmask (\unmask -> unmask work `finally` putMVar done ())
+        pure (thread,done)
+    stop (thread,done) = killThread thread >> takeMVar done
+    close = mapM_ (\handle -> do _ <- try @IOException (hClose handle); pure ()) handles
     report port event = STM.atomically (STM.writeTBQueue (events port) event)
     terminal port event = STM.atomically $ do
         STM.writeTVar (closed port) True

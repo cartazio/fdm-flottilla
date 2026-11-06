@@ -43,6 +43,7 @@ run = do
         , ("Fleetholm.Runtime.Klipper.Connection",["failure"])
         , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
         , ("Fleetholm.Runtime.Klipper.UART",["failure"])
+        , ("Fleetholm.Runtime.Link",["serviceMode"])
         , ("Fleetholm.Backend.Klipper.Configuration.Image",["bindings","configurationIdentity","creation","restart","objectId","signal"])
         , ("Fleetholm.Backend.Klipper.StepperSignal",["edge","pulse","driverMode","requestedDuration","durationEncoding","reason"])
         , ("Fleetholm.Backend.Klipper.TMCUART",["busNumber","bitTicks"])

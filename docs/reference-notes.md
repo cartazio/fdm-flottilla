@@ -3384,6 +3384,71 @@ after expiry. These are protocol execution witnesses with a synthetic peer,
 not hardware timing measurements. The owner and its contracts remain
 provisional candidates for Carter's review.
 
+### Buffered submission and actual host I/O
+
+The physical backend cannot certify a planned UART interval merely because an
+OS write returned. In particular, [`hFlush`](https://hackage-content-origin.haskell.org/package/base-4.22.0.0/docs/System-IO.html#v:hFlush)
+flushes the Haskell handle buffer to the operating system; it is not a UART
+drain or an MCU acknowledgement. The provisional link now selects one service
+contract for its lifetime:
+
+| Session | Completion evidence | Delivery windows | RTT observation |
+|---|---|---|---|
+| `start` / `discover` | `Written`: the declared transmission interval was met | admitted against the supplied model | original frame's attested transmission completion |
+| `startBuffered` / `discoverBuffered` | `Submitted`: bytes accepted by an ordered buffered driver | rejected before issuing work | no wire-completion sample |
+
+Both retain unaccepted frames until the MCU acknowledges them. `Failed` retains
+the existing partial-write recovery semantics. The owner rejects a completion
+for the wrong contract without releasing the active output. Buffered submission
+may complete before nominal serialization ends; the nominal baud rate still
+informs retry and pacing policy, but supplies no physical delivery guarantee.
+The mode is retained in each opaque output so an I/O adapter can reject work
+whose contract it cannot satisfy before writing bytes.
+
+`Runtime.Transport.Handle.Transport link` is a newtype over a private reader
+environment in `IO`. `withHandles` supplies a fresh link brand, takes exclusive
+ownership of the input/output handles, and starts separate readers and writers.
+There is one pending write and a bounded event queue of sixteen entries; each
+input chunk is at most 4096 bytes. A write remains owned until its completion
+event is consumed. The consumer observes input, submission, write/read failure,
+EOF and deadline wakeups. Event timestamps are sampled when delivered to the
+serial protocol owner, avoiding an assumption that enqueue timestamps from two
+workers already form a monotone history. Converting the observed nanosecond
+counter to rational seconds preserves its value, not a claim of clock accuracy.
+
+Cancellation is a concrete backend obligation. The first prototype reached
+dictionary completion over in-process pipes but hung while cancelling its idle
+reader. This occurred with GHC 9.14.1's default `mio` and with verified `winio`;
+unmasking the worker did not fix it. That failed prototype is preserved in
+commit `4f8d914`. The current scope requires an explicit shutdown action that
+unblocks both reads and writes. It runs shutdown, cancels and joins both
+workers, then closes the handles, including on an exception from the caller.
+The supplied shutdown must work under exception masking. Generic `Handle`
+operations do not establish that contract; a concrete serial/socket/process
+backend must supply it. Protocol state must be discarded on scope exit because
+cancellation can leave a write's outcome uncertain.
+
+The executable witness uses an owned subprocess as the peer, with termination
+as its shutdown operation. Actual OS pipe I/O carries discovery and all
+compressed-dictionary chunks through `Connection`; the peer decodes requests
+and separately writes response-frame fragments. Additional cases exercise a
+deadline while the reader is blocked, EOF, write failure after the peer closes
+its input, refusal of further writes after failure, and exceptional scope exit.
+Link tests separately reject timed obligations on buffered sessions, reject
+contract-mismatched completion, and show that submission neither retires a
+command nor creates a wire-completion RTT sample. This connects real I/O to
+startup; serial-port opening, live configuration/driver orchestration and a
+physical motion transport contract remain work. All APIs are provisional.
+
+The subprocess witness passes on native Windows with GHC 9.14.1's default
+`mio` manager. A separate run with `--io-manager=winio` hung even after the
+subprocess peer was gone; the exact remaining blocked operation has not been
+isolated. The fixture now rejects that manager explicitly instead of hanging.
+This is an unresolved backend limitation, not evidence that all WinIO handles
+are unusable or that thread cancellation is generally sufficient under `mio`.
+The generic adapter still requires a concrete shutdown action whose unblock
+contract is verified by its embedding backend.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

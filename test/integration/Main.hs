@@ -19,6 +19,7 @@ import Fleetholm.Motion.Pulse qualified as Pulse
 import Fleetholm.Motion.Steps qualified as Steps
 import Numeric (showHex)
 import System.Exit (ExitCode (..))
+import System.Environment (getArgs)
 import System.IO qualified as IO
 import System.Process (readProcessWithExitCode)
 import Schedule qualified
@@ -46,6 +47,14 @@ right = either (fail . show) pure
 
 main :: IO ()
 main = do
+    args <- getArgs
+    case args of
+        ["--transport-peer",mode] -> HandleTransport.peerMain mode
+        ["--transport-check"] -> HandleTransport.run
+        _ -> integration
+
+integration :: IO ()
+integration = do
     IO.hSetBuffering IO.stdout IO.LineBuffering
     Configuration.run
     ConfigurationCLI.run

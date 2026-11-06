@@ -1,13 +1,15 @@
 -- Author: Carter Schonwald
-module HandleTransport (run) where
+{-# LANGUAGE RankNTypes #-}
+module HandleTransport (run, peerMain) where
 
 import Codec.Compression.Zlib qualified as Zlib
-import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, bracket, try)
-import Control.Monad (foldM, unless)
+import Control.Concurrent (threadDelay)
+import Control.Exception (IOException, try)
+import Control.Monad (foldM, forever, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
+import Data.Either (isLeft)
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.Identify qualified as Identify
 import Fleetholm.Backend.Klipper.Wire qualified as W
@@ -22,8 +24,10 @@ import Fleetholm.Runtime.Stream qualified as Stream
 import Fleetholm.Runtime.Transmission qualified as Transmission
 import Fleetholm.Runtime.Transport.Handle qualified as Port
 import System.IO
-import System.Process (createPipe)
+import System.Environment (getExecutablePath)
+import System.Process (CreateProcess (..), StdStream (..), proc, terminateProcess, waitForProcess, withCreateProcess)
 import System.Timeout (timeout)
+import GHC.IO.SubSystem (isWindowsNativeIO)
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -32,15 +36,10 @@ right = either (fail . show) pure
 
 run :: IO ()
 run = do
-    hPutStrLn stderr "handle transport: starting native pipe identification"
-    finished <- timeout 10000000 $ bracket createPipe closePair $ \(hostRead,peerWrite) ->
-        bracket createPipe closePair $ \(peerRead,hostWrite) -> do
-            mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) [peerRead,peerWrite]
+    finished <- timeout 10000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
-            ended <- newEmptyMVar
-            _ <- forkFinally (peer (BL.toStrict (Zlib.compress (BL.fromStrict raw))) peerRead peerWrite) (putMVar ended)
-            observed <- Port.withHandles hostRead hostWrite $ do
+            observed <- withPeer "identify" $ do
                 now <- Port.now
                 capacity <- liftIO (right (Reliable.limits 1 128))
                 seed <- liftIO (right (W.sequenceNumber 7))
@@ -52,16 +51,78 @@ run = do
                 refused <- Port.submit output
                 liftIO (check "handle transport refuses a scheduled-service output before writing" (refused == Left Port.RequiresScheduledService))
                 connection <- liftIO (right (Connection.discoverBuffered capacity seed rate timing now (C.after (seconds 5) now)))
-                dictionary <- drive connection
-                liftIO (hPutStrLn stderr "handle transport: identified; leaving I/O scope")
-                pure dictionary
+                drive connection
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
-            takeMVar ended >>= either (fail . show) pure
+            withPeer "idle" $ do
+                start <- Port.now
+                let deadline = C.after (seconds (1/100)) start
+                (at,event) <- Port.next (Just deadline)
+                liftIO (check "deadline wakes while the pipe reader is blocked"
+                    (at >= deadline && case event of Port.Wake -> True; _ -> False))
+            withPeer "closed" $ do
+                (_,event) <- Port.next Nothing
+                liftIO (check "EOF is an event, not a successful response" (case event of Port.Closed -> True; _ -> False))
+            withPeer "no-input" $ do
+                (_,ready) <- Port.next Nothing
+                liftIO (check "peer closed its input before the write attempt"
+                    (case ready of Port.Input bytes -> bytes == B.singleton 1; _ -> False))
+                (output,writing) <- bufferedOutput
+                Port.submit output >>= liftIO . right
+                (at,event) <- Port.next Nothing
+                case event of
+                    Port.WriteFailed token _ -> do
+                        let (result,failed) = Link.run writing (Link.complete at token Link.Failed)
+                        liftIO (right result)
+                        liftIO (check "failed OS write retains the unaccepted command for explicit recovery"
+                            (token == Link.identifier output && length (Link.pending failed) == 1 && Link.activeOutput failed == Nothing))
+                    other -> liftIO (fail ("expected write failure, got " ++ show other))
+                rejected <- Port.submit output
+                liftIO (check "failed handle transport refuses subsequent writes" (rejected == Left Port.TransportClosed))
+            exceptional <- try @IOException (withPeer "idle" (liftIO (ioError (userError "caller failure"))) :: IO ())
+            check "caller exceptions leave the I/O scope without hanging" (isLeft exceptional)
     check "pipe transport test completes within its wall-clock bound" (finished == Just ())
-    putStrLn "handle transport: real duplex pipes, unknown-sequence discovery, dictionary acquisition and timed-output rejection passed"
+    putStrLn "handle transport: subprocess pipes, discovery, dictionary acquisition, timed-output rejection, idle deadlines, EOF, write failure and exceptional shutdown passed"
 
-closePair :: (Handle,Handle) -> IO ()
-closePair (a,b) = mapM_ (\handle -> do _ <- try @IOException (hClose handle); pure ()) [a,b]
+data Device
+bufferedOutput :: Port.Transport link (Link.Output link,Link.Session link Device ())
+bufferedOutput = do
+    now <- Port.now
+    capacity <- liftIO (right (Reliable.limits 1 128))
+    sequence' <- liftIO (right (W.sequenceNumber 0))
+    rate <- liftIO (right (Transmission.bitRate 250000))
+    timing <- liftIO (right (RT.config RT.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000))))
+    let initial = Link.startBuffered capacity sequence' rate timing now
+        (offered,writing) = Link.run initial (Link.send now W.emptyPayload [] ())
+    output <- liftIO (right offered >>= \case Link.Emit value -> pure value; other -> fail (show other))
+    pure (output,writing)
+
+withPeer :: String -> (forall link. Port.Transport link a) -> IO a
+withPeer mode action = do
+    when isWindowsNativeIO (fail "subprocess transport fixture requires --io-manager=mio; WinIO shutdown remains unresolved")
+    executable <- getExecutablePath
+    withCreateProcess (proc executable ["--transport-peer",mode]) {std_in=CreatePipe,std_out=CreatePipe} $ \input output _ process ->
+        case (input,output) of
+            (Just hostWrite,Just hostRead) -> do
+                value <- Port.withHandles hostRead hostWrite (terminateProcess process) action
+                _ <- waitForProcess process
+                pure value
+            _ -> fail "subprocess pipes were not created"
+
+peerMain :: String -> IO ()
+peerMain mode = do
+    mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) [stdin,stdout]
+    case mode of
+        "identify" -> do
+            raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
+            peer (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout
+        "idle" -> forever (threadDelay 1000000)
+        "closed" -> hClose stdout >> forever (threadDelay 1000000)
+        "no-input" -> do
+            hClose stdin
+            B.hPut stdout (B.singleton 1)
+            hFlush stdout
+            forever (threadDelay 1000000)
+        _ -> fail "unknown transport peer mode"
 
 drive :: Connection.Session link device () -> Port.Transport link Dictionary.Dictionary
 drive state = do

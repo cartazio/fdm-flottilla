@@ -139,8 +139,16 @@ response per frame while preserving adjacent frames across fragmented reads.
 Link replay retains the original command; fresh UART retries,
 failed-exchange recovery and shared-bus arbitration remain work, along with full
 driver initialization, board aliases and other firmware object families.
-Physical opening and device configuration remain unfinished; the CLI still uses its
-synthetic device. These APIs remain provisional.
+`Runtime.Transport.Handle` now performs bounded asynchronous reads and writes on
+owned handles. A subprocess-pipe test drives sequence discovery and dictionary
+acquisition through actual OS I/O. Its buffered link variant reports submission
+separately from timed transmission and rejects delivery-window guarantees.
+Scope shutdown requires a backend operation that unblocks pending I/O; generic
+thread cancellation alone failed on the tested Windows handles. Serial-port
+opening/settings, physical timing contracts and the live machine-service loop
+remain unfinished; the CLI still uses its synthetic device. These APIs remain
+provisional. The Windows subprocess fixture currently requires GHC's default
+`mio` manager; its `winio` shutdown case remains unresolved.
 
 ## Code organization
 
