@@ -68,6 +68,7 @@ library motion
                      Fleetholm.Motion.Schedule
                      Fleetholm.Motion.ShapedPath
                      Fleetholm.Motion.Steps
+                     Fleetholm.Motion.StepProgress
                      Fleetholm.Motion.TimeLaw
                      Fleetholm.Motion.Trajectory
                      Fleetholm.Motion.Window
@@ -241,7 +242,7 @@ test-suite laws
     type: exitcode-stdio-1.0
     hs-source-dirs: test/unit
     main-is: Main.hs
-    other-modules: ReservationLaws ClockTrackingLaws ClockBoundsLaws ClockLaws CompileLaws CompositionLaws CompressionLaws DeliveryLaws DiagnosticLaws DispatchLaws EnvelopeLaws ExtrusionLaws HistoryLaws JunctionLaws LinkLaws MachineLaws MechanicsLaws MotionAuditLaws MotionLaws OpacityLaws OutboxLaws PathLaws PolynomialLaws PolynomialStepsLaws PressureAuditLaws PressureLaws PressurePathLaws PressurePolynomialLaws PulseLaws ReliableLaws ReplayLaws RetryLaws RoundTripLaws ShapedPathLaws ShaperLaws StepsLaws StreamLaws ThermalLaws TrajectoryLaws TransmissionLaws WindowLaws WireLaws
+    other-modules: ReservationLaws ClockTrackingLaws ClockBoundsLaws ClockLaws CompileLaws CompositionLaws CompressionLaws DeliveryLaws DiagnosticLaws DispatchLaws EnvelopeLaws ExtrusionLaws HistoryLaws JunctionLaws LinkLaws MachineLaws MechanicsLaws MotionAuditLaws MotionLaws OpacityLaws OutboxLaws PathLaws PolynomialLaws PolynomialStepsLaws PressureAuditLaws PressureLaws PressurePathLaws PressurePolynomialLaws PulseLaws ReliableLaws ReplayLaws RetryLaws RoundTripLaws ShapedPathLaws ShaperLaws StepsLaws StepProgressLaws StreamLaws ThermalLaws TrajectoryLaws TransmissionLaws WindowLaws WireLaws
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:motion,

@@ -9,6 +9,7 @@ import Fleetholm.Host.Klipper.Search qualified as Search
 import Fleetholm.Host.Klipper.Position qualified as Position
 import Fleetholm.Host.Klipper.Contact qualified as Contact
 import Fleetholm.Host.Klipper.Probe qualified as Probe
+import Fleetholm.Motion.StepProgress qualified as Progress
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics (Length)
 
@@ -70,4 +71,10 @@ wrongObservationDevice = coerce
 #elif PROBE == 16
 forgedObservation :: Probe.Observation SensorA DeviceA -> Probe.Observation SensorA DeviceA
 forgedObservation observation = observation { Probe.endstopReadback = undefined }
+#elif PROBE == 17
+wrongProgressDevice :: Progress.Progress MotorA DeviceA -> Progress.Progress MotorA DeviceB
+wrongProgressDevice = coerce
+#elif PROBE == 18
+wrongProgressMotor :: Progress.Progress MotorA DeviceA -> Progress.Progress MotorB DeviceA
+wrongProgressMotor = coerce
 #endif

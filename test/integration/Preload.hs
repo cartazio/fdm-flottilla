@@ -188,7 +188,7 @@ run = do
     let runs = [chunk | Host.Run chunk <- Host.events linearOutput]
     check "preload resource demand counts run allocations, not pulses"
         (sum (map (Compression.pulseCount . Compression.command) runs) == 20)
-    forM_ [0..16 :: Int] $ \variant -> do
+    forM_ [0..18 :: Int] $ \variant -> do
         (status,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024",
              "-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-isrc/host",

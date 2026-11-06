@@ -31,6 +31,7 @@ import ClockLaws qualified
 import ClockBoundsLaws qualified
 import ClockTrackingLaws qualified
 import StepsLaws qualified
+import StepProgressLaws qualified
 import PulseLaws qualified
 import CompressionLaws qualified
 import WireLaws qualified
@@ -55,6 +56,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    StepProgressLaws.run
     ReservationLaws.run
     ClockTrackingLaws.run
     OutboxLaws.run

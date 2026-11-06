@@ -291,6 +291,15 @@ accounting from the firmware-specific release bounds still needed for live refil
 notices to those reservations, including multiple allocations in one frame.
 Data acceptance alone cannot release slots.
 
+`Motion.StepProgress` computes the earliest command-stream prefix consistent
+with ordered step-index observations, including reversals and repeated indices.
+It works directly on compressed runs. In Klipper, proof that a run's first pulse
+occurred also proves its move record was freed when loaded; that backend argument
+is distinct from the generic progress analysis. The [derivation and limits](docs/resource-reservations.md#progress-without-a-release-deadline)
+explain the correspondence required. This analysis is exercised against the
+pipe peer's readbacks; mapping its run credit to allocation tickets and continuous
+refill remain unfinished.
+
 ## Code organization
 
 One Cabal package contains a common library and internal sublibraries:

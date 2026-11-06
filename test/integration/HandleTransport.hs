@@ -56,6 +56,7 @@ import Fleetholm.Motion.Compile qualified as Compile
 import Fleetholm.Motion.Machine qualified as Machine
 import Fleetholm.Vector (Vector3 (..))
 import Fleetholm.Motion.Steps qualified as Steps
+import Fleetholm.Motion.StepProgress qualified as StepProgress
 import Fleetholm.Motion.Compression qualified as Compression
 import Fleetholm.Motion.Pulse qualified as Pulse
 import Fleetholm.Host qualified as Host
@@ -364,6 +365,13 @@ searchMotion mode dictionary identified = do
                 reason = TriggerCodec.triggerReason report
                 cutoff = Tracking.pastTick tracked (Preload.endTick batch)
             reconciled <- liftIO (right (Position.reconcile expected counters))
+            let commands = [chunk | Host.Run chunk <- Host.events output]
+                progress = foldl' (flip StepProgress.append) (StepProgress.start initial) commands
+            progressed <- liftIO (right (StepProgress.observe (QueryOwner.reading reconciled) progress))
+            liftIO (check "the readback constrains command-prefix progress independently of its timer coordinates"
+                (StepProgress.minimumPulses progressed == toInteger count
+                    && StepProgress.enteredRuns progressed > 0
+                    && StepProgress.enteredRuns progressed <= toInteger (length commands)))
             liftIO (check "reconciliation retains the readback bracket and commanded step index"
                 (Steps.stepCount (QueryOwner.reading reconciled) == Steps.stepCount initial+toInteger count
                     && QueryOwner.issuedAt reconciled == QueryOwner.issuedAt sample
