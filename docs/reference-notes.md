@@ -2062,7 +2062,8 @@ refinement and root counting is also documented in the
 No SymPy dependency enters the Haskell library or these tests.
 
 `Fleetholm.Motion.Steps.polynomialPhase` accepts a positive duration and nonempty absolute
-position coefficients, each with length units. `advancePolynomial` checks that the
+position coefficients, each with the coordinate's units (length for pressure;
+the shared grid also supports angular coordinates). `advancePolynomial` checks that the
 initial coefficient equals the cursor position. It normalizes position to grid
 steps and time to `[0,1]`, then uses a Bernstein coefficient hull to bound the
 finite set of possible half-step planes. For each plane it isolates roots and
@@ -2070,7 +2071,7 @@ orders them algebraically. Root-side signs and the current cell implement the
 existing policy: interior tangent touches emit nothing; endpoint ties retain the
 cell; departure from a boundary can emit at the next phase's start. A constant
 boundary plateau creates no artificial roots or steps. This API handles finite
-polynomial degree generally; its intended current use is degree at most four.
+polynomial degree generally; the pressure compiler's current use is degree at most four.
 
 The resulting values use the existing opaque `Steps.Crossing` type. Their closed
 print-time enclosures satisfy the supplied physical time precision, and enter the

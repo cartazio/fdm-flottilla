@@ -514,6 +514,70 @@ the reference curve and root enclosures, not a physically exact motor pitch.
 The synthetic clock and arithmetic tolerance also make no hardware accuracy
 claim.
 
+## Admitting the polynomial that will actually be lowered
+
+`Motion.JointPath` connects whole-interval bounds to the step compiler. Its
+input is a nonempty sequence of coordinate polynomials with positive durations,
+position bounds, speed and acceleration magnitudes, and signed entry/exit
+velocities. Its opaque `Admitted` result retains those exact phases and the
+supplied constraints. The lowering function consumes this result, so checking
+one polynomial and silently stepping another is not an operation of this API.
+
+The units relation is an explicit GADT witness with two constructors:
+`Linear :: Units Length Speed Acceleration` and
+`Rotary :: Units PlaneAngle AngularSpeed AngularAcceleration`. This is a
+candidate for the small derivative vocabulary currently needed. It does not
+select a general units library, and the witness's `Rotary` constructor does not
+encode a mechanism or inverse-kinematics branch. It only ties a coordinate to
+the units of its first two time derivatives.
+
+For a phase of duration \(T>0\), let \(u=t/T\), with local
+\(t\in[0,T]\), and write its coordinate polynomial as \(p(u)\). Then
+
+\[
+v(u)=\frac{p'(u)}{T},\qquad a(u)=\frac{p''(u)}{T^2}.
+\]
+
+Each bound becomes a nonnegativity question on the closed unit interval:
+\(p-L\), \(H-p\), \(V-v\), \(V+v\), \(A-a\), and \(A+a\).
+The existing scalar polynomial engine first tries the Bernstein coefficient
+hull. When that hull does not establish nonnegativity, root isolation and sign
+analysis decide whether a negative region exists. A rejection supplies a
+rational point in that region and its typed value; it does not claim to locate
+the extremum or the first time of failure. Equality with a limit is accepted.
+The [polynomial admission notes](reference-notes.md#admission-of-pressure-transformed-motion)
+describe the sign-partition argument and its existing verification corpus.
+The unit conversions occur at the scalar polynomial boundary, with duration
+in seconds and matching canonical position, velocity, and acceleration units.
+
+Adjacent phases must agree in position and velocity. Entry and exit velocities
+must equal the caller's supplied values; rest is an explicit choice rather
+than a hidden rule. Position and velocity jumps have distinct diagnostics, and
+independent failures accumulate. Acceleration may have a finite jump at a join:
+the admitted object is a piecewise polynomial C1 path whose one-sided
+accelerations satisfy the bounds. No jerk bound is implied.
+
+The rotary firmware test now runs its cubic/dwell/return through this admission
+boundary before quantization. The cubic's maximum speed is 0.15 rad/s and its
+maximum acceleration magnitude is 0.3 rad/s²; both exact boundary values pass.
+A 0.14 rad/s speed cap rejects the interior peak in either direction despite
+zero endpoint velocities. Separate witnesses exercise:
+
+- \(p(u)=3.2u^2(1-u)^2\) rad: zero endpoint positions and velocities,
+  but an interior position of 0.2 rad exceeds a 0.19 rad cap.
+- \(p(u)=0.2(10u^3-15u^4+6u^5)\) rad over two seconds: zero endpoint
+  accelerations, but an interior acceleration magnitude exceeds 0.28 rad/s².
+- A line meeting a dwell: position agrees while velocity jumps.
+- Displaced lines with equal velocities: velocity agrees while position jumps.
+
+Linear and rotary accepted curves both feed step generation. GHC probes reject
+linear speed limits on a rotary admission and coercion of an admitted linear
+path into an angular one. These are checks of supplied polynomial models and
+their bounds. The API does not establish that six independently admitted
+curves follow a requested tool path, that their timelines agree, or that the
+physical actuators can realize them. Those require mechanism composition,
+shared timing, and the relevant actuator model.
+
 ## Measuring the derivative interpretation
 
 The `head-kinematics` Cabal benchmark compares the explicit closed formula,

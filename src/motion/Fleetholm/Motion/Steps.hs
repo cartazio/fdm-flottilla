@@ -6,7 +6,7 @@ module Fleetholm.Motion.Steps
     , Precision, precision, Phase, phase, Problem (..)
     , Cursor, start, index, position, time, commandedPosition
     , Crossing, direction, destination, boundary, earliest, latest
-    , advance, PolynomialPhase, polynomialPhase, advancePolynomial
+    , advance, PolynomialPhase, polynomialPhase, polynomialDuration, polynomialCoefficients, advancePolynomial
     ) where
 
 import Fleetholm.Clock qualified as C
@@ -161,6 +161,11 @@ data PolynomialPhase dimension = PolynomialPhase !TimeQ !(NonEmpty (Coordinate d
 polynomialPhase :: TimeQ -> NonEmpty (Coordinate dimension) -> Either Problem (PolynomialPhase dimension)
 polynomialPhase dt cs | dt > seconds 0 = Right (PolynomialPhase dt cs)
                       | otherwise = Left NonPositiveDuration
+
+polynomialDuration :: PolynomialPhase dimension -> TimeQ
+polynomialDuration (PolynomialPhase dt _) = dt
+polynomialCoefficients :: PolynomialPhase dimension -> NonEmpty (Coordinate dimension)
+polynomialCoefficients (PolynomialPhase _ cs) = cs
 
 -- Exact reference: enumerate possible grid planes using a Bernstein image
 -- bound, isolate their roots, and process them in algebraic order. This is a

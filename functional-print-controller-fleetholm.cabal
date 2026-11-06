@@ -50,6 +50,7 @@ library motion
                      Fleetholm.Motion.Extrusion
                      Fleetholm.Motion.InputShaper
                      Fleetholm.Motion.Junction
+                     Fleetholm.Motion.JointPath
                      Fleetholm.Motion.Machine
                      Fleetholm.Motion.Path
                      Fleetholm.Motion.Policy
