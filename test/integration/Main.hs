@@ -49,6 +49,7 @@ import TriggerAdmission qualified
 import Contact qualified
 import Admission qualified
 import Program qualified
+import Heating qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -69,6 +70,7 @@ integration = do
     IO.hSetBuffering IO.stdout IO.LineBuffering
     Admission.run
     Program.run
+    Heating.run
     Configuration.run
     ConfigurationCLI.run
     ShaperConfiguration.run

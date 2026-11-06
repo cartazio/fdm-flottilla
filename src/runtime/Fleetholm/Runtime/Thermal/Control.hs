@@ -6,7 +6,7 @@
 -- Klipper configuration scaling is built into these kernels.
 module Fleetholm.Runtime.Thermal.Control
     ( PIDSpec (..), PID, pid, PIDState, startPID, PIDMemory (..), pidMemory, updatePID
-    , Relay, relay, RelayState (..), updateRelay
+    , Relay, relay, relayBand, RelayState (..), updateRelay
     ) where
 
 import Fleetholm.Runtime.Thermal.Types
@@ -86,6 +86,9 @@ updatePID (PID kp ki kd limit horizon integralMax) target current (PIDState prev
 
 data Relay = Relay !PowerLimit !Double deriving (Eq, Show)
 data RelayState = Resting | Heating deriving (Eq, Show)
+
+relayBand :: Relay -> Double
+relayBand (Relay _ band) = band
 
 relay :: Span -> PowerLimit -> Double -> Validate Relay
 relay loc limit band

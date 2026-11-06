@@ -134,6 +134,7 @@ library runtime
                      Fleetholm.Runtime.RoundTrip
                      Fleetholm.Runtime.Stream
                      Fleetholm.Runtime.Thermal.Control
+                     Fleetholm.Runtime.Thermal.Heater
                      Fleetholm.Runtime.Thermal.Output
                      Fleetholm.Runtime.Thermal.Types
                      Fleetholm.Runtime.Transmission
@@ -177,6 +178,7 @@ library host
                      Fleetholm.Host.Simulation.Controller
                      Fleetholm.Host.Admission
                      Fleetholm.Host.Klipper.Program
+                     Fleetholm.Host.Klipper.Heaters
                      Fleetholm.Host.Klipper.Preload
                      Fleetholm.Host.Klipper.Trigger
                      Fleetholm.Host.Klipper.Search
@@ -185,6 +187,7 @@ library host
                      Fleetholm.Host.Klipper.Probe
                      Fleetholm.Host.Klipper.MoveReservations
                      Fleetholm.Host.Configuration.File Fleetholm.Host.Configuration.Shaper Fleetholm.Host.Configuration.Stepper
+                     Fleetholm.Host.Configuration.Heater
     other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob Fleetholm.Host.Configuration.Field
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
@@ -268,7 +271,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Admission Program Schedule Rotary Head Firmware FixtureClock Publication PublicationOwner BufferedMotion ReservationReceipt MoveStreaming Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery PositionQuery PositionReconciliation Shutdown Preload Endstop Trigger TriggerOwner TriggerComposition TriggerAdmission TriggerTimerChecks TriggerTimers Contact
+    other-modules: Admission Program Heating Schedule Rotary Head Firmware FixtureClock Publication PublicationOwner BufferedMotion ReservationReceipt MoveStreaming Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery PositionQuery PositionReconciliation Shutdown Preload Endstop Trigger TriggerOwner TriggerComposition TriggerAdmission TriggerTimerChecks TriggerTimers Contact
     ghc-options: -threaded -rtsopts
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,

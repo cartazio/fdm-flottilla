@@ -16,6 +16,7 @@ import Fleetholm.GCode.Number qualified as Number
 import Fleetholm.IR qualified as IR
 import Fleetholm.Motion.Machine (Axis (..))
 import Fleetholm.Runtime.Thermal.Types qualified as Thermal
+import Fleetholm.Runtime.Thermal.Heater (Target (..))
 
 -- This extension describes consumed domain operations, not Haskell control
 -- flow. Native IR moves can coexist with embedded prepared G-code and requests.
@@ -24,7 +25,6 @@ data Operation = GCode !G.PreparedBlock | Service !Request
 -- Selectors are unresolved until supplied with the configured machine and
 -- active tool. A selected heater is not evidence of its presence or readiness.
 data Heater = ActiveExtruder | Extruder !Natural | Bed | Named !Text deriving (Eq, Show)
-data Target = Off | Temperature !Thermal.Temperature deriving (Eq, Show)
 data Request
     = SetTarget !Heater !Target
     | SetAndWait !Heater !Thermal.Temperature
