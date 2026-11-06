@@ -2683,6 +2683,45 @@ retain the commanded endpoints. This distinguishes a changed continuous law
 from a necessarily changed quantized pulse sequence. Nominal CLI mode remains
 explicit and ignores compensation when emitting motion.
 
+### Firmware dictionary resolution
+
+`Backend.Klipper.Dictionary` accepts either uncompressed JSON (`parse`) or a
+complete zlib-compressed identify payload (`identify`). This follows the data
+boundary in the [pinned message parser](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/msgproto.py#L414).
+It does not yet fetch chunks, manage connection epochs or establish an MCU
+session. The original uncompressed bytes are retained, including enumerations
+and other metadata not interpreted by this slice.
+
+The command and response tables are required; output and constant tables may be
+absent. Message IDs must be signed 32-bit integers, and duplicate IDs across
+the message tables are rejected. The stepper codec is resolved using complete
+schemas from the [firmware command declarations](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c):
+`queue_step oid=%c interval=%u count=%hu add=%hi`,
+`set_next_step_dir oid=%c dir=%c`, and `reset_step_clock oid=%c clock=%u`.
+Matching only a command name would fail to establish compatibility with its
+typed fields. A JSON-number `CLOCK_FREQ` must be positive and becomes a typed
+device rate; string-valued constants are not coerced by this accessor. The rate
+is nominal firmware data, not a measured oscillator or a host/device clock fit.
+
+JSON decoding uses Aeson. Zlib's incremental interface returns decompression
+errors as data, including a checksum failure after output chunks have appeared.
+The reader waits for successful termination before publishing a dictionary.
+It also rejects trailing compressed bytes and duplicate message IDs, stronger
+validation than the pinned Python reader's permissive trailing-data/table behavior.
+These are explicit candidate boundary choices, not claimed equivalence on
+malformed input. No independent size limit is imposed by this whole-buffer reader;
+ownership and resource policy for identification belong to the pending session layer.
+
+The integration fixture is synthetic, with command IDs -32, 42 and 320 and a
+12 MHz nominal clock. Tests compare compressed and uncompressed decoding,
+every truncated prefix, a corrupted checksum, trailing input, duplicate IDs,
+invalid ID domains, incompatible schemas and invalid clock constants. Compiled
+motion is encoded with resolved IDs and decoded using independently specified
+expected IDs. The resulting 80 forward steps are compared with the 1 MHz
+baseline, allowing only the nearest-tick rounding difference after scaling.
+The CLI still uses its explicitly synthetic device profile. Identify exchange,
+enumeration resolution, firmware configuration and live transport remain open.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

@@ -1,0 +1,12 @@
+{
+  "version": "fleetholm-test-fixture",
+  "commands": {
+    "identify offset=%u count=%c": 1,
+    "queue_step oid=%c interval=%u count=%hu add=%hi": -32,
+    "set_next_step_dir oid=%c dir=%c": 42,
+    "reset_step_clock oid=%c clock=%u": 320
+  },
+  "responses": { "identify_response offset=%u data=%.*s": 0 },
+  "config": { "CLOCK_FREQ": 12000000, "MCU": "synthetic" },
+  "enumerations": { "pin": { "PA0": [0, 16] } }
+}

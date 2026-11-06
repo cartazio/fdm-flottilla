@@ -15,6 +15,7 @@ extra-source-files: examples/*.gcode examples/*.cfg tools/*.py tools/*.c pyproje
                     test/fixtures/configuration/parts/.hidden.cfg
                     test/fixtures/configuration/tree/*.cfg test/fixtures/configuration/tree/a/*.cfg
                     test/fixtures/configuration/tree/a/deep/*.cfg
+                    test/fixtures/protocol/*.json
 
 common defaults
     default-language: GHC2024
@@ -77,11 +78,16 @@ library motion
 library backend
     import: defaults
     hs-source-dirs: src/backend
-    exposed-modules: Fleetholm.Backend.Klipper.StepperCommand
+    exposed-modules: Fleetholm.Backend.Klipper.Dictionary
+                     Fleetholm.Backend.Klipper.StepperCommand
                      Fleetholm.Backend.Klipper.Wire
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:motion,
-                   bytestring >=0.12 && <0.13
+                   bytestring >=0.12 && <0.13,
+                   containers >=0.8 && <0.9,
+                   text >=2.1 && <2.2,
+                   aeson >=2.3 && <2.4,
+                   zlib >=0.7.1 && <0.8
 
 library runtime
     import: defaults
@@ -165,7 +171,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
@@ -177,7 +183,8 @@ test-suite integration
                    bytestring >=0.12 && <0.13,
                    process >=1.6 && <1.7,
                    filepath >=1.5 && <1.6,
-                   text >=2.1 && <2.2
+                   text >=2.1 && <2.2,
+                   zlib >=0.7.1 && <0.8
 
 test-suite gcode
     import: defaults

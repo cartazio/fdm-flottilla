@@ -75,6 +75,13 @@ It declares an initially idle device, 64 available move slots, an exact 1 MHz
 clock and a 250 kbit/s UART model. This exercises compilation, framing and replay
 together; it performs no device I/O and does not implement online queue refill.
 
+`Backend.Klipper.Dictionary` reads an uncompressed firmware JSON dictionary or
+the complete zlib-compressed identify result. It resolves stepper command IDs by
+their full schemas and exposes numeric `CLOCK_FREQ` as a typed nominal tick rate.
+An integration fixture uses different command IDs and a 12 MHz rate to encode
+and reconstruct compiled motion. The identify request/response exchange and
+live session setup remain unfinished; the CLI still uses its synthetic device.
+
 ## Code organization
 
 One Cabal package contains a common library and internal sublibraries:
@@ -84,7 +91,7 @@ One Cabal package contains a common library and internal sublibraries:
 | Common library | `src/core` | IR, diagnostics, units, clock domains, vector and polynomial primitives |
 | `frontend` | `src/frontend` | Klipper-dialect syntax and interpretation |
 | `motion` | `src/motion` | Planning, kinematics, shaping, pressure compensation, steps and compression |
-| `backend` | `src/backend` | Klipper command and wire codecs |
+| `backend` | `src/backend` | Klipper dictionary resolution, command and wire codecs |
 | `runtime` | `src/runtime` | History, delivery, transport ownership, retry and thermal control |
 | `host` | `src/host` | Library composition and an explicit offline simulation profile |
 | `reference` | `reference` | Alternative API and numerical experiments outside the execution path |
