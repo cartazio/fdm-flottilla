@@ -3,7 +3,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Connection
     ( Session, Control, run, start, dictionary, failure, inFlight, nextWake
-    , Failure (..), Problem (..), Notice (..), service, send, receive, complete
+    , StartProblem (..), Failure (..), Problem (..), Notice (..), service, send, receive, complete
     ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
@@ -25,7 +25,9 @@ import Fleetholm.Runtime.Transmission qualified as X
 
 data Traffic a = Bootstrap !E.Attempt | Application a deriving (Eq, Show)
 data Failure = Exchange !E.Problem | Malformed !Codec.Problem | BootstrapPayload !W.FrameProblem
+    | StartupExpired !(C.Instant C.Host)
     deriving (Eq, Show)
+data StartProblem = DeadlineNotAfterStart !(C.Instant C.Host) !(C.Instant C.Host) deriving (Eq, Show)
 data Problem link = Transport !(L.Problem link) | Identification !Failure | NotIdentified
     deriving (Eq, Show)
 data Notice link a = LinkNotice !(L.Notice link a) | Unparsed !ByteString
@@ -33,13 +35,19 @@ data Notice link a = LinkNotice !(L.Notice link a) | Unparsed !ByteString
 
 data Session link device a = Session
     { transport :: !(L.Session link device (Traffic a))
-    , exchange :: !E.Exchange, failure :: !(Maybe Failure)
+    , exchange :: !E.Exchange, failure :: !(Maybe Failure), startupDeadline :: !(C.Instant C.Host)
     } deriving (Eq, Show)
 
 -- The physical connection and initial peer sequence must already be established.
 -- Identification does not reset this link's sequence, replay or timing history.
-start :: R.Limits -> W.Sequence -> X.BitRate -> RT.Config -> C.Instant C.Host -> Session link device a
-start limits sequence0 rate timing now = Session (L.start limits sequence0 rate timing now) E.start Nothing
+-- The deadline is caller policy, not a duration inferred from link timing.
+-- Identification must finish strictly before it; successful discovery removes
+-- this deadline from subsequent application traffic.
+start :: R.Limits -> W.Sequence -> X.BitRate -> RT.Config -> C.Instant C.Host -> C.Instant C.Host
+    -> Either StartProblem (Session link device a)
+start limits sequence0 rate timing now deadline
+    | deadline <= now = Left (DeadlineNotAfterStart now deadline)
+    | otherwise = Right (Session (L.start limits sequence0 rate timing now) E.start Nothing deadline)
 
 newtype Control link device a result = Control (State.State (Session link device a) result)
     deriving newtype (Functor, Applicative, Monad)
@@ -53,12 +61,17 @@ inFlight = length . L.pending . transport
 
 nextWake :: Session link device a -> Maybe (C.Instant C.Host)
 nextWake state
-    | isJust (failure state) || isJust (L.stopped link) || isJust (L.activeOutput link) = Nothing
-    | otherwise = case catMaybes [linkWake,E.nextWake (exchange state)] of
+    | isJust (failure state) = Nothing
+    | otherwise = case catMaybes (startupWake : publicationWakes) of
         [] -> Nothing
         times -> Just (minimum times)
   where
     link = transport state
+    startupWake = if isJust (dictionary state) then Nothing else Just (startupDeadline state)
+    -- Expiry remains observable even if a driver callback never arrives. It
+    -- cannot start another write; transmission timers still wait for completion.
+    publicationWakes | isJust (L.stopped link) || isJust (L.activeOutput link) = []
+                     | otherwise = [linkWake,E.nextWake (exchange state)]
     linkWake = case L.nextWake link of
         Just (L.WriteWake time) -> Just time
         Just (L.RetryWake time _) -> Just time
@@ -69,11 +82,32 @@ withLink action = Control $ State.state $ \state ->
     let (value,next) = L.run (transport state) action
     in (value,state {transport=next})
 
-guarded :: Control link device a (Either (Problem link) result)
+guarded :: C.Instant C.Host -> Control link device a (Either (Problem link) result)
     -> Control link device a (Either (Problem link) result)
-guarded action = do
-    stopped <- Control (State.gets failure)
-    maybe action (pure . Left . Identification) stopped
+guarded now action = do
+    observed <- observeTime now
+    case observed of
+        Left problem -> pure (Left problem)
+        Right _ -> do
+            stopped <- Control (State.gets failure)
+            maybe action (pure . Left . Identification) stopped
+
+-- Keep one monotone time owner in Link. Expiry is checked before processing
+-- application data or emitting transport work, including at the exact boundary.
+-- The result identifies only a newly latched expiry, for one receive notice.
+observeTime :: C.Instant C.Host -> Control link device a (Either (Problem link) (Maybe Failure))
+observeTime now = do
+    advanced <- withLink (L.advance now)
+    case advanced of
+        Left problem -> pure (Left (Transport problem))
+        Right () -> do
+            state <- Control State.get
+            if not (isJust (failure state)) && not (isJust (dictionary state)) && now >= startupDeadline state
+                then do
+                    let problem = StartupExpired (startupDeadline state)
+                    stop problem
+                    pure (Right (Just problem))
+                else pure (Right Nothing)
 
 stop :: Failure -> Control link device a ()
 stop problem = Control (State.modify' (\state -> state {failure=Just problem}))
@@ -81,7 +115,7 @@ stop problem = Control (State.modify' (\state -> state {failure=Just problem}))
 -- Existing transport work has priority. A new chunk waits for outstanding
 -- bootstrap frames to retire; response progress alone is not link credit.
 service :: C.Instant C.Host -> Replay.Mode -> Control link device a (Either (Problem link) (L.Decision link))
-service now mode = guarded $ do
+service now mode = guarded now $ do
     existing <- withLink (L.service now mode)
     case existing of
         Right L.NoOutput -> do
@@ -110,7 +144,7 @@ service now mode = guarded $ do
 -- Identification readiness is not machine configuration or motion permission.
 send :: C.Instant C.Host -> W.Payload -> [D.Window device] -> a
     -> Control link device a (Either (Problem link) (L.Decision link))
-send now body bounds metadata = guarded $ do
+send now body bounds metadata = guarded now $ do
     ready <- Control (State.gets (isJust . dictionary))
     if ready then first Transport <$> withLink (L.send now body bounds (Application metadata))
         else pure (Left NotIdentified)
@@ -118,17 +152,27 @@ send now body bounds metadata = guarded $ do
 -- Completion remains available after identification failure: a driver may
 -- still owe a callback. Failed writes retain Link's normal recovery semantics.
 complete :: C.Instant C.Host -> L.WriteId link -> L.Completion -> Control link device a (Either (Problem link) ())
-complete now token outcome = first Transport <$> withLink (L.complete now token outcome)
+complete now token outcome = do
+    observed <- observeTime now
+    case observed of
+        Left problem -> pure (Left problem)
+        Right _ -> first Transport <$> withLink (L.complete now token outcome)
 
 -- Process the entire batch before callers can inspect a retry deadline. A
 -- malformed identify message latches failure and emits a notice, preserving
 -- prior observations and the link's already-applied acknowledgement effects.
 receive :: C.Instant C.Host -> ByteString -> Control link device a (Either (Problem link) [Notice link a])
 receive now bytes = do
-    received <- withLink (L.receive now bytes)
-    case received of
-        Left problem -> pure (Left (Transport problem))
-        Right notices -> Right . concat <$> traverse observe notices
+    observed <- observeTime now
+    case observed of
+        Left problem -> pure (Left problem)
+        Right expired -> do
+            received <- withLink (L.receive now bytes)
+            case received of
+                Left problem -> pure (Left (Transport problem))
+                Right notices -> do
+                    processed <- concat <$> traverse observe notices
+                    pure (Right (maybe [] (pure . IdentificationFailed) expired ++ processed))
   where
     observe notice = case notice of
         L.Accepted _ (Bootstrap token) -> do

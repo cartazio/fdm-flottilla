@@ -89,8 +89,9 @@ to five lost responses whose requests were acknowledged.
 ledger when moving to dictionary-encoded application traffic. Its newtyped
 control computation consumes whole input batches, gates application sends on
 identification, and preserves outstanding driver callbacks on identification
-failure. Physical opening, initial synchronization, connection-wide startup
-timeouts, and device configuration remain unfinished; the CLI still uses its
+failure. A caller-supplied startup deadline bounds identification even when the
+peer never acknowledges or a driver callback stalls. Physical opening, initial
+synchronization and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 
 ## Code organization

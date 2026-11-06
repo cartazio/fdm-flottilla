@@ -4,7 +4,7 @@
 module Fleetholm.Runtime.Link
     ( Session, start, Control, run, pending, estimate, stopped, activeOutput, nextWake, Wake (..)
     , Output, WriteId, identifier, bytes, begins, finishes, Decision (..), Completion (..)
-    , Problem (..), Notice (..), send, receive, retry, continue, service, complete
+    , Problem (..), Notice (..), advance, send, receive, retry, continue, service, complete
     ) where
 
 import Fleetholm.Clock qualified as C
@@ -108,6 +108,11 @@ at :: C.Instant C.Host -> (Session link device a -> (Either (Problem link) resul
 at now transition = Control $ State.state $ \state ->
     if now < observedTime state then (Left (ClockRegressed (observedTime state) now),state)
     else transition state {observedTime=now}
+
+-- Observe time without emitting or retiring transport work. Connection-level
+-- deadlines can then stop publication before a due link retry is serviced.
+advance :: C.Instant C.Host -> Control link device a (Either (Problem link) ())
+advance now = at now (\state -> (Right (),state))
 
 available :: Session link device a -> Maybe (Either (Problem link) (Decision link))
 available state | Just _ <- halted state = Just (Left OutputSuspended)

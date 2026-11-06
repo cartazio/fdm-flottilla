@@ -73,7 +73,7 @@ run = do
     initialSequence <- right (Wire.sequenceNumber 14)
     baud <- right (Transmission.bitRate 250000)
     timing <- right (RoundTrip.config RoundTrip.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
-    let session = Connection.start capacity initialSequence baud timing (host 0) :: Session
+    session <- right (Connection.start capacity initialSequence baud timing (host 0) (host 5)) :: IO Session
     forM_ [1,5] $ \dropped -> do
         (settled,requests) <- exchange compressed dropped 0 (host 0) session
         check "identify response stream hands off the exact dictionary" (Connection.dictionary settled == Just dictionary)
@@ -151,6 +151,21 @@ exchange compressed dropped count now session = case Connection.dictionary sessi
         responseBody <- right (Wire.payload responseBytes)
         let responseFrame = Wire.encodeFrame (Wire.frame sequence' responseBody)
             (headResult,partial) = Connection.run ready (Connection.receive at (B.take 2 responseFrame))
+        if terminal then do
+            let (beforeResult,before) = Connection.run ready (Connection.receive (host (4999/1000)) responseFrame)
+            beforeNotices <- right beforeResult
+            check "complete dictionary is admitted strictly before startup deadline"
+                (length [() | Connection.Identified _ <- beforeNotices] == 1
+                    && Connection.failure before == Nothing)
+            forM_ [5,6] $ \late -> do
+                let (lateResult,expired) = Connection.run ready (Connection.receive (host late) responseFrame)
+                lateNotices <- right lateResult
+                check "complete dictionary at or after deadline cannot revive startup"
+                    (Connection.dictionary expired == Nothing
+                        && Connection.failure expired == Just (Connection.StartupExpired (host 5))
+                        && Connection.IdentificationFailed (Connection.StartupExpired (host 5)) `elem` lateNotices
+                        && Connection.Unparsed responseBytes `elem` lateNotices)
+          else pure ()
         headNotices <- right headResult
         check "split response frame does not publish a partial response" (null headNotices)
         let (received,acknowledged) = Connection.run partial (Connection.receive at (B.drop 2 responseFrame))

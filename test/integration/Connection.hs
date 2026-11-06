@@ -34,12 +34,14 @@ run = do
     baud <- right (X.bitRate 250000)
     timing <- right (RT.config RT.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
     body <- right (W.payload "command")
-    let initial = K.start limits sequence0 baud timing (host 0) :: Session
-        (early,untouched) = K.run initial (K.send (host 0) body [] "early")
+    initial <- right (K.start limits sequence0 baud timing (host 0) (host 5)) :: IO Session
+    check "startup deadline must follow connection creation"
+        (K.start limits sequence0 baud timing (host 0) (host 0) == (Left (K.DeadlineNotAfterStart (host 0) (host 0)) :: Either K.StartProblem Session))
+    let (early,untouched) = K.run initial (K.send (host 0) body [] "early")
     check "application publication requires identification" (early == Left K.NotIdentified && untouched == initial)
     let (sent,writing) = K.run initial (K.service (host 0) Replay.Contiguous)
     output <- right sent >>= \case L.Emit o -> pure o; other -> fail (show other)
-    check "no timer wake competes with an outstanding write callback" (K.nextWake writing == Nothing)
+    check "only the startup deadline remains during an outstanding write" (K.nextWake writing == Just (host 5))
     let (busy,stillWriting) = K.run writing (K.service (host 0) Replay.Contiguous)
     check "outstanding driver callback prevents duplicate publication"
         (busy == Right L.AwaitCompletion && stillWriting == writing)
@@ -47,7 +49,7 @@ run = do
     let ack = W.encodeFrame (W.frame (W.nextSequence sequence0) ackBody)
         (received,ackedWriting) = K.run writing (K.receive (L.finishes output) ack)
     _ <- right received
-    check "ACK before write completion does not enable a timer wake" (K.nextWake ackedWriting == Nothing)
+    check "ACK before write completion does not enable a retry wake" (K.nextWake ackedWriting == Just (host 5))
     let (completed,acked) = K.run ackedWriting (K.complete (L.finishes output) (L.identifier output) L.Written)
     _ <- right completed
     check "write completion exposes application deadline" (K.nextWake acked == Just (C.after (seconds (1/100)) (L.finishes output)))
@@ -94,7 +96,46 @@ run = do
     exhausted <- exhaust 0 (host 0) initial
     check "response retry exhaustion is latched by the connection owner"
         (K.failure exhausted == Just (K.Exchange E.ResponseTimeout) && K.nextWake exhausted == Nothing)
-    putStrLn "connection: publication gate, delayed credit, write ownership, opaque input and failure/exhaustion passed"
+    silent <- silence 0 (host 0) initial
+    check "unacknowledged transport replay is bounded by startup deadline"
+        (K.failure silent == Just (K.StartupExpired (host 5)) && K.inFlight silent == 1 && K.nextWake silent == Nothing)
+    let (expired,expiredWriting) = K.run writing (K.service (host 5) Replay.Contiguous)
+    check "startup expiry does not wait for a stalled driver callback"
+        (expired == Left (K.Identification (K.StartupExpired (host 5))) && K.nextWake expiredWriting == Nothing)
+    let (lateCompletion,expiredSettled) = K.run expiredWriting (K.complete (host 6) (L.identifier output) L.Written)
+    check "late driver callback settles without resurrecting expired startup"
+        (lateCompletion == Right () && K.failure expiredSettled == Just (K.StartupExpired (host 5)))
+    let (regressed,afterRegression) = K.run expiredWriting (K.receive (host 4) ack)
+    check "deadline observation retains monotone host time"
+        (regressed == Left (K.Transport (L.ClockRegressed (host 5) (host 4))) && afterRegression == expiredWriting)
+    let (expiryInput,expiredInput) = K.run waiting (K.receive (host 5) progressFrame)
+    expiryNotices <- right expiryInput
+    check "late response input reports expiry and preserves its uninterpreted bytes"
+        (K.IdentificationFailed (K.StartupExpired (host 5)) `elem` expiryNotices
+            && K.Unparsed progressBytes `elem` expiryNotices && K.dictionary expiredInput == Nothing)
+    let (again,_) = K.run expiredInput (K.receive (host 6) progressFrame)
+    repeated <- right again
+    check "latched expiry is announced only once"
+        (null [() | K.IdentificationFailed _ <- repeated])
+    let (completionAtExpiry,completionExpired) = K.run writing (K.complete (host 5) (L.identifier output) L.Written)
+    check "completion itself observes startup expiry"
+        (completionAtExpiry == Right () && K.failure completionExpired == Just (K.StartupExpired (host 5)))
+    putStrLn "connection: publication gate, delayed credit, write ownership, opaque input, failure and startup deadlines passed"
+
+silence :: Int -> C.Instant C.Host -> Session -> IO Session
+silence attempts now state = do
+    check "silent peer fixture terminates" (attempts < 20)
+    let (result,next) = K.run state (K.service now Replay.Contiguous)
+    case result of
+        Left (K.Identification (K.StartupExpired deadline)) -> do
+            check "silent peer stops at the declared deadline" (now == deadline && deadline == host 5)
+            pure next
+        Right (L.Emit output) -> do
+            let (completed,waiting) = K.run next (K.complete (L.finishes output) (L.identifier output) L.Written)
+            _ <- right completed
+            wake <- maybe (fail "silent peer has neither retry nor startup deadline") pure (K.nextWake waiting)
+            silence (attempts+1) wake waiting
+        other -> fail ("unexpected silent-peer decision: " ++ show other)
 
 exhaust :: Int -> C.Instant C.Host -> Session -> IO Session
 exhaust attempt now state = do

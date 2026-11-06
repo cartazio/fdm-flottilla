@@ -2760,7 +2760,7 @@ collector. Its selected schedule follows the pinned response waiter: an initial
 attempt and five fresh retries, with waits of 10, 20, 40, 80 and 160 milliseconds
 after acknowledgements without useful responses. The sixth unanswered ACK
 permits immediate exhaustion. This is a per-chunk policy; the whole connection's
-startup deadline remains a separate, unfinished responsibility.
+startup deadline is separately owned by `Runtime.Klipper.Connection`.
 
 An offered request does not consume an attempt. The serial owner carries its
 opaque attempt identifier as link metadata and commits submission only when
@@ -2818,7 +2818,9 @@ the received notices so earlier notices from the same batch are not discarded.
 Acknowledgement and driver completion remain separate even when the peer ACKs
 before the driver callback arrives. `Link.activeOutput` exposes that outstanding
 write without duplicating its state in the connection owner. While a write is
-outstanding, `nextWake` suppresses timer wakeups; the callback must settle first.
+outstanding, `nextWake` suppresses transmission and response-retry wakeups;
+the callback must settle before further publication. The startup deadline
+remains observable independently of that callback.
 Identification failure prevents publication but still permits that callback.
 The wrapper does not own an application queue: as with `Link.send`, callers
 service existing work before attempting an application original.
@@ -2830,9 +2832,35 @@ the command frame, and verifies its application metadata after replay and ACK.
 Additional witnesses cover response progress before credit release, ACK before
 write completion, failure before write completion, unknown bootstrap bytes,
 the terminal response's trailing bytes, and six unanswered attempts. Physical
-opening, initial sequence synchronization, a whole-session startup deadline,
-firmware configuration and device I/O remain unfinished. The owner is an
+opening, initial sequence synchronization, firmware configuration and device I/O
+remain unfinished. The owner is an
 executable design candidate, not an approved API.
+
+The connection's `start` requires a host-clock deadline strictly later than its
+creation instant. This belongs to caller policy: the
+[pinned startup operation](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/serialhdl.py#L87)
+waits five seconds for dictionary acquisition, while the candidate library does
+not hard-code that duration. Its chosen boundary is explicit: identification
+must complete strictly before the deadline. Input observed at or after it cannot
+complete identification, even if it contains the terminal chunk. Successful
+identification removes that deadline from application operation.
+
+Each connection operation first observes monotone time through `Link.advance`,
+which emits no bytes and retires no transport work. Expiry is checked before
+servicing retransmission or interpreting application input. A newly observed
+expiry produces an `IdentificationFailed` notice on receive; subsequent receive
+batches preserve their unparsed bytes without repeating the notice. Publication
+returns the latched failure. A driver completion still reports its own result,
+and the connection's `failure` inspection exposes any expiry it observed. This
+keeps callback settlement distinct from successful startup. Already-issued
+output is not retracted, and no new output may be issued after expiry.
+
+The deadline is included in `nextWake` even while a write is outstanding, so a
+missing callback cannot suppress it. Tests exercise a wholly silent peer through
+actual link backoff until the exact deadline, an unreturned driver callback,
+late callback settlement, clock regression after expiry, and terminal dictionary
+delivery just before, at and after the boundary. Existing application-traffic
+tests run well after that startup deadline, checking its removal on success.
 
 ## Remaining review and work
 
