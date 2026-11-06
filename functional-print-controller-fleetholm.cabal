@@ -155,11 +155,12 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware
+    other-modules: Schedule Rotary Head Firmware Publication
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
                    functional-print-controller-fleetholm:host,
+                   functional-print-controller-fleetholm:runtime,
                    functional-print-controller-fleetholm:motion,
                    functional-print-controller-fleetholm:backend,
                    bytestring >=0.12 && <0.13,

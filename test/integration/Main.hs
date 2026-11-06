@@ -23,6 +23,7 @@ import System.Process (readProcessWithExitCode)
 import Schedule qualified
 import Rotary qualified
 import Head qualified
+import Publication qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -32,6 +33,7 @@ right = either (fail . show) pure
 
 main :: IO ()
 main = do
+    Publication.run
     Head.run
     Rotary.run
     Schedule.run

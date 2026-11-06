@@ -2168,11 +2168,51 @@ and measured production costs remain open. These admissions describe the emitted
 continuous trajectory; tick, pulse and physical execution contracts remain
 separate stages.
 
+## Compiler-to-link publication witness
+
+`test/integration/Publication.hs` connects the G-code compiler, per-channel
+lowering, command encoding, runtime link owner and a simulated accepting peer.
+The source makes a short X/Y move and returns to the origin. All four channels
+compile before the session is created; a finite round-robin interleaving
+preserves each channel's command order. One command occupies each frame.
+
+The fixture declares an established sequence-zero connection, initially idle
+steppers, 64 available move slots, an exact 1 MHz clock and a 250 kbit/s UART
+8N1 service model with no additional processing delay. It checks that all queued
+moves fit at once without crediting any storage release. Device processing must
+finish before tick 500,000, and every generated pulse lies after that deadline.
+Per-frame send windows subtract encoded frame service from the declared arrival
+window. These assumptions make a finite preload experiment; they do not supply
+an online replenishment policy or characterize a physical connection.
+
+The runtime permits two unacknowledged frames and 128 outstanding bytes. The
+32-command trace crosses the four-bit wire sequence wrap. A frame in a batch
+containing queued motion is dropped; its successor reaches the peer out of
+sequence. Timeout replay supplies the missing commands. Its acknowledgement
+is then lost, provoking a second replay of already accepted commands. The peer
+uses its own expected sequence to prevent duplicate command execution, and
+receives writes split inside their frame headers.
+
+Checks compare the entire accepted command sequence and host acceptance notices
+with the original publication order. Reconstructing each stepper's clock and
+direction from accepted commands must yield precisely the compiler's requested
+ticks: 32 X pulses, 16 Y pulses and none on Z/E. Every batch releases link credit
+and its retry obligation. The whole preload, including recovery, finishes before
+the declared deadline. Acknowledgement establishes peer frame acceptance here;
+the reconstructed future pulses are a command-model observation, not a physical
+execution acknowledgement.
+
+The next publication boundary must accommodate finite-buffer refill, timing
+uncertainty, source barriers and ownership of initialized steppers. This witness
+does not promote its preload policy into that general API. The existing runtime
+contracts and the shared host lowering remain provisional.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
 API, transaction granularity, numeric types and four-axis starting representation.
-Then expand the dialect and connect the interpreter to planning/runtime services.
+Then expand the dialect and extend the integrated planning/runtime paths beyond
+their current synthetic profiles and finite publication witnesses.
 The whole-host inventory remains the coverage reference for that larger effort.
 
 Licensing has not yet been selected (`license: NONE`), and no remote repository is

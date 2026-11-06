@@ -1,6 +1,6 @@
 -- Offline zero-epoch stepper interpreter for integration tests.
 -- Author: Carter Schonwald
-module Firmware (pulses) where
+module Firmware (pulses, execute) where
 
 import Control.Monad (unless)
 import Data.ByteString qualified as B
@@ -19,9 +19,7 @@ pulses :: Command.Tags device -> Command.ObjectId actuator device
     -> [Host.Instruction actuator device] -> IO [(S.Direction,C.Tick device)]
 pulses tags oid instructions = do
     commands <- traverse decode instructions
-    case commands of
-        Command.ResetClock epoch:rest | C.wireValue epoch == 0 -> go Nothing (C.tick 0) rest
-        _ -> fail "host did not initialize the joint clock"
+    execute commands
   where
     decode (Host.WaitUntil _) = fail "joint channel invented a source barrier"
     decode (Host.Device command) = do
@@ -29,6 +27,12 @@ pulses tags oid instructions = do
             (Command.decode tags oid (Command.encode Wire.NativeBits tags oid command))
         unless (decoded == command && B.null rest) (fail "host instruction failed firmware round trip")
         pure decoded
+
+execute :: [Command.Command actuator device] -> IO [(S.Direction,C.Tick device)]
+execute commands = case commands of
+    Command.ResetClock epoch:rest | C.wireValue epoch == 0 -> go Nothing (C.tick 0) rest
+    _ -> fail "host did not initialize the joint clock"
+  where
     go _ _ [] = pure []
     go _ anchor (Command.SetDirection direction:rest) = go (Just direction) anchor rest
     go (Just direction) anchor (Command.QueueSteps queue:rest) = do

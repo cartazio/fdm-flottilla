@@ -43,6 +43,14 @@ flush progress and restart timing belong to
 [motion queuing](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/motion_queuing.py#L122).
 The online scheduler and driver timing constraints remain unfinished.
 
+The integration suite also connects compiled multi-channel motion to the runtime
+link owner. A finite preload fixture interleaves 32 commands from four channels,
+uses two-frame link credit, loses a queued-motion frame and then a replay ACK,
+and checks the simulated peer's accepted commands and reconstructed pulses.
+It declares an initially idle device, 64 available move slots, an exact 1 MHz
+clock and a 250 kbit/s UART model. This exercises compilation, framing and replay
+together; it performs no device I/O and does not implement online queue refill.
+
 ## Code organization
 
 One Cabal package contains a common library and internal sublibraries:
