@@ -111,6 +111,16 @@ objects again. Requiring an unconfigured device and attaching on matching identi
 remain explicit alternatives. Compilation of the complete configuration image,
 board capability selection, pin ownership, identity construction and physical
 reset/recovery policy are still unfinished.
+`Backend.Klipper.Configuration.Image` now compiles stepper declarations into
+allocation, setup, finalization and restart commands, returning typed actuator
+bindings for later command generation. Its applicative builder accumulates field
+errors and pulse-rounding warnings, checks pin conflicts through firmware aliases,
+honors firmware pin reservations, and publishes no partial image on failure.
+`Host.Configuration.Stepper` elaborates Klipper pin qualifiers, inversion and
+nominal pulse seconds into those declarations. The startup test now begins with
+that configuration text and uses the compiled binding for application traffic.
+The image compiler currently supports stepper objects; driver capability
+selection, board aliases and the other firmware object families remain work.
 Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 

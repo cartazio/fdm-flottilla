@@ -11,11 +11,15 @@ import Data.Map.Strict qualified as Map
 import Data.Either (isLeft)
 import Data.Word (Word32)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
+import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as Clock
+import Fleetholm.Diagnostic (Report (..))
+import Fleetholm.Config.Klipper qualified as SourceConfig
+import Fleetholm.Host.Configuration.Stepper qualified as StepperFrontend
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
@@ -85,25 +89,22 @@ right = either (fail . show) pure
 type State connection device = (Connection.Session connection device (Either Configure.Attempt String),Peer,Clock.Instant Clock.Host)
 
 run :: Dictionary.Dictionary -> W.Sequence -> Clock.Instant Clock.Host
-    -> Connection.Session connection device (Either Configure.Attempt String) -> IO (State connection device)
+    -> Connection.Session connection device (Either Configure.Attempt String)
+    -> IO (State connection device,Image.Binding actuator device)
 run dictionary sequence' now session = do
     ConfigureChecks.run dictionary now session
     tags <- right (Config.resolve dictionary)
-    stepperTag <- right (Stepper.resolve dictionary)
-    rate <- right (Dictionary.clockRate dictionary)
-    step <- right (Stepper.pin dictionary "PA3")
-    direction <- right (Stepper.pin dictionary "PA7")
-    width <- right (Stepper.quantizePulse Stepper.RoundUpNominal rate (seconds (2/1000000)))
-    let setup = Stepper.Setup (Command.objectId 3) step direction Stepper.Rising width
-        control = Config.encodeCommand tags
-        token = Config.identity 0x12345678 -- Fixture token; no identity policy selected.
+    let token = Config.identity 0x12345678 -- Fixture token; no identity policy selected.
         peer0 = Peer sequence' Nothing Map.empty Nothing 0
-    commands <- traverse (right . W.payload)
-        [control (Config.AllocateOids 4),Stepper.encode stepperTag setup,control (Config.FinalizeConfig token)]
-    commandTags <- right (Dictionary.stepperTags dictionary)
-    reset <- right (W.payload (Command.encode W.NativeBits commandTags (Command.objectId 3)
-        (Command.ResetClock (Clock.wireTick 0))))
-    let plan = Configure.Plan token commands [reset] [reset] 4
+        Report _ source = SourceConfig.parse "startup-actuator.cfg"
+            "[actuator]\nstep_pin: PA3\ndir_pin: PA7\nstep_pulse_duration: 0.000002\n"
+    document <- right source
+    let Report _ elaborated = StepperFrontend.stepper "mcu" (seconds (2/1000000)) "actuator" document
+    spec <- right elaborated
+    let Report warnings compiled = Image.compile (SourceConfig.origin document) dictionary Stepper.RoundUpNominal token (Image.stepper spec)
+    image <- right compiled
+    check "exact nominal startup pulse needs no rounding warning" (null warnings)
+    let plan = Configure.fromImage 4 image
         deadline = Clock.after (seconds 5) now
     check "configuration deadline must follow start"
         (isLeft (Configure.begin plan Configure.RequireUnconfigured now now session))
@@ -115,16 +116,18 @@ run dictionary sequence' now session = do
     check "runtime owner verifies identity and reserves move capacity"
         (result == Configure.Established Configure.Created (Config.Status True token False 64) 60)
     check "configuration establishes exactly the requested object image"
-        (capacity peer == Just 4 && motors peer == Map.singleton 3 (Motor 3 7 0 24 (Just 0))
-            && executions peer == 8)
+        (capacity peer == Just 1 && motors peer == Map.singleton 0 (Motor 3 7 0 24 Nothing)
+            && executions peer == 7)
     released <- maybe (fail "successful owner retains connection") pure (Configure.release finished)
     -- A separate immutable branch exercises attachment without reallocation.
-    attaching <- right (Configure.begin plan Configure.AttachMatching at (Clock.after (seconds 5) at) released)
+    -- A distinct initialization value makes restart-before-initialize observable.
+    initialize <- right (W.payload (Image.encode (Image.bindings image) (Command.ResetClock (Clock.wireTick 42))))
+    attaching <- right (Configure.begin (plan {Configure.initialize=[initialize]}) Configure.AttachMatching at (Clock.after (seconds 5) at) released)
     (attached,existing,_) <- drive False at attaching peer 0 False
-    check "matching attachment executes restart and common initialization, not object creation"
+    check "matching attachment runs compiled restart before common initialization"
         (Configure.result attached == Just (Configure.Established Configure.Attached (Config.Status True token False 64) 60)
-            && executions existing == executions peer+4 && motors existing == motors peer)
-    pure (released,peer,at)
+            && executions existing == executions peer+4 && motors existing == Map.singleton 0 (Motor 3 7 0 24 (Just 42)))
+    pure ((released,peer,at),Image.bindings image)
 
 -- A previously queued status can carry the current frontier without accepting
 -- the new query. Sending a query alone does not make that status its response.

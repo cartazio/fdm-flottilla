@@ -2947,7 +2947,7 @@ the initialization phase or establish current motion state.
 
 The integration path now configures an initially unconfigured peer after
 dictionary discovery in all 96 unknown-sequence cases. It queries status,
-allocates four object slots, defines stepper object three, finalizes with an
+allocates one object slot, defines stepper object zero, finalizes with an
 explicit fixture token, and queries again. The peer's status follows its
 executed commands: initially unconfigured with zero capacity, then configured
 with the stored token and a fixture allocation of 64 move slots. Subsequent
@@ -3073,6 +3073,75 @@ read-only accessor functions; GHC rejection probes protect that boundary.
 All of these APIs remain provisional. The executor is an embeddable protocol
 owner, not yet the complete configuration compiler, machine readiness model or
 physical transport driver.
+
+### Compiling declarations into a configuration image
+
+`Backend.Klipper.Configuration.Image` supplies the first object-language compiler,
+currently for steppers. A declaration contains a located label, two located
+firmware pin names, a selected step-edge mode, direction polarity and a located
+nominal pulse duration. It contains no Cartesian/printer geometry. A declaration
+for a rotary actuator and one for a linear actuator use the same mechanism.
+
+The builder is an applicative Haskell computation, with representation
+`Context -> State Inventory (Validate a)`. The outer state assigns object slots
+in declaration order; the inner validation accumulates independent errors.
+`pure` allocates nothing, and application sequences both declaration computations
+before combining their validations. Its result can be a typed heterogeneous
+record, for example `(,) <$> stepper linearSpec <*> stepper rotarySpec`, with
+distinct actuator types retained in the two returned bindings. The consumed
+`Stepper` values and emitted firmware commands are the source and target data;
+there is no free-monad AST of the builder's Haskell implementation.
+
+Successful pin resolutions are collected independently of other field results.
+If one declaration has a valid step pin but an invalid direction pin, its step
+claim still participates in collision analysis. Claims are keyed by resolved
+firmware number, so different enumeration names cannot conceal a shared pad.
+Every claimant receives a located diagnostic. The initial policy requires
+exclusive step/direction pins; explicit pin-sharing arrangements and host board
+aliases remain separate work. Firmware `RESERVE_PINS_*` constants are also
+resolved into numeric identities and checked against claims. Reserved names
+absent from the exported pin namespace cannot be selected by these declarations
+and are omitted from that numeric map.
+
+Object IDs range from zero through 254: the firmware's allocation *count* is
+eight bits, so allocating 256 slots to use ID 255 is unavailable. Capacity
+errors are diagnosed before an image can be published. Complete validation
+precedes publication of allocation, object definitions, finalization and restart
+payloads. Independent errors do not suppress nominal pulse-rounding warnings.
+Identity is supplied by the caller; compilation does not silently choose a
+checksum algorithm or Python-compatible object ordering.
+
+Each returned `Binding actuator device` retains its object ID, resolved command
+schemas and direction polarity. Its encoder flips `SetDirection` for reversed
+bindings and preserves other command meanings. This follows the host-side
+[direction inversion](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/stepper.py#L50)
+boundary; `config_stepper` has no direction-inversion field. Bindings and images
+are opaque, with ordinary read-only accessors. GHC probes reject both external
+record updates and coercions between actuator/device identities.
+`Configure.fromImage` carries the image's device parameter into `Plan device`
+and the execution owner. The explicitly low-level plan constructor remains
+available for additional supplied commands; it is not a compiler-validation proof.
+
+`Host.Configuration.Stepper` keeps Klipper spelling at the frontend. It reads
+`[!] [mcu_name:] pin_name`, requires both pins on the selected MCU, and interprets
+`step_pulse_duration` in seconds with the pinned source's zero-to-one-millisecond
+range. Unqualified pins mean the chip named `mcu`. The caller supplies the
+driver-specific default pulse duration; the frontend does not invent a TMC or
+other driver profile. Both-edge capability selection remains upstream of the
+image compiler's explicitly selected wire mode. Resolving a firmware pin name
+alone does not establish output capability or physical timing.
+
+Integration now connects configuration text, this elaborator, image compilation,
+runtime execution, wire delivery and application traffic through the returned
+binding. The fresh image contains one stepper at object zero. Matching attachment
+executes its compiled zero-clock restart before a distinct fixture initialization
+clock, making ordering observable. Separate checks compile an `X/Y/Z/A/B/C`
+roster, verify heterogeneous bindings, polarity, alias conflicts, reservations,
+warning retention and object-count limits. The six labels exercise object
+compilation only; they do not claim completion of six-axis motion planning.
+Other firmware object families, board aliases, enable-pin sharing, driver
+configuration and hardware readiness remain unfinished. This builder is an
+executable design candidate awaiting Carter's approval.
 
 ## Remaining review and work
 

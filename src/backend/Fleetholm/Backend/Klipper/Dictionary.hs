@@ -2,7 +2,7 @@
 -- Firmware identity data and schema resolution, not connection ownership.
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.Dictionary
-    ( Dictionary, Problem (..), parse, identify, raw, commandId, responseId, enumerationValue, stepperTags, clockRate ) where
+    ( Dictionary, Problem (..), parse, identify, raw, commandId, responseId, enumerationValue, reservations, stepperTags, clockRate ) where
 
 import Codec.Compression.Zlib.Internal qualified as Zlib
 import Data.Aeson ((.:), (.:?), (.!=))
@@ -34,6 +34,7 @@ data Problem = InvalidJSON !String | InvalidSchema !String
     | MissingClockFrequency | InvalidClockFrequency
     | MissingEnumeration !Text | InvalidEnumeration !Text !String | UnknownEnumerationValue !Text !Text
     | AmbiguousEnumerationValue !Text !Text ![Word32]
+    | InvalidReservation !Text
     | InvalidCompression !String | TrailingCompressedData
     deriving (Eq, Show)
 
@@ -122,6 +123,16 @@ stepperTags dictionary = do
     first InvalidStepperTags (Command.tags queue direction reset)
   where
     require format = Command.tag <$> commandId format dictionary
+
+-- Firmware-reserved pin names and the service claiming them. Names remain
+-- symbolic here; the object compiler compares resolved physical identities.
+reservations :: Dictionary -> Either Problem [(Text,Text)]
+reservations (Dictionary _ _ _ constants _) = concat <$> traverse entry
+    [(name,value) | (name,value) <- Map.toList constants, "RESERVE_PINS_" `Text.isPrefixOf` name]
+  where
+    entry (name,JSON.String value) = Right
+        [(Text.drop (Text.length "RESERVE_PINS_") name,Text.strip pin) | pin <- Text.splitOn "," value, not (Text.null (Text.strip pin))]
+    entry (name,_) = Left (InvalidReservation name)
 
 -- Nominal firmware tick frequency is not a measured clock correspondence.
 -- The connection's clock estimator still supplies anchors and drift bounds.

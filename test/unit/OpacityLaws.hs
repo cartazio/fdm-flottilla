@@ -14,6 +14,13 @@ run = do
         (exit,_,errors) <- probe name field
         unless (exit /= ExitSuccess && "does not export record field" `isInfixOf` errors
                 && field `isInfixOf` errors) (fail ("record-update boundary: " ++ name ++ "." ++ field ++ "\n" ++ errors))
+    forM_ [0..5 :: Int] $ \variant -> do
+        (exit,_,errors) <- readProcessWithExitCode "cabal"
+            ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/motion","-isrc/backend","-isrc/runtime",
+             "-DPROBE=" ++ show variant,"test/compile-fail/ConfigurationIdentityProbe.hs"] ""
+        unless (if variant == 0 then exit == ExitSuccess
+            else exit /= ExitSuccess && "Couldn't match" `isInfixOf` errors)
+            (fail ("configuration identity role probe " ++ show variant ++ ": " ++ errors))
     putStrLn ("opacity: GHC rejects record updates through all " ++ show (sum (length . snd <$> protected))
         ++ " audited candidate accessors; public record positive control compiles")
   where
@@ -22,7 +29,8 @@ run = do
          "-DPROBE_MODULE=" ++ name,"-DPROBE_FIELD=" ++ field,"test/compile-fail/RecordUpdateProbe.hs"]) ""
       where
         -- The connection modules also need the Cabal store's aeson/zlib packages.
-        (executable,prefix) | "Fleetholm.Runtime.Klipper." `isPrefixOf` name = ("cabal",["exec","--offline","--","ghc"])
+        (executable,prefix) | "Fleetholm.Runtime.Klipper." `isPrefixOf` name
+                            || "Fleetholm.Backend.Klipper." `isPrefixOf` name = ("cabal",["exec","--offline","--","ghc"])
                             | otherwise = ("ghc",[])
     protected =
         [ ("Fleetholm.Motion.Pressure.Advance",["halfWidth"])
@@ -34,4 +42,5 @@ run = do
         , ("Fleetholm.Motion.Compile",["offsetTime","startsAt","endsAt","startsFrom","endsAtPosition","profile","events","finalPosition","duration"])
         , ("Fleetholm.Runtime.Klipper.Connection",["failure"])
         , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
+        , ("Fleetholm.Backend.Klipper.Configuration.Image",["bindings","configurationIdentity","creation","restart","objectId"])
         ]

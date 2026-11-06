@@ -8,6 +8,7 @@ import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as L
 import Data.Either (isLeft)
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
+import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.Identify qualified as Codec
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.Wire qualified as Wire
@@ -195,11 +196,11 @@ exchange compressed initialSequence dropped count now session = case Connection.
 application :: Dictionary.Dictionary -> Int -> Int -> Session -> IO ()
 application dictionary initialSequence requests session = do
     firstSequence <- right (Wire.sequenceNumber (fromIntegral ((initialSequence+requests) `mod` 16)))
-    (inspected,peer,now) <- ConfigurationStartup.run dictionary firstSequence (host 100) session
+    ((inspected,peer,now),binding) <- ConfigurationStartup.run dictionary firstSequence (host 100) session
     tags <- right (Dictionary.stepperTags dictionary)
     let command = Command.ResetClock (Clock.wireTick 12000000) :: Command.Command Motor Device
-        oid = Command.objectId 3
-    body <- right (Wire.payload (Command.encode Wire.NativeBits tags oid command))
+        oid = Image.objectId binding
+    body <- right (Wire.payload (Image.encode binding command))
     let (sent,writing) = Connection.run inspected (Connection.send now body [] (Right "configured-command"))
     output <- emitted sent
     (frame,suffix) <- right (Wire.decodeFrame (Link.bytes output))
@@ -218,7 +219,7 @@ application dictionary initialSequence requests session = do
     ready <- complete replaying replayed
     (reply,executed) <- right (ConfigurationStartup.receive frame peer)
     check "application command addresses the stepper established by configuration"
-        (ConfigurationStartup.stepClock 3 executed == Just 12000000)
+        (ConfigurationStartup.stepClock (fromIntegral (Command.objectIdValue oid)) executed == Just 12000000)
     let ack = Wire.encodeFrame reply
         (accepted,settled) = Connection.run ready (Connection.receive (Link.finishes replayed) ack)
     notices <- right accepted

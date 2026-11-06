@@ -1,8 +1,9 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE RoleAnnotations #-}
 -- Provisional execution owner for a compiled firmware configuration image.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Configure
-    ( Plan (..), Attachment (..), Disposition (..), Established (..), Attempt
+    ( Plan (..), fromImage, Attachment (..), Disposition (..), Established (..), Attempt
     , Session, Control, run, begin, StartProblem (..), Problem (..), Failure (..)
     , result, failure, release, nextWake, service, receive, complete
     ) where
@@ -16,6 +17,7 @@ import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (catMaybes, isJust)
 import Data.Word (Word16)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
+import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
@@ -28,10 +30,17 @@ import Fleetholm.Runtime.Replay qualified as Replay
 -- effects. The producer owns schemas, object numbering, resource admission and
 -- identity construction. Creation includes allocation and finalization. All
 -- lists contain mutations; only this owner introduces/reissues status queries.
-data Plan = Plan
+type role Plan nominal
+data Plan device = Plan
     { expectedIdentity :: !Config.Identity, create :: ![W.Payload]
     , restart :: ![W.Payload], initialize :: ![W.Payload], reservedMoves :: !Word16
     } deriving (Eq,Show)
+
+-- Preserve the compiler's device parameter at the execution boundary. Raw
+-- Plan construction remains available for other explicitly supplied commands.
+fromImage :: Word16 -> Image.Image device a -> Plan device
+fromImage reserved image = Plan (Image.configurationIdentity image)
+    (Image.creation image) (Image.restart image) [] reserved
 data Attachment = RequireUnconfigured | AttachMatching deriving (Eq,Show)
 data Disposition = Created | Attached deriving (Eq,Show)
 -- Established configuration is not homing, physical timing, or motion permission.
@@ -54,7 +63,7 @@ data Problem link = Transport !(Connection.Problem link) | Configuration !Failur
 
 data Session link device a = Session
     { connection :: !(Connection.Session link device (Either Attempt a))
-    , plan :: !Plan, attachment :: !Attachment, tags :: !(Config.Tags device), queryBody :: !W.Payload
+    , plan :: !(Plan device), attachment :: !Attachment, tags :: !(Config.Tags device), queryBody :: !W.Payload
     , phase :: !Phase, serial :: !Integer, deadline :: !(C.Instant C.Host), failed :: !(Maybe Failure)
     } deriving (Eq,Show)
 
@@ -64,7 +73,7 @@ data Session link device a = Session
 delays :: [Quantity Time Rational]
 delays = map (seconds . (/1000)) [10,20,40,80,160]
 
-begin :: Plan -> Attachment -> C.Instant C.Host -> C.Instant C.Host
+begin :: Plan device -> Attachment -> C.Instant C.Host -> C.Instant C.Host
     -> Connection.Session link device (Either Attempt a) -> Either (StartProblem link) (Session link device a)
 begin image policy now expires transport = do
     if expires <= now then Left InvalidDeadline else Right ()

@@ -80,6 +80,7 @@ library backend
     hs-source-dirs: src/backend
     exposed-modules: Fleetholm.Backend.Klipper.Dictionary
                      Fleetholm.Backend.Klipper.Configuration
+                     Fleetholm.Backend.Klipper.Configuration.Image
                      Fleetholm.Backend.Klipper.Identify
                      Fleetholm.Backend.Klipper.StepperCommand
                      Fleetholm.Backend.Klipper.StepperConfiguration
@@ -90,6 +91,7 @@ library backend
                    containers >=0.8 && <0.9,
                    text >=2.1 && <2.2,
                    aeson >=2.3 && <2.4,
+                   transformers >=0.6 && <0.7,
                    zlib >=0.7.1 && <0.8
 
 library runtime
@@ -149,7 +151,7 @@ library host
     import: defaults
     hs-source-dirs: src/host
     exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation Fleetholm.Host.Configuration
-                     Fleetholm.Host.Configuration.File Fleetholm.Host.Configuration.Shaper
+                     Fleetholm.Host.Configuration.File Fleetholm.Host.Configuration.Shaper Fleetholm.Host.Configuration.Stepper
     other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob Fleetholm.Host.Configuration.Field
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
@@ -178,7 +180,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration ConfigurationStartup ConfigureChecks
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration ConfigurationStartup ConfigureChecks ConfigurationImage
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
