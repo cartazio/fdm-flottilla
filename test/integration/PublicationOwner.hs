@@ -105,6 +105,19 @@ run now connection metadata = do
     _ <- right earlyAck
     check "acceptance does not release an outstanding write callback"
         (Publish.inFlight stillWriting == 0 && Publish.result stillWriting == Nothing)
+    shutdown <- right (W.payload (B.pack [19,7]))
+    let (shutdownInput,shutdownState) = Publish.run stillWriting (Publish.receive later
+            (W.encodeFrame (W.frame (W.nextSequence (W.frameSequence singleFrame)) shutdown)))
+    _ <- right shutdownInput
+    let (shutdownCallback,shutdownDone) = Publish.run shutdownState
+            (Publish.complete later (Link.identifier singleOutput) Link.Submitted)
+    _ <- right shutdownCallback
+    check "shutdown prevents final publication success after callback settlement"
+        (Publish.result shutdownDone == Nothing && Publish.nextWake shutdownDone == Nothing
+            && case Publish.release shutdownDone of Nothing -> True; _ -> False)
+    let (blockedByShutdown,_) = Publish.run shutdownDone (Publish.service later Replay.Contiguous)
+    check "publication service exposes the connection failure"
+        (case blockedByShutdown of Left (Publish.Transport (Connection.Unavailable (Connection.DeviceShutdown _))) -> True; _ -> False)
     let (lateCallback,settled) = Publish.run stillWriting
             (Publish.complete later (Link.identifier singleOutput) Link.Submitted)
     _ <- right lateCallback

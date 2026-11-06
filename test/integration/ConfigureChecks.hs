@@ -46,6 +46,21 @@ run dictionary now connection = do
         failedWith expected end failed
     owner <- begin Configure.AttachMatching
     (verifying,verifiedAt) <- answer tags (Just ready) now owner
+    (finalOutput,finalWriting) <- issue verifiedAt verifying
+    finalStatus <- right (W.payload (Config.encodeStatus tags ready))
+    shutdown <- right (W.payload (B.pack [19,7]))
+    let shutdownAt = Clock.after (seconds (1/1000)) (Link.finishes finalOutput)
+    finalAnswered <- deliver shutdownAt finalStatus finalOutput finalWriting
+    check "configuration status can finish while its local callback is outstanding"
+        (Configure.result finalAnswered /= Nothing)
+    finalStopped <- deliver shutdownAt shutdown finalOutput finalAnswered
+    finalDrained <- complete shutdownAt finalOutput finalStopped
+    check "shutdown revokes configuration success and still settles its callback"
+        (Configure.result finalDrained == Nothing && Configure.nextWake finalDrained == Nothing
+            && case Configure.release finalDrained of Nothing -> True; _ -> False)
+    let (blockedByShutdown,_) = Configure.run finalDrained (Configure.service shutdownAt Replay.Contiguous)
+    check "configuration service exposes the connection failure"
+        (case blockedByShutdown of Left (Configure.Transport (Connection.Unavailable (Connection.DeviceShutdown _))) -> True; _ -> False)
     forM_ [(now,owner),(verifiedAt,verifying)] $ \(queryAt,queryOwner) -> do
         (queryOutput,queryWriting) <- issue queryAt queryOwner
         queryDone <- complete (Link.finishes queryOutput) queryOutput queryWriting

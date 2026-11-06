@@ -85,6 +85,11 @@ run dictionary now connection metadata = do
     _ <- right callback
     check "late response and callback do not revive an expired sample"
         (Query.result drained == Nothing && case Query.release drained of Nothing -> True; _ -> False)
+    let (boundaryCallback,boundaryState) = Query.run answered
+            (Query.complete expires (Link.identifier output) Link.Submitted)
+    _ <- right boundaryCallback
+    check "the final callback at the deadline cannot retroactively complete a query"
+        (Query.failure boundaryState == Just (Query.Expired expires) && Query.result boundaryState == Nothing)
     let (failedWrite,failed) = Query.run answered (Query.complete at (Link.identifier output) Link.Failed)
     _ <- right failedWrite
     check "a failed write invalidates an already received clock answer" (Query.failure failed == Just Query.WriteFailed && Query.result failed == Nothing)

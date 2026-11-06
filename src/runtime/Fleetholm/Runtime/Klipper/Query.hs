@@ -64,14 +64,15 @@ failure :: Session link device a value -> Maybe Failure
 failure = failed
 result :: Session link device a value -> Maybe (Sample value)
 result state
-    | isJust (failure state) || Connection.inFlight (connection state) /= 0 || Connection.writePending (connection state) = Nothing
+    | isJust (failure state) || isJust (Connection.failure (connection state))
+        || Connection.inFlight (connection state) /= 0 || Connection.writePending (connection state) = Nothing
     | Answered sample <- phase state = Just sample
     | otherwise = Nothing
 release :: Session link device a value -> Maybe (Connection.Session link device a)
 release state = connection state <$ result state
 nextWake :: Session link device a value -> Maybe (C.Instant C.Host)
 nextWake state
-    | isJust (failure state) || isJust (result state) = Nothing
+    | isJust (failure state) || isJust (Connection.failure (connection state)) || isJust (result state) = Nothing
     | otherwise = Just (minimum (deadline state : catMaybes [Connection.nextWake (connection state)]))
 
 withConnection :: Connection.Control link device a result -> Control link device a value result
@@ -112,25 +113,30 @@ service now mode = do
 
 complete :: C.Instant C.Host -> Link.WriteId link -> Link.Completion -> Control link device a value (Either (Problem link) ())
 complete now token outcome = do
-    observed <- observeTime now
+    completed <- settle now (Connection.complete now token outcome)
+    case completed of Right () | outcome == Link.Failed -> stop WriteFailed; _ -> pure ()
+    pure completed
+
+-- Input and callbacks must drain even after connection failure. Validate time
+-- in the underlying operation, but assess expiry against the pre-event state:
+-- a callback/reply at the deadline must not turn an expired query into success.
+settle :: C.Instant C.Host -> Connection.Control link device a (Either (Connection.Problem link) result)
+    -> Control link device a value (Either (Problem link) result)
+settle now action = do
+    before <- Control State.get
+    observed <- withConnection action
     case observed of
-        Left problem -> pure (Left problem)
-        Right () -> do
-            completed <- withConnection (Connection.complete now token outcome)
-            case completed of Right () | outcome == Link.Failed -> stop WriteFailed; _ -> pure ()
-            pure (first Transport completed)
+        Right _ | not (isJust (result before)) && now >= deadline before -> stop (Expired (deadline before))
+        _ -> pure ()
+    pure (first Transport observed)
 
 receive :: C.Instant C.Host -> ByteString
     -> Control link device a value (Either (Problem link) [Connection.Notice link a])
 receive now bytes = do
-    observed <- observeTime now
-    case observed of
+    received <- settle now (Connection.receive now bytes)
+    case received of
         Left problem -> pure (Left problem)
-        Right () -> do
-            received <- withConnection (Connection.receive now bytes)
-            case received of
-                Left problem -> pure (Left (Transport problem))
-                Right notices -> traverse_ observe notices >> pure (Right notices)
+        Right notices -> traverse_ observe notices >> pure (Right notices)
   where
     observe notice = case notice of
         Connection.LinkNotice (Link.Accepted _ _) -> Control (State.modify' (\state ->

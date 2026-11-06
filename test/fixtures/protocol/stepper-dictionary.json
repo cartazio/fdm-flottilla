@@ -21,6 +21,8 @@
     "uptime high=%u clock=%u": 13,
     "clock clock=%u": 15,
     "stepper_position oid=%c pos=%i": 17,
+    "shutdown clock=%u static_string_id=%hu": 18,
+    "is_shutdown static_string_id=%hu": 19,
     "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5
   },
   "config": { "CLOCK_FREQ": 12000000, "MCU": "synthetic" },

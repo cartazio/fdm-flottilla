@@ -59,14 +59,15 @@ failure :: Session link device a -> Maybe Failure
 failure = failed
 result :: Session link device a -> Maybe ByteString
 result state
-    | isJust (failure state) || Connection.inFlight (connection state) /= 0 || Connection.writePending (connection state) = Nothing
+    | isJust (failure state) || isJust (Connection.failure (connection state))
+        || Connection.inFlight (connection state) /= 0 || Connection.writePending (connection state) = Nothing
     | Answered bytes <- phase state = Just bytes
     | otherwise = Nothing
 release :: Session link device a -> Maybe (Connection.Session link device a)
 release state = connection state <$ result state
 nextWake :: Session link device a -> Maybe (C.Instant C.Host)
 nextWake state
-    | isJust (failure state) || isJust (result state) = Nothing
+    | isJust (failure state) || isJust (Connection.failure (connection state)) || isJust (result state) = Nothing
     | otherwise = Just (minimum (deadline state : catMaybes [Connection.nextWake (connection state)]))
 
 withConnection :: Connection.Control link device a value -> Control link device a value
@@ -109,27 +110,31 @@ service now mode = do
 
 complete :: C.Instant C.Host -> Link.WriteId link -> Link.Completion -> Control link device a (Either (Problem link) ())
 complete now identifier outcome = do
-    observed <- observeTime now
+    completed <- settle now (Connection.complete now identifier outcome)
+    case completed of Right () | outcome == Link.Failed -> stop WriteFailed; _ -> pure ()
+    pure completed
+
+-- Drain connection events after failure; deadline eligibility is determined
+-- before the event can complete the exchange, after its time is validated.
+settle :: C.Instant C.Host -> Connection.Control link device a (Either (Connection.Problem link) value)
+    -> Control link device a (Either (Problem link) value)
+settle now action = do
+    before <- Control State.get
+    observed <- withConnection action
     case observed of
-        Left problem -> pure (Left problem)
-        Right () -> do
-            completed <- withConnection (Connection.complete now identifier outcome)
-            case completed of Right () | outcome == Link.Failed -> stop WriteFailed; _ -> pure ()
-            pure (first Transport completed)
+        Right _ | not (isJust (result before)) && now >= deadline before -> stop (Expired (deadline before))
+        _ -> pure ()
+    pure (first Transport observed)
 
 -- ACKs and UART completion are distinct. The connection emits acceptance before
 -- payloads from the same frame. Earlier unaccepted payloads cannot answer this
 -- request. All notices remain available to the embedding response dispatcher.
 receive :: C.Instant C.Host -> ByteString -> Control link device a (Either (Problem link) [Connection.Notice link a])
 receive now bytes = do
-    observed <- observeTime now
-    case observed of
+    received <- settle now (Connection.receive now bytes)
+    case received of
         Left problem -> pure (Left problem)
-        Right () -> do
-            received <- withConnection (Connection.receive now bytes)
-            case received of
-                Left problem -> pure (Left (Transport problem))
-                Right notices -> traverse_ observe notices >> pure (Right notices)
+        Right notices -> traverse_ observe notices >> pure (Right notices)
   where
     observe notice = case notice of
         Connection.LinkNotice (Link.Accepted _ _) -> Control (State.modify' (\state ->

@@ -92,11 +92,11 @@ run = do
         (badResult,failed) = K.run waiting (K.receive (L.finishes output) malformedFrame)
     badNotices <- right badResult
     check "malformed identification is reported and latched"
-        (K.IdentificationFailed (K.Malformed Codec.MissingLength) `elem` badNotices
+        (K.Failed (K.Malformed Codec.MissingLength) `elem` badNotices
             && K.failure failed == Just (K.Malformed Codec.MissingLength))
     let (stopped,_) = K.run failed (K.service (host 1) Replay.Contiguous)
     check "failed identification cannot publish further work"
-        (stopped == Left (K.Identification (K.Malformed Codec.MissingLength)) && K.nextWake failed == Nothing)
+        (stopped == Left (K.Unavailable (K.Malformed Codec.MissingLength)) && K.nextWake failed == Nothing)
     let (badWhileWriting,failedWriting) = K.run writing (K.receive (L.finishes output) malformedFrame)
     _ <- right badWhileWriting
     let (settledFailure,failedComplete) = K.run failedWriting
@@ -111,7 +111,7 @@ run = do
         (K.failure silent == Just (K.StartupExpired (host 5)) && K.inFlight silent == 1 && K.nextWake silent == Nothing)
     let (expired,expiredWriting) = K.run writing (K.service (host 5) Replay.Contiguous)
     check "startup expiry does not wait for a stalled driver callback"
-        (expired == Left (K.Identification (K.StartupExpired (host 5))) && K.nextWake expiredWriting == Nothing)
+        (expired == Left (K.Unavailable (K.StartupExpired (host 5))) && K.nextWake expiredWriting == Nothing)
     let (lateCompletion,expiredSettled) = K.run expiredWriting (K.complete (host 6) (L.identifier output) L.Written)
     check "late driver callback settles without resurrecting expired startup"
         (lateCompletion == Right () && K.failure expiredSettled == Just (K.StartupExpired (host 5)))
@@ -121,12 +121,12 @@ run = do
     let (expiryInput,expiredInput) = K.run waiting (K.receive (host 5) progressFrame)
     expiryNotices <- right expiryInput
     check "late response input reports expiry and preserves its uninterpreted bytes"
-        (K.IdentificationFailed (K.StartupExpired (host 5)) `elem` expiryNotices
+        (K.Failed (K.StartupExpired (host 5)) `elem` expiryNotices
             && K.Unparsed progressBytes `elem` expiryNotices && K.dictionary expiredInput == Nothing)
     let (again,_) = K.run expiredInput (K.receive (host 6) progressFrame)
     repeated <- right again
     check "latched expiry is announced only once"
-        (null [() | K.IdentificationFailed _ <- repeated])
+        (null [() | K.Failed _ <- repeated])
     let (completionAtExpiry,completionExpired) = K.run writing (K.complete (host 5) (L.identifier output) L.Written)
     check "completion itself observes startup expiry"
         (completionAtExpiry == Right () && K.failure completionExpired == Just (K.StartupExpired (host 5)))
@@ -137,7 +137,7 @@ silence attempts now state = do
     check "silent peer fixture terminates" (attempts < 20)
     let (result,next) = K.run state (K.service now Replay.Contiguous)
     case result of
-        Left (K.Identification (K.StartupExpired deadline)) -> do
+        Left (K.Unavailable (K.StartupExpired deadline)) -> do
             check "silent peer stops at the declared deadline" (now == deadline && deadline == host 5)
             pure next
         Right (L.Emit output) -> do
@@ -165,5 +165,5 @@ exhaust attempt now state = do
       else do
         let (result,failed) = K.run acked (K.service at Replay.Contiguous)
         check "six unanswered attempts terminate without another write"
-            (result == Left (K.Identification (K.Exchange E.ResponseTimeout)) && K.inFlight failed == 0)
+            (result == Left (K.Unavailable (K.Exchange E.ResponseTimeout)) && K.inFlight failed == 0)
         pure failed

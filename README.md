@@ -88,8 +88,15 @@ to five lost responses whose requests were acknowledged.
 `Runtime.Klipper.Connection` owns that composition and retains the same link
 ledger when moving to dictionary-encoded application traffic. Its newtyped
 control computation consumes whole input batches, gates application sends on
-identification, and preserves outstanding driver callbacks on identification
-failure. A caller-supplied startup deadline bounds identification even when the
+identification, and preserves outstanding driver callbacks on connection
+failure. Identification also resolves the complete `shutdown` and `is_shutdown`
+response schemas. Subsequent reports latch connection failure, prevent new sends
+and successful operation results, and remain visible as typed notices. The first
+failure cause is retained; outstanding callbacks and incoming acknowledgements
+can still settle. The diagnostic timer word is not an unwrapped clock observation.
+Tests cover reply/shutdown ordering within one read and a subprocess peer shutting
+down during a query. Recovery and reset remain separate, unimplemented contracts.
+A caller-supplied startup deadline bounds identification even when the
 peer never acknowledges or a driver callback stalls. Its `discover` entry point
 learns an unknown peer sequence using empty command frames, then proceeds through
 identification without replacing the decoder or write owner. Connected tests

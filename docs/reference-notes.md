@@ -2848,7 +2848,7 @@ identification removes that deadline from application operation.
 Each connection operation first observes monotone time through `Link.advance`,
 which emits no bytes and retires no transport work. Expiry is checked before
 servicing retransmission or interpreting application input. A newly observed
-expiry produces an `IdentificationFailed` notice on receive; subsequent receive
+expiry produces a `Failed` notice on receive; subsequent receive
 batches preserve their unparsed bytes without repeating the notice. Publication
 returns the latched failure. A driver completion still reports its own result,
 and the connection's `failure` inspection exposes any expiry it observed. This
@@ -3618,6 +3618,42 @@ queue refill, source barriers, homing/enable permission, execution completion
 and a physical serial backend remain separate work. This witness establishes
 library composition through real pipe I/O, not physical motion accuracy. The
 publisher and its interfaces remain provisional.
+
+## Connection-wide firmware shutdown
+
+The pinned firmware emits two different reports in
+[`sched.c`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/sched.c#L296):
+`shutdown clock=%u static_string_id=%hu` records the shutdown timer word and
+reason, while `is_shutdown static_string_id=%hu` reports an already-stopped
+firmware instance without a clock field. The backend codec preserves that
+distinction. Its timer word is diagnostic data, not an unwrapped instant or
+a clock-calibration sample. Reason identifiers remain identifiers.
+
+The provisional connection requires both complete schemas when identification
+finishes. Before that point, it cannot interpret arbitrary numeric response tags
+as shutdown reports. After acquisition, a valid report latches `DeviceShutdown`;
+a malformed report latches `MalformedFirmware`, without claiming a shutdown
+occurred. Missing schemas fail acquisition with `ShutdownSchema`. The first
+failure cause persists, and every later valid shutdown report remains visible
+through `ShutdownReported`. `Unavailable` and `Failed` replace the earlier
+identification-specific failure wrappers.
+
+The composition rule is that failure prohibits new publication and successful
+operation results, but does not erase transport obligations. Connection receive
+processing applies acknowledgements and consumes the entire batch before an
+enclosing owner can return a result. Query, UART, configuration and publication
+owners consult connection health when exposing success; input and write callbacks
+can still settle after failure. Their deadline checks use the pre-event completion
+state after validating event time, so a final callback exactly at the deadline
+cannot retroactively make an unfinished exchange timely.
+
+Integration witnesses exercise both query-reply/shutdown orders in one read,
+shutdown before callback completion in all four owners, retained first causes,
+raw field bounds and malformed reports, and a subprocess peer that shuts down
+instead of answering an uptime query. The I/O runner returns the firmware failure
+and forwards the report. These tests establish host protocol behavior; they do
+not implement recovery, clear-shutdown, reconnect, or physical machine stopping.
+The design remains subject to Carter's approval.
 
 ## Remaining review and work
 

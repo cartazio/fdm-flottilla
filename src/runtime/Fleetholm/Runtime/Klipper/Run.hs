@@ -36,7 +36,7 @@ identify :: Options -> (Connection.Notice link a -> Port.Transport link ())
     -> Port.Transport link (Outcome (Connection.Session link device a) (Connection.Problem link) Dictionary)
 identify = drive Owner
     { inspect = \state -> case Connection.failure state of
-        Just problem -> Left (Connection.Identification problem)
+        Just problem -> Left (Connection.Unavailable problem)
         Nothing -> Right $ if Connection.inFlight state == 0 && not (Connection.writePending state)
             then Connection.dictionary state else Nothing
     , wake = Connection.nextWake

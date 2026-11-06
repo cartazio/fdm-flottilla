@@ -49,6 +49,14 @@ run bus now connection metadata = do
     -- must settle before this owner releases the connection.
     answered <- receive (W.nextSequence (W.frameSequence frame)) reply old
     check "reply does not consume the physical-write callback" (UART.result answered == Nothing)
+    shutdown <- receive (W.nextSequence (W.frameSequence frame)) (B.pack [19,7]) answered
+    shutdownDone <- complete at output Link.Written shutdown
+    check "shutdown invalidates the UART answer while allowing its callback to settle"
+        (UART.result shutdownDone == Nothing && UART.nextWake shutdownDone == Nothing
+            && case UART.release shutdownDone of Nothing -> True; _ -> False)
+    let (blockedByShutdown,_) = UART.run shutdownDone (UART.service at Replay.Contiguous)
+    check "UART service exposes the connection failure"
+        (case blockedByShutdown of Left (UART.Transport (Connection.Unavailable (Connection.DeviceShutdown _))) -> True; _ -> False)
     finished <- complete at output Link.Written answered
     check "matching UART completion yields exactly its bytes" (UART.result finished == Just raw)
     released <- maybe (fail "successful UART exchange did not release") pure (UART.release finished)

@@ -182,7 +182,7 @@ exchange compressed initialSequence dropped count now session = case Connection.
                 check "complete dictionary at or after deadline cannot revive startup"
                     (Connection.dictionary expired == Nothing
                         && Connection.failure expired == Just (Connection.StartupExpired (host 5))
-                        && Connection.IdentificationFailed (Connection.StartupExpired (host 5)) `elem` lateNotices
+                        && Connection.Failed (Connection.StartupExpired (host 5)) `elem` lateNotices
                         && Connection.Unparsed responseBytes `elem` lateNotices)
           else pure ()
         headNotices <- right headResult

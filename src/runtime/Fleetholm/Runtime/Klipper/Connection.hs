@@ -1,5 +1,5 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
--- Established-link identification followed by application traffic.
+-- Identification, application traffic, and terminal firmware reports on one link.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Connection
     ( Session, Control, run, start, discover, startBuffered, discoverBuffered, dictionary, failure, inFlight, reservedBytes, writePending, nextWake, advance
@@ -12,7 +12,9 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
 import Data.Maybe (catMaybes, isJust)
 import Fleetholm.Backend.Klipper.Dictionary (Dictionary)
+import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.Identify qualified as Codec
+import Fleetholm.Backend.Klipper.Shutdown qualified as Shutdown
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Dispatch qualified as D
@@ -26,16 +28,19 @@ import Fleetholm.Runtime.Transmission qualified as X
 data Traffic a = Bootstrap !E.Attempt | Application a deriving (Eq, Show)
 data Failure = Exchange !E.Problem | Malformed !Codec.Problem | BootstrapPayload !W.FrameProblem
     | TrailingResponse !ByteString | StartupExpired !(C.Instant C.Host)
+    | ShutdownSchema !Dictionary.Problem | DeviceShutdown !Shutdown.Event
+    | MalformedFirmware !Shutdown.Problem
     deriving (Eq, Show)
 data StartProblem = DeadlineNotAfterStart !(C.Instant C.Host) !(C.Instant C.Host) deriving (Eq, Show)
-data Problem link = Transport !(L.Problem link) | Identification !Failure | NotIdentified
+data Problem link = Transport !(L.Problem link) | Unavailable !Failure | NotIdentified
     deriving (Eq, Show)
 data Notice link a = LinkNotice !(L.Notice link a) | Unparsed !ByteString
-    | Identified !Dictionary | IdentificationFailed !Failure deriving (Eq, Show)
+    | Identified !Dictionary | Failed !Failure | ShutdownReported !Shutdown.Event deriving (Eq, Show)
 
 data Session link device a = Session
     { transport :: !(L.Session link device (Traffic a))
     , exchange :: !E.Exchange, failed :: !(Maybe Failure), startupDeadline :: !(C.Instant C.Host)
+    , shutdownTags :: !(Maybe Shutdown.Tags)
     } deriving (Eq, Show)
 
 -- The physical connection and initial peer sequence must already be established.
@@ -47,7 +52,7 @@ start :: R.Limits -> W.Sequence -> X.BitRate -> RT.Config -> C.Instant C.Host ->
     -> Either StartProblem (Session link device a)
 start limits sequence0 rate timing now deadline
     | deadline <= now = Left (DeadlineNotAfterStart now deadline)
-    | otherwise = Right (Session (L.start limits sequence0 rate timing now) E.start Nothing deadline)
+    | otherwise = Right (Session (L.start limits sequence0 rate timing now) E.start Nothing deadline Nothing)
 
 -- Open transport, unknown peer sequence. The chosen seed labels empty probes;
 -- it is not a claimed initial sequence. Discovery and identification share the
@@ -123,7 +128,7 @@ guarded now action = do
         Left problem -> pure (Left problem)
         Right _ -> do
             stopped <- Control (State.gets failure)
-            maybe action (pure . Left . Identification) stopped
+            maybe action (pure . Left . Unavailable) stopped
 
 -- Keep one monotone time owner in Link. Expiry is checked before processing
 -- application data or emitting transport work, including at the exact boundary.
@@ -143,7 +148,7 @@ observeTime now = do
                 else pure (Right Nothing)
 
 stop :: Failure -> Control link device a ()
-stop problem = Control (State.modify' (\state -> state {failed=Just problem}))
+stop problem = Control (State.modify' (\state -> if isJust (failure state) then state else state {failed=Just problem}))
 
 -- Existing transport work has priority. A new chunk waits for outstanding
 -- bootstrap frames to retire; response progress alone is not link credit.
@@ -155,7 +160,7 @@ service now mode = guarded now $ do
             state <- Control State.get
             if not (L.sequenceKnown (transport state)) || inFlight state /= 0 then pure (Right L.NoOutput) else
                 case prepare (exchange state) of
-                    Left problem -> stop problem >> pure (Left (Identification problem))
+                    Left problem -> stop problem >> pure (Left (Unavailable problem))
                     Right Nothing -> pure (Right L.NoOutput)
                     Right (Just (token,body,next)) -> do
                         sent <- withLink (L.send now body [] (Bootstrap token))
@@ -182,7 +187,7 @@ send now body bounds metadata = guarded now $ do
     if ready then first Transport <$> withLink (L.send now body bounds (Application metadata))
         else pure (Left NotIdentified)
 
--- Completion remains available after identification failure: a driver may
+-- Completion remains available after connection failure: a driver may
 -- still owe a callback. Failed writes retain Link's normal recovery semantics.
 complete :: C.Instant C.Host -> L.WriteId link -> L.Completion -> Control link device a (Either (Problem link) ())
 complete now token outcome = do
@@ -191,9 +196,10 @@ complete now token outcome = do
         Left problem -> pure (Left problem)
         Right _ -> first Transport <$> withLink (L.complete now token outcome)
 
--- Process the entire batch before callers can inspect a retry deadline. A
--- malformed identify message latches failure and emits a notice, preserving
--- prior observations and the link's already-applied acknowledgement effects.
+-- Process the entire batch before returning control. Identification errors and
+-- terminal firmware reports latch failure without losing the link's already-
+-- applied acknowledgement effects. Before schema acquisition, non-bootstrap
+-- payloads remain opaque: their numeric tags alone do not identify a shutdown.
 receive :: C.Instant C.Host -> ByteString -> Control link device a (Either (Problem link) [Notice link a])
 receive now bytes = do
     observed <- observeTime now
@@ -205,7 +211,7 @@ receive now bytes = do
                 Left problem -> pure (Left (Transport problem))
                 Right notices -> do
                     processed <- concat <$> traverse observe notices
-                    pure (Right (maybe [] (pure . IdentificationFailed) expired ++ processed))
+                    pure (Right (maybe [] (pure . Failed) expired ++ processed))
   where
     observe notice = case notice of
         L.Accepted _ (Bootstrap token) -> do
@@ -223,17 +229,33 @@ receive now bytes = do
         | B.null bytes' = pure []
         | otherwise = do
             state <- Control State.get
-            if isJust (failure state) || isJust (dictionary state) then pure [Unparsed bytes'] else
-                case Codec.decodeResponse bytes' of
-                    Left (Codec.UnexpectedTag _) -> pure [Unparsed bytes']
-                    Left problem -> reject (Malformed problem)
-                    Right (response,rest)
-                        | not (B.null rest) -> reject (TrailingResponse rest)
-                        | otherwise -> case E.receive response (exchange state) of
-                            Left problem -> reject (Exchange problem)
-                            Right next -> do
-                                Control (State.modify' (\s -> s {exchange=next}))
-                                pure (maybe [] (pure . Identified) (E.result next))
+            case shutdownTags state of
+                Just tags -> case Shutdown.decodeResponse tags bytes' of
+                    Left problem -> reject (MalformedFirmware problem)
+                    Right Nothing -> pure [Unparsed bytes']
+                    Right (Just event) -> do
+                        notices <- reject (DeviceShutdown event)
+                        pure (ShutdownReported event : notices)
+                Nothing -> identify state bytes'
+    identify state bytes' =
+        if isJust (failure state) || isJust (dictionary state) then pure [Unparsed bytes'] else
+            case Codec.decodeResponse bytes' of
+                Left (Codec.UnexpectedTag _) -> pure [Unparsed bytes']
+                Left problem -> reject (Malformed problem)
+                Right (response,rest)
+                    | not (B.null rest) -> reject (TrailingResponse rest)
+                    | otherwise -> case E.receive response (exchange state) of
+                        Left problem -> reject (Exchange problem)
+                        Right next -> do
+                            Control (State.modify' (\s -> s {exchange=next}))
+                            case E.result next of
+                                Nothing -> pure []
+                                Just acquired -> case Shutdown.resolve acquired of
+                                    Left problem -> reject (ShutdownSchema problem)
+                                    Right tags -> do
+                                        Control (State.modify' (\s -> s {shutdownTags=Just tags}))
+                                        pure [Identified acquired]
     reject problem = do
+        previous <- Control (State.gets failure)
         stop problem
-        pure [IdentificationFailed problem]
+        pure (if isJust previous then [] else [Failed problem])

@@ -13,6 +13,7 @@ import Control.Monad.Trans.State.Strict qualified as State
 import ConfigurationStartup qualified as ConfigurationPeer
 import ClockQuery qualified
 import PositionQuery qualified
+import Shutdown qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
 import FixtureClock qualified
@@ -23,6 +24,7 @@ import Data.Either (isLeft)
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Query qualified as QueryCodec
+import Fleetholm.Backend.Klipper.Shutdown qualified as ShutdownCodec
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
@@ -86,6 +88,7 @@ run = do
                         -- write's nominal pacing cannot depend on test CPU speed.
                         liftIO (ClockQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PositionQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
+                        liftIO (Shutdown.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PublicationOwner.run (C.after (seconds 1) at) settled (Right ()))
                         (configured,binding) <- configureDriver dictionary settled
                         let position = QueryCodec.StepperPosition (Image.objectId binding)
@@ -104,6 +107,26 @@ run = do
                         pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
+            withPeer "shutdown-on-clock" $ do
+                connection <- pendingIdentification
+                at <- Port.now
+                let options = Run.Options (C.after (seconds 5) at) Replay.Contiguous
+                identified <- Run.identify options (const (pure ())) connection
+                settled <- case identified of
+                    Run.Completed _ state -> pure state
+                    Run.Stopped problem _ -> liftIO (fail (show problem))
+                now <- Port.now
+                owner <- liftIO (right (QueryOwner.begin QueryCodec.Uptime () now (Run.deadline options) settled))
+                reports <- liftIO (newIORef (0 :: Int))
+                let observe (Connection.ShutdownReported (ShutdownCodec.Shutdown 123 7)) = liftIO (modifyIORef' reports (+1))
+                    observe _ = pure ()
+                outcome <- Run.query options observe owner
+                liftIO (check "real I/O runner stops on firmware shutdown, not a query timeout" (case outcome of
+                    Run.Stopped (Run.Protocol (QueryOwner.Transport
+                        (Connection.Unavailable (Connection.DeviceShutdown (ShutdownCodec.Shutdown 123 7))))) _ -> True
+                    _ -> False))
+                count <- liftIO (readIORef reports)
+                liftIO (check "real I/O forwards the typed shutdown report" (count == 1))
             withPeer "idle" $ do
                 (output,_) <- bufferedOutput
                 Port.submit output >>= liftIO . right
@@ -324,9 +347,9 @@ peerMain :: String -> IO ()
 peerMain mode = do
     mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) [stdin,stdout]
     case mode of
-        "identify" -> do
+        _ | mode `elem` ["identify","shutdown-on-clock"] -> do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
-            peer (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout
+            peer (mode == "shutdown-on-clock") (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout
         "idle" -> forever (threadDelay 1000000)
         "closed" -> hClose stdout >> forever (threadDelay 1000000)
         "eof-on-request" -> B.hGetSome stdin 4096 >> hClose stdout >> forever (threadDelay 1000000)
@@ -337,8 +360,8 @@ peerMain mode = do
             forever (threadDelay 1000000)
         _ -> fail "unknown transport peer mode"
 
-peer :: B.ByteString -> Handle -> Handle -> IO ()
-peer compressed input output = do
+peer :: Bool -> B.ByteString -> Handle -> Handle -> IO ()
+peer shutdownOnClock compressed input output = do
     sequence' <- right (W.sequenceNumber 0)
     loop Stream.empty (sequence',ConfigurationPeer.initial sequence',UARTPeer.initialPeer,BufferedMotion.initial)
   where
@@ -367,6 +390,9 @@ peer compressed input output = do
                     (raw,changed) <- UARTPeer.interpret (Codec.bus 0) registers body
                     payload <- right (W.payload (UARTPeer.envelope (Codec.bus 0) raw))
                     pure (payload,(expected,configuration,changed,motion),True,False)
+                12 | shutdownOnClock -> do
+                    payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits) [18,123,7])))
+                    pure (payload,state,False,False)
                 12 -> BufferedMotion.verify motion >> clockReply True state body
                 14 -> clockReply False state body
                 16 -> do

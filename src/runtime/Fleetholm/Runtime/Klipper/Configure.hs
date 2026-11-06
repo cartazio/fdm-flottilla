@@ -95,7 +95,8 @@ failure :: Session link device a -> Maybe Failure
 failure = failed
 
 result :: Session link device a -> Maybe Established
-result state | isJust (failure state) || Connection.inFlight (connection state) /= 0 = Nothing
+result state | isJust (failure state) || isJust (Connection.failure (connection state))
+                || Connection.inFlight (connection state) /= 0 = Nothing
              | Finished value <- phase state = Just value
              | otherwise = Nothing
 
@@ -106,7 +107,7 @@ release state = connection state <$ result state
 
 nextWake :: Session link device a -> Maybe (C.Instant C.Host)
 nextWake state
-    | isJust (failure state) || isJust (result state) = Nothing
+    | isJust (failure state) || isJust (Connection.failure (connection state)) || isJust (result state) = Nothing
     | otherwise = Just (minimum (deadline state : catMaybes [Connection.nextWake transport,queryWake]))
   where
     transport = connection state
@@ -172,11 +173,20 @@ service now mode = do
         (queryBody state,Query purpose (AwaitAck (Attempt (serial state)) evidence) remaining))
 
 complete :: C.Instant C.Host -> Link.WriteId link -> Link.Completion -> Control link device a (Either (Problem link) ())
-complete now token outcome = do
-    observed <- observeTime now
+complete now token outcome = settle now (Connection.complete now token outcome)
+
+-- Drain connection events after failure without making a final response or
+-- callback at the deadline retroactively timely.
+settle :: C.Instant C.Host
+    -> Connection.Control link device (Either Attempt a) (Either (Connection.Problem link) value)
+    -> Control link device a (Either (Problem link) value)
+settle now action = do
+    before <- Control State.get
+    observed <- withConnection action
     case observed of
-        Left problem -> pure (Left problem)
-        Right () -> first Transport <$> withConnection (Connection.complete now token outcome)
+        Right _ | not (isJust (result before)) && now >= deadline before -> stop (Expired (deadline before))
+        _ -> pure ()
+    pure (first Transport observed)
 
 -- Preserve the complete connection notice stream for the embedding caller.
 -- A whole batch is consumed before another service decision: final-attempt ACK
@@ -184,14 +194,10 @@ complete now token outcome = do
 receive :: C.Instant C.Host -> ByteString
     -> Control link device a (Either (Problem link) [Connection.Notice link (Either Attempt a)])
 receive now bytes = do
-    observed <- observeTime now
-    case observed of
+    received <- settle now (Connection.receive now bytes)
+    case received of
         Left problem -> pure (Left problem)
-        Right () -> do
-            received <- withConnection (Connection.receive now bytes)
-            case received of
-                Left problem -> pure (Left (Transport problem))
-                Right notices -> traverse_ observe notices >> pure (Right notices)
+        Right notices -> traverse_ observe notices >> pure (Right notices)
   where
     observe notice = do
         state <- Control State.get

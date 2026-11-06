@@ -48,7 +48,7 @@ failure = failed
 -- Acceptance of the batch, not execution of its device commands.
 result :: Session link device a -> Maybe ()
 result state
-    | isJust (failure state) || not (null (Outbox.pending (queue state)))
+    | isJust (failure state) || isJust (Connection.failure (connection state)) || not (null (Outbox.pending (queue state)))
         || inFlight state /= 0 || Connection.writePending (connection state) = Nothing
     | otherwise = Just ()
 release :: Session link device a -> Maybe (Connection.Session link device a)
