@@ -35,8 +35,9 @@ import UARTExchange qualified
 data Motor = Motor Word32 Word32 Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 data Uart = Uart Word32 Word32 Word32 Word32 deriving (Eq,Show)
 data Endstop = Endstop Word32 Word32 deriving (Eq,Show)
--- This peer implements silent explicit triggers only, with no sampled switch
--- or timeout scheduler. The independent tags/dispatch rules mirror trsync.c.
+-- This peer implements explicit triggers with no sampled switch or timeout
+-- scheduler. The connected scenario cancels before the first report timer;
+-- it admits that timer's fields but does not execute periodic reports.
 data Trigger = Trigger Bool Word32 [Word32] deriving (Eq,Show)
 data Peer = Peer
     { expected :: W.Sequence, capacity :: Maybe Word32
@@ -117,7 +118,7 @@ execute fields peer = case fields of
         Right (B.concat (map (W.encodeWord32 W.NativeBits) [23,oid,0,0,1]),peer)
     [24,oid] | unused oid ->
         Right (B.empty,peer {triggers=Map.insert oid (Trigger False 0 []) (triggers peer)})
-    [25,oid,_,0,why] | Map.member oid (triggers peer), why <= 255 ->
+    [25,oid,_,_,why] | Map.member oid (triggers peer), why <= 255 ->
         Right (B.empty,peer {triggers=Map.insert oid (Trigger True 0 []) (triggers peer)})
     [28,motor,oid] | Map.member motor (motors peer)
         , Just (Trigger active why attached) <- Map.lookup oid (triggers peer)

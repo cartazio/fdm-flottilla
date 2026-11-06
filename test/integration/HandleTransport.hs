@@ -15,7 +15,7 @@ import ClockQuery qualified
 import PositionQuery qualified
 import Shutdown qualified
 import Endstop qualified
-import Trigger qualified
+import TriggerOwner qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
 import FixtureClock qualified
@@ -24,6 +24,7 @@ import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (isLeft)
 import Data.IORef (newIORef, modifyIORef', readIORef)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Word (Word16)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Query qualified as QueryCodec
@@ -50,6 +51,7 @@ import Fleetholm.Runtime.Driver.TMC2209 qualified as Driver
 import Fleetholm.Runtime.ClockObservation qualified as Observation
 import Fleetholm.Runtime.ClockTracking qualified as Tracking
 import Fleetholm.Runtime.Klipper.Run qualified as Run
+import Fleetholm.Runtime.Klipper.Trigger qualified as TriggerRuntime
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
@@ -95,6 +97,7 @@ run = do
                         liftIO (PositionQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (Shutdown.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (Endstop.run dictionary (C.after (seconds 1) at) settled (Right ()))
+                        liftIO (TriggerOwner.run (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PublicationOwner.run (C.after (seconds 1) at) settled (Right ()))
                         (configured,hardware) <- configureDriver dictionary settled
                         let binding = motorBinding hardware
@@ -116,8 +119,21 @@ run = do
                             (QueryOwner.receivedAt queued < horizon
                                 && QueryCodec.positionCount (QueryOwner.reading queued) == 0))
                         (verified,_) <- queryClock positionRead
-                        triggerTags <- liftIO (right (TriggerCodec.resolve dictionary))
-                        cancelled <- Trigger.cancel triggerTags (stopGroup hardware) (Image.objectId binding) (Right ()) verified
+                        samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
+                        triggerSchedule <- liftIO (right (TriggerRuntime.schedule (C.lowWord firstTick) 360000 1200000))
+                        cancelAt <- Port.now
+                        let stopPlan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware)
+                                (TriggerRuntime.motor (Image.objectId binding) :| []) samples triggerSchedule
+                            expires = C.after (seconds 5) cancelAt
+                        activation <- liftIO (right (TriggerRuntime.begin stopPlan (Right ()) cancelAt expires verified))
+                        let ((),stopping) = TriggerRuntime.run activation (TriggerRuntime.cancel TriggerCodec.hostRequest)
+                        stopOutcome <- Run.trigger (Run.Options expires Replay.Contiguous) (const (pure ())) stopping
+                        cancelled <- case stopOutcome of
+                            Run.Stopped problem _ -> liftIO (fail (show problem))
+                            Run.Completed report owner -> do
+                                liftIO (check "library trigger owner returns the explicit cancellation reason"
+                                    (TriggerCodec.triggerReason report == TriggerCodec.hostRequest))
+                                liftIO (maybe (fail "trigger cleanup did not release") pure (TriggerRuntime.release owner))
                         (stopped,_) <- sampleQuery position cancelled
                         liftIO (check "explicit group trigger cancels the pending motion before its scheduled start"
                             (QueryOwner.receivedAt stopped < horizon && QueryCodec.positionCount (QueryOwner.reading stopped) == 0))
@@ -446,6 +462,17 @@ peer shutdownOnClock compressed input output = do
                         BufferedMotion.halt at moving) motion attached
                     payload <- right (W.payload raw)
                     pure (payload,(expected,changed,registers,stopped),False,False)
+                25 -> do
+                    fields <- integers body
+                    case fields of
+                        [25,_,clock,period,_] | period /= 0 -> do
+                            now <- FixtureClock.sample
+                            check "fixture's reporting timer starts after setup"
+                                (C.nearestRepresentative now (C.wireTick clock) > now)
+                        _ -> pure ()
+                    (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
+                    payload <- right (W.payload raw)
+                    pure (payload,(expected,changed,registers,motion),False,False)
                 _ | tag `elem` [-32,42,320] -> do
                     check "motion requires the configured stepper" (ConfigurationPeer.configuredStepper 1 configuration)
                     (changed,dropReply) <- BufferedMotion.accept body motion

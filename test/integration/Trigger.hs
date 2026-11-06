@@ -1,12 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Author: Carter Schonwald
-module Trigger (run, cancel) where
+module Trigger (run) where
 
 import Control.Monad (forM_,unless)
-import Control.Monad.IO.Class (liftIO)
 import Data.ByteString qualified as B
 import Data.Either (isLeft)
-import Data.IORef (newIORef,modifyIORef',readIORef)
 import Data.Word (Word32)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
@@ -18,13 +16,6 @@ import Fleetholm.Backend.Klipper.Trigger qualified as T
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Diagnostic
-import Fleetholm.Mechanics (seconds)
-import Fleetholm.Runtime.Klipper.Connection qualified as Connection
-import Fleetholm.Runtime.Klipper.Publish qualified as Publish
-import Fleetholm.Runtime.Klipper.Run qualified as Run
-import Fleetholm.Runtime.Outbox qualified as Outbox
-import Fleetholm.Runtime.Replay qualified as Replay
-import Fleetholm.Runtime.Transport.Handle qualified as Port
 
 check :: String -> Bool -> IO ()
 check label ok = unless ok (fail label)
@@ -80,31 +71,3 @@ run = do
             && isLeft (T.decodeReport tags group (wire [29,0,0,1]))
             && isLeft (T.decodeReport tags group (wire [29,0,0,1,0,0]))
             && T.decodeReport tags group (wire [23,0,0,0,1]) == Left (T.UnexpectedResponse 23))
-
--- A controlled, single fresh cycle: no periodic reports or earlier trigger
--- requests can exist. This fixture is not a general trigger lifecycle owner.
-cancel :: T.Tags device -> T.Group event device -> S.ObjectId motor device
-    -> a -> Connection.Session link device a -> Port.Transport link (Connection.Session link device a)
-cancel tags group motor metadata connection = do
-    bodies <- liftIO (right (traverse W.payload
-        [T.encode tags group (T.Start (C.wireTick 0) 0 T.commsTimeout)
-        ,T.encodeStop tags group motor
-        ,T.encode tags group (T.Fire T.hostRequest)
-        ,T.encode tags group (T.Fire T.endstopHit)]))
-    reports <- liftIO (newIORef [])
-    let observe (Connection.Unparsed bytes) = case T.decodeReport tags group bytes of
-            Right value -> liftIO (modifyIORef' reports (value:))
-            Left problem -> liftIO (fail (show problem))
-        observe _ = pure ()
-        queue = foldl' (\outbox body -> Outbox.enqueue body [] metadata outbox) Outbox.empty bodies
-    now <- Port.now
-    owner <- liftIO (right (Publish.begin Publish.Processed now queue connection))
-    outcome <- Run.publish (Run.Options (C.after (seconds 5) now) Replay.Contiguous) observe owner
-    case outcome of
-        Run.Stopped problem _ -> liftIO (fail (show problem))
-        Run.Completed () finished -> do
-            observed <- liftIO (readIORef reports)
-            liftIO (check "explicit trigger stops once and preserves its first reason across another request"
-                (length observed == 2 && all (\value -> not (T.canTrigger value)
-                    && T.triggerReason value == T.hostRequest && C.wireValue (T.reportedClock value) == 0) observed))
-            liftIO (maybe (fail "processed trigger commands did not release the connection") pure (Publish.release finished))

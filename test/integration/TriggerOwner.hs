@@ -1,0 +1,175 @@
+{-# LANGUAGE OverloadedStrings #-}
+-- Author: Carter Schonwald
+module TriggerOwner (run) where
+
+import Control.Monad (unless)
+import Data.ByteString qualified as B
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Word (Word32)
+import Fleetholm.Backend.Klipper.Endstop qualified as E
+import Fleetholm.Backend.Klipper.StepperCommand qualified as S
+import Fleetholm.Backend.Klipper.Trigger qualified as T
+import Fleetholm.Backend.Klipper.Wire qualified as W
+import Fleetholm.Clock qualified as C
+import Fleetholm.Mechanics (seconds)
+import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.Klipper.Publish qualified as Publish
+import Fleetholm.Runtime.Klipper.Trigger qualified as Owner
+import Fleetholm.Runtime.Link qualified as Link
+import Fleetholm.Runtime.Outbox qualified as Outbox
+import Fleetholm.Runtime.Replay qualified as Replay
+
+check :: String -> Bool -> IO ()
+check label ok = unless ok (fail label)
+right :: Show e => Either e a -> IO a
+right = either (fail . show) pure
+wire :: [Word32] -> B.ByteString
+wire = B.concat . map (W.encodeWord32 W.NativeBits)
+
+run :: C.Instant C.Host -> Connection.Session link device a -> a -> IO ()
+run now connection metadata = do
+    samples <- right (E.sampling 180 4 12000 False)
+    timing <- right (Owner.schedule (C.wireTick 1200000) 360000 1200000)
+    let plan = Owner.Plan (T.group 2) (E.input 1) (Owner.motor (S.objectId 0) :| []) samples timing
+        begin = Owner.begin plan metadata now (C.after (seconds 60) now) connection
+    initial <- right begin
+    -- Requesting cancellation before anything is sent must still attach the
+    -- motor before firing, and must not leave a switch timer newly armed.
+    let ((),cancelled) = Owner.run initial (Owner.cancel T.hostRequest)
+    (at1,s1) <- exchange [25,2,1200000,360000,4] [] (now,cancelled)
+    (at2,s2) <- exchange [28,0,2] [] (at1,s1)
+    (at3,s3) <- exchange [21,1,0,0,0,0,0,0,0] [] (at2,s2)
+    (_,done) <- exchange [27,2,2] [[29,2,0,2,0]] (at3,s3)
+    check "cancel-before-start still stops attached motors and settles cleanup"
+        (case Owner.result done of Just report -> T.triggerReason report == T.hostRequest; _ -> False)
+    check "only a completed lifecycle releases its connection"
+        (case (Owner.release initial,Owner.release done) of (Nothing,Just _) -> True; _ -> False)
+    -- An old report before the start fence cannot finish the new activation.
+    (t1,a1) <- exchange [25,2,1200000,360000,4] [[29,2,0,1,0]] (now,initial)
+    check "old inactive report is discarded at start" (Owner.result a1 == Nothing)
+    (t2,a2) <- exchange [28,0,2] [] (t1,a1)
+    -- Cancellation at the arming boundary withdraws unsent timers. A callback
+    -- for an already-issued timeout still has to settle before cleanup.
+    let ((),beforeArm) = Owner.run a2 (Owner.cancel T.hostRequest)
+    (ba,bs) <- exchange [21,1,0,0,0,0,0,0,0] [] (t2,beforeArm)
+    check "cancellation withdraws both unissued arming commands" (length (Outbox.pending (Owner.withdrawn bs)) == 2)
+    _ <- exchange [27,2,2] [[29,2,0,2,0]] (ba,bs)
+    (timeoutOutput,timeoutWriting) <- issue [26,2,2400000] (t2,a2)
+    let ((),cancelWriting) = Owner.run timeoutWriting (Owner.cancel T.hostRequest)
+    timeoutAck <- responseTo timeoutOutput []
+    let timeoutReceivedAt = C.after (seconds (1/100)) t2
+        (timeoutReceived,timeoutAnswered) = Owner.run cancelWriting (Owner.receive timeoutReceivedAt timeoutAck)
+    _ <- right timeoutReceived
+    check "withdrawal retains the issued timeout's outstanding callback"
+        (Owner.result timeoutAnswered == Nothing && length (Outbox.pending (Owner.withdrawn timeoutAnswered)) == 1)
+    let timeoutCompletedAt = C.after (seconds (2/100)) t2
+        (timeoutCallback,timeoutSettled) = Owner.run timeoutAnswered
+            (Owner.complete timeoutCompletedAt (Link.identifier timeoutOutput) Link.Submitted)
+    _ <- right timeoutCallback
+    (ca,cs) <- exchange [21,1,0,0,0,0,0,0,0] [] (C.after (seconds (3/100)) t2,timeoutSettled)
+    _ <- exchange [27,2,2] [[29,2,0,2,0]] (ca,cs)
+    (t3,a3) <- exchange [26,2,2400000] [] (t2,a2)
+    (t4,a4) <- exchange [21,1,1200000,180,4,12000,0,2,1] [[29,2,1,0,1560000]] (t3,a3)
+    -- Renewal uses the report's device clock, never the host delivery time.
+    (t5,a5) <- exchange [26,2,2760000] [[29,2,0,4,1600000]] (t4,a4)
+    (t6,a6) <- exchange [21,1,0,0,0,0,0,0,0] [] (t5,a5)
+    (_,finished) <- exchange [27,2,2] [[29,2,0,4,0]] (t6,a6)
+    check "a watchdog stop retains its reason through explicit cleanup"
+        (case Owner.result finished of Just report -> T.triggerReason report == T.commsTimeout; _ -> False)
+    check "watchdog schedule rejects zero periods and periods that cannot renew before expiry"
+        (all isLeft [Owner.schedule (C.wireTick 0) 0 100
+                    ,Owner.schedule (C.wireTick 0) 100 100
+                    ,Owner.schedule (C.wireTick 0) 1 2147483648])
+    check "group, sensor and motor object identities must be disjoint"
+        (case Owner.begin (plan {Owner.triggerGroup=T.group 0}) metadata now (C.after (seconds 60) now) connection of
+            Left (Owner.DuplicateObjects [0]) -> True; _ -> False)
+    fault (Owner.Lifecycle Owner.MissingStopReport) [27,2,2] [] (at3,s3)
+    fault (Owner.Lifecycle (Owner.ConflictingReasons T.commsTimeout T.endstopHit))
+        [27,2,2] [[29,2,0,1,0]] (t6,a6)
+    fault (Owner.Lifecycle (Owner.InactiveBeforeArming T.endstopHit))
+        [28,0,2] [[29,2,0,1,0]] (t1,a1)
+    fault (Owner.Lifecycle (Owner.Malformed (T.InvalidFlag 2)))
+        [26,2,2400000] [[29,2,2,0,0]] (t2,a2)
+    -- Link processing and the local callback are separate. Even a valid stop
+    -- report before the deadline cannot authorize a callback at the deadline.
+    let expires = C.after (seconds 60) now
+        lateIssue = C.after (seconds 59) now
+    (output,writing) <- issue [27,2,2] (lateIssue,s3)
+    response <- responseTo output [[29,2,0,2,0]]
+    let (received,answered) = Owner.run writing (Owner.receive (C.after (seconds (1/100)) lateIssue) response)
+    _ <- right received
+    let (late,expired) = Owner.run answered (Owner.complete expires (Link.identifier output) Link.Submitted)
+    check "deadline equality cannot produce successful cleanup"
+        (late == Left (Owner.Lifecycle (Owner.Expired expires)) && Owner.result expired == Nothing)
+    -- Shutdown in the same input batch as a stop report must win over success;
+    -- the outstanding callback still belongs to the retained publication owner.
+    (lastOutput,lastWriting) <- issue [27,2,2] (at3,s3)
+    shutdown <- responseTo lastOutput [[29,2,0,2,0],[18,123,7]]
+    let shutdownAt = C.after (seconds (1/100)) at3
+        (shutdownReceived,shut) = Owner.run lastWriting (Owner.receive shutdownAt shutdown)
+    _ <- right shutdownReceived
+    let (callback,drained) = Owner.run shut (Owner.complete shutdownAt (Link.identifier lastOutput) Link.Submitted)
+    _ <- right callback
+    let (blocked,_) = Owner.run drained (Owner.service shutdownAt Replay.Contiguous)
+    check "firmware shutdown prevents release after a stop report"
+        (Owner.result drained == Nothing && case blocked of
+            Left (Owner.Publication (Publish.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) -> True
+            _ -> False)
+    -- Timers are low words. A real rollover must advance renewal, while older
+    -- or repeated reports must not postpone the watchdog from host wall time.
+    let base = maxBound - 600000 :: Word32
+        lease = 1200000
+        newer = base + 360000
+    wrapped <- right (Owner.schedule (C.wireTick base) 360000 lease)
+    wrapping <- right (Owner.begin (plan {Owner.timing=wrapped}) metadata now expires connection)
+    w1 <- exchange [25,2,base,360000,4] [] (now,wrapping)
+    w2 <- exchange [28,0,2] [] w1
+    w3 <- exchange [26,2,base+lease] [] w2
+    w4 <- exchange [21,1,base,180,4,12000,0,2,1] [[29,2,1,0,newer]] w3
+    (afterRenew,renewed) <- exchange [26,2,newer+lease] [[29,2,1,0,base+100],[29,3,0,1,0]] w4
+    let (idle,_) = Owner.run renewed (Owner.service afterRenew Replay.Contiguous)
+    check "wrapped renewal advances once; stale and unrelated reports add no work" (idle == Right Link.NoOutput)
+  where isLeft (Left _) = True; isLeft _ = False
+
+-- Exercise real framing, ACK processing and callback ownership. Data responses
+-- precede the processed frontier, and both precede the local write callback.
+exchange :: [Word32] -> [[Word32]] -> (C.Instant C.Host,Owner.Session link event sensor device a)
+    -> IO (C.Instant C.Host,Owner.Session link event sensor device a)
+exchange expected reports (at,state) = do
+    (output,writing) <- issue expected (at,state)
+    bytes <- responseTo output reports
+    let receivedAt = C.after (seconds (1/100)) at
+        completedAt = C.after (seconds (2/100)) at
+        (received,answered) = Owner.run writing (Owner.receive receivedAt bytes)
+    _ <- right received
+    check "processing does not erase an outstanding local write" (Owner.result answered == Nothing)
+    let (callback,settled) = Owner.run answered (Owner.complete completedAt (Link.identifier output) Link.Submitted)
+    _ <- right callback
+    pure (C.after (seconds (3/100)) at,settled)
+
+issue :: [Word32] -> (C.Instant C.Host,Owner.Session link event sensor device a)
+    -> IO (Link.Output link,Owner.Session link event sensor device a)
+issue expected (at,state) = do
+    let (sent,writing) = Owner.run state (Owner.service at Replay.Contiguous)
+    output <- right sent >>= \case Link.Emit value -> pure value; other -> fail (show other)
+    (frame,_) <- right (W.decodeFrame (Link.bytes output))
+    check "lifecycle emits the required ordered command" (W.payloadBytes (W.framePayload frame) == wire expected)
+    pure (output,writing)
+
+responseTo :: Link.Output link -> [[Word32]] -> IO B.ByteString
+responseTo output reports = do
+    (frame,_) <- right (W.decodeFrame (Link.bytes output))
+    bodies <- right (traverse (W.payload . wire) reports)
+    let frontier = W.nextSequence (W.frameSequence frame)
+    pure (B.concat (map (W.encodeFrame . W.frame frontier) (bodies ++ [W.emptyPayload])))
+
+fault :: Owner.Problem link -> [Word32] -> [[Word32]]
+    -> (C.Instant C.Host,Owner.Session link event sensor device a) -> IO ()
+fault expected command reports (at,state) = do
+    (output,writing) <- issue command (at,state)
+    bytes <- responseTo output reports
+    let (_,received) = Owner.run writing (Owner.receive (C.after (seconds (1/100)) at) bytes)
+        (callback,settled) = Owner.run received
+            (Owner.complete (C.after (seconds (2/100)) at) (Link.identifier output) Link.Submitted)
+    check "lifecycle failure survives callback settlement without releasing success"
+        (callback == Left expected && Owner.failure settled == Just expected && Owner.result settled == Nothing)

@@ -3774,9 +3774,9 @@ and cross-MCU coercions. The subprocess startup now configures an endstop alongs
 the UART and motor, then reads the fixture's independently supplied high input
 over the same live I/O connection used for motion publication.
 
-Runtime ownership of coordinated trigger arming, communication-timeout handling, stop-position
-reconciliation, retract/reprobe policy, and reference establishment are still
-unfinished. In particular, no endstop query updates `Machine.Knowledge`.
+The runtime activation owner is described below. Stop-position reconciliation,
+retract/reprobe policy, and reference establishment remain unfinished.
+In particular, no endstop query updates `Machine.Knowledge`.
 The input/configuration/query APIs are provisional candidates for Carter's review.
 
 ## Trigger groups: effects and observations
@@ -3825,19 +3825,84 @@ checks, not timing admission: the host still owes nominal-to-device conversion,
 timer-horizon checks, feasible sampling cadence and an appropriate watchdog.
 
 The connected witness configures a group alongside its motor and switch, preloads
-compiled motion, then sends start, motor attachment and two explicit triggers.
-The independent peer checks that the motor queue was discarded and that the
-second request does not replace the first reason. Data responses and the final
-processing acknowledgement travel through the existing publication owner. This
-witness deliberately has no periodic reports or previous activation, so collecting
-its two responses does not provide a general reply-correlation algorithm. Its
-peer models explicit triggers only: sampled pin transitions, expiry timers and
-mechanical stopping are not simulated or claimed as tested.
+compiled motion, then cancels through the library activation owner. The peer
+checks that the registered motor queue was discarded. This scenario finishes
+before the first scheduled report: the peer admits its timer fields but does not
+execute periodic reports, sampled pin transitions or expiry timers. Mechanical
+stopping is not simulated or claimed as tested.
 
-The remaining runtime operation must own activation, motor registrations,
-watchdog renewal, asynchronous reporting and cleanup before another activation.
-Homing additionally needs stopped-position reconciliation and reference
-establishment. The new protocol types and APIs remain provisional.
+## Owning a trigger activation
+
+`Runtime.Klipper.Trigger` composes the existing processed-publication owner with
+a monitoring stage. Exactly one of those stages holds the connection; no second
+replay ledger or I/O loop is introduced. Its implementation computation is a
+newtyped state monad. `Run.trigger` supplies the existing transport interpreter.
+
+The protocol has a useful sequence of effects:
+
+1. Start the group and wait for its processed frontier. Reports received during
+   this stage belong to an unestablished activation and are discarded. Under
+   the ordered-stream contract, this frontier separates earlier reports from
+   the new cycle; the group number alone does not make that distinction.
+2. Register all motor callbacks and wait for processing. Neither sampling nor
+   the expiry timer has been armed yet. A stop report here violates the expected
+   activation protocol and cannot authorize successful cleanup.
+3. Set the initial timeout, then arm the endstop. A stop may occur during this
+   publication. The owner records it, drains the issued commands, then cleans up.
+4. While monitoring, active reports can advance the timeout. An inactive report
+   or an explicit cancellation request starts cleanup.
+5. Disable endstop sampling and explicitly fire the group. Release requires an
+   inactive report, the processed frontier for both commands, and settlement of
+   the outstanding local write. A processed command without a report does not
+   invent a stop reason. Contradictory reasons fail the operation.
+
+Cancellation before arming still completes motor registration before firing;
+simply abandoning the setup queue would leave preloaded motion uncancelled.
+Cancellation during arming withdraws commands that have not been issued, retains
+that outbox in the operation state, and drains issued commands and callbacks
+before cleanup. This matters at the arming boundary: a cancellation must not
+schedule an unsent sampling timer merely because its batch was constructed.
+`Publish.withdraw` transfers only unissued work; it cannot revoke a firmware
+command or remove its replay obligation. An issued renewal also drains before cleanup.
+The source supports draining already-issued motion too:
+[`command_queue_step`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c#L259)
+discards incoming moves while `SF_NEED_RESET` is set by the stop callback.
+An explicit clock reset permits subsequent motion. This owner does not issue
+such a reset: resumption needs a newly admitted trajectory and clock anchor.
+
+For one MCU, renewal is a small calculation. Let `r` be an active report's low
+clock word, `L` the lease in device ticks, and `d` the latest desired expiry.
+The candidate is `c = r + L (mod 2^32)`. It advances the desired expiry only when
+`0 < (c - d mod 2^32) < 2^31`. This is the firmware's signed half-range ordering,
+not an epoch reconstruction. The schedule requires a positive report period
+strictly shorter than `L`, with `L < 2^31`. Stale and repeated reports therefore
+do not renew the lease from their host delivery time. Reports arriving while a
+renewal is being processed coalesce into the latest desired expiry. Transport
+delay can still cause the MCU to expire; the retained communication-timeout reason
+is a valid operation outcome, distinct from a switch hit. The multi-MCU mutual
+liveness policy in upstream `trdispatch.c` is not implemented by this calculation.
+
+The caller must supply configured, exclusively owned objects, an initially
+disabled input, and an admitted first sampling/report time. Timer widths and
+period ordering do not establish that setup will finish before motion begins.
+The owner validates object disjointness but cannot discover registrations made
+by another producer. Its deadline is exclusive: failure retains the operation
+and connection state without claiming cleanup or returning a reusable connection.
+
+Transition tests exercise cancellation before setup, old reports at the start
+fence, renewal across timer wrap, stale/unrelated reports, early timeout during
+renewal, malformed or contradictory reports, missing cleanup reports, deadline
+equality and firmware shutdown beside a valid stop report. Type probes reject
+cross-group, cross-sensor, cross-device and cross-connection coercions. These
+tests supply protocol events; they are not a physical timing or mechanical model.
+
+The remaining host composition must admit setup against the motion start,
+integrate finite or streamed search motion, request completion when the search
+ends without a hit, query stopped positions, reconcile them with kinematics, and
+establish a reference. The lifecycle and its APIs remain provisional candidates.
+The current embedding owns the MCU connection exclusively for the activation.
+Integrating concurrent heater control or other unrelated traffic on that MCU
+requires a shared machine-service composition; this owner is not yet that service.
 
 ## Remaining review and work
 

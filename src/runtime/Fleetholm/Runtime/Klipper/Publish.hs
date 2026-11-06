@@ -3,7 +3,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Publish
     ( Session, Control, run, begin, Completion (..), StartProblem (..), Problem (..)
-    , unissued, inFlight, failure, result, release, nextWake, service, receive, complete ) where
+    , unissued, withdraw, inFlight, failure, result, release, nextWake, advance, service, receive, complete ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
 import Data.ByteString (ByteString)
@@ -43,6 +43,10 @@ run :: Session link device a -> Control link device a value -> (value,Session li
 run state (Control action) = State.runState action state
 unissued :: Session link device a -> Outbox.Outbox device a
 unissued = queue
+-- Transfer only work that has never been issued back to the caller. Issued
+-- entries, replay and callbacks remain owned here and still gate completion.
+withdraw :: Control link device a (Outbox.Outbox device a)
+withdraw = Control $ State.state $ \state -> (queue state,state {queue=Outbox.empty})
 inFlight :: Session link device a -> Int
 inFlight = Connection.inFlight . connection
 failure :: Session link device a -> Maybe (Problem link)
@@ -72,6 +76,11 @@ stop problem = Control (State.modify' (\state -> if isJust (failure state) then 
 record :: Either (Connection.Problem link) value -> Control link device a (Either (Problem link) value)
 record (Left problem) = stop (Transport problem) >> pure (Left (Transport problem))
 record (Right value) = pure (Right value)
+
+-- Observe monotone time without issuing a command. Composed owners use this
+-- before applying their own deadlines, with Link retaining clock authority.
+advance :: C.Instant C.Host -> Control link device a (Either (Problem link) ())
+advance now = withConnection (Connection.advance now) >>= record
 
 service :: C.Instant C.Host -> Replay.Mode -> Control link device a (Either (Problem link) (Link.Decision link))
 service now mode = do

@@ -1,7 +1,7 @@
 -- Provisional I/O runners for the existing serial protocol owners.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Run
-    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, query, publish ) where
+    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, query, publish, trigger ) where
 
 import Control.Exception (IOException)
 import Data.ByteString (ByteString)
@@ -11,6 +11,8 @@ import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Query qualified as Query
 import Fleetholm.Runtime.Klipper.Publish qualified as Publish
+import Fleetholm.Runtime.Klipper.Trigger qualified as Trigger
+import Fleetholm.Backend.Klipper.Trigger qualified as TriggerCodec
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.UART qualified as UART
 import Fleetholm.Runtime.Link qualified as Link
@@ -95,6 +97,17 @@ publish = drive Owner
     , service = \at mode state -> Publish.run state (Publish.service at mode)
     , receive = \at bytes state -> Publish.run state (Publish.receive at bytes)
     , complete = \at token outcome state -> Publish.run state (Publish.complete at token outcome)
+    }
+
+trigger :: Options -> (Connection.Notice link a -> Port.Transport link ())
+    -> Trigger.Session link event sensor device a
+    -> Port.Transport link (Outcome (Trigger.Session link event sensor device a) (Trigger.Problem link) (TriggerCodec.Report event device))
+trigger = drive Owner
+    { inspect = \state -> maybe (Right (Trigger.result state)) Left (Trigger.failure state)
+    , wake = Trigger.nextWake
+    , service = \at mode state -> Trigger.run state (Trigger.service at mode)
+    , receive = \at bytes state -> Trigger.run state (Trigger.receive at bytes)
+    , complete = \at token outcome state -> Trigger.run state (Trigger.complete at token outcome)
     }
 
 -- Private factoring of the existing state machines. These are ordinary

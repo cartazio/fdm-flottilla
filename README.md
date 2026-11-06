@@ -188,11 +188,13 @@ raw pin level, the firmware's `homing` flag and its wrapped `next_clock` field.
 Those last two fields can remain set/stale after a trigger; no query establishes
 a coordinate reference. `Backend.Klipper.Trigger` now encodes trigger-group
 creation, start, motor-stop attachment, timeout and explicit firing, and decodes
-typed reports. Endstop sampling can target a group. The pipe fixture cancels
-preloaded motion through the same connection and checks retention of the first
-trigger reason. Report clocks do not identify the trigger instant, and unsolicited
-reports are not ordinary query replies. The runtime lifecycle for sampled
-triggering, watchdog renewal and homing remains unfinished.
+typed reports. Endstop sampling can target a group. `Runtime.Klipper.Trigger`
+owns one activation through start, attachment, sampling, watchdog renewal and
+cleanup; `Run.trigger` uses the shared I/O runner. The pipe fixture now cancels
+preloaded motion through this library operation. Report clocks do not identify
+the trigger instant, and unsolicited reports are not ordinary query replies.
+Clock/trajectory admission, search completion, position reconciliation and
+reference establishment remain unfinished host integration work.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay
