@@ -2266,6 +2266,50 @@ and paced replay retains both its frame plan and the unissued outbox head.
 The public API remains a candidate. Producer memory bounds, online device-buffer
 refill and the actual event-loop I/O adapter remain unfinished.
 
+## Single-source configuration and motion elaboration
+
+`Fleetholm.Config.Klipper` is a raw configuration frontend; it does not define
+the internal machine ontology. Its current single-source parser accepts complete
+`[section]` headers, `:` or `=` options, indented continuation lines and blank
+lines within values. Section names retain case; option names are lowercased.
+Repeated sections and options apply later values, and the winning option keeps
+its source span. No string interpolation occurs. Klipper's unconditional `#`
+suffix removal and whitespace-sensitive `;` comments are handled separately.
+Syntax errors accumulate with their original source lines.
+
+The boundary is based on the pinned
+[configuration reader](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/configfile.py).
+It is a supported syntax slice, not a complete replacement for Python's
+`RawConfigParser`: trailing text after a section header is rejected, and includes,
+DEFAULT inheritance and `#*#` autosave content produce explicit unsupported-layer
+diagnostics. Include expansion and autosave precedence must be implemented before
+this path can consume general deployed printer configurations. The document
+retains other raw options for later consumers; parsing is not whole-config
+semantic validation.
+
+`Fleetholm.Host.Configuration.motion` consumes the motion-limit fields for
+Cartesian and CoreXY machines. It validates finite positive global velocity and
+acceleration, optional positive Z limits no greater than their global limits,
+and strictly increasing axis position ranges. Missing Z limits inherit the global
+limits; missing axis minima default to zero. The limit/default rules follow the
+pinned [Cartesian kinematics](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/kinematics/cartesian.py),
+[CoreXY kinematics](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/kinematics/corexy.py)
+and [rail configuration](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/stepper.py).
+The result contains the existing typed `Machine`, speed and acceleration values.
+Decimal spelling is normalized before `Double` conversion, accepting ASCII digit
+separators, optional signs, exponents and leading/trailing decimal points while
+rejecting nonfinite values and malformed spellings. Independent scalar failures
+accumulate before dependent range and cross-limit validation.
+
+This deliberately does not validate endstop positions, pins, step scaling,
+extrusion or thermal/connection configuration, and it establishes no physical
+reference knowledge. The integration fixture supplies those unrelated compiler
+inputs explicitly. A configured 235 mm X range then admits `G1 X235` and rejects
+`G1 X236` through the existing compiler. Other checks cover located overrides,
+multiline macro text, comment conventions, accumulated failures, CoreXY/default
+limits and retained unknown-position rejection. This is a candidate library API;
+the existing CLI still selects its synthetic simulation profile.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

@@ -33,7 +33,7 @@ library
 library frontend
     import: defaults
     hs-source-dirs: src/frontend
-    exposed-modules: Fleetholm.GCode.Klipper
+    exposed-modules: Fleetholm.GCode.Klipper Fleetholm.Config.Klipper
     other-modules: Fleetholm.GCode.Decode Fleetholm.GCode.Interpret Fleetholm.GCode.Syntax
     build-depends: functional-print-controller-fleetholm,
                    text >=2.1 && <2.2,
@@ -131,7 +131,7 @@ library reference
 library host
     import: defaults
     hs-source-dirs: src/host
-    exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation
+    exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation Fleetholm.Host.Configuration
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:motion,
@@ -156,10 +156,11 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication
+    other-modules: Schedule Rotary Head Firmware Publication Configuration
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
+                   functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:host,
                    functional-print-controller-fleetholm:runtime,
                    functional-print-controller-fleetholm:motion,

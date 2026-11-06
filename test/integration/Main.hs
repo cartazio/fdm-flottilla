@@ -24,6 +24,7 @@ import Schedule qualified
 import Rotary qualified
 import Head qualified
 import Publication qualified
+import Configuration qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -33,6 +34,7 @@ right = either (fail . show) pure
 
 main :: IO ()
 main = do
+    Configuration.run
     Publication.run
     Head.run
     Rotary.run
