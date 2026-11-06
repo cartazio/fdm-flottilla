@@ -2618,12 +2618,12 @@ heaters or an MCU connection. This path does not validate unused configuration
 options. File and elaboration diagnostics are rendered with their locations;
 all channels must compile before the first output line is written.
 
-`--compensated` selects configured pressure advance with identity spatial kernels.
+`--compensated` selects configured pressure advance and spatial kernels.
 The existing schedule supplies the common support interval and spatial admission.
 No additional transformed-extrusion limits are supplied: neither extrusion-only
 limits nor arbitrary demo limits are inferred to be actuator limits. The caller
 can supply such limits through the library API. Runtime pressure updates,
-input-shaper configuration and physical machine execution remain unimplemented.
+parameterized shaper expressions and physical machine execution remain unimplemented.
 
 The CLI integration tests parse its hexadecimal command bytes and independently
 execute the decoded commands. For a move to X=1, Y=0.5, Z=0.01, E=0.02 mm, the
@@ -2634,6 +2634,54 @@ shift by precisely the configured 20 ms lead at the synthetic clock rate.
 Missing motor scale, rejected workspace motion and invalid G-code each produce
 no command listing. Existing synthetic CLI/library equivalence tests continue
 to exercise the original mode.
+
+### Presets at the input-shaper configuration boundary
+
+`Host.Configuration.Shaper.shapers` translates the six plain preset names into
+the existing `Vector3 Kernel`. Names and preset formulas remain in the host
+configuration layer; the motion kernel still denotes centered finite convolution.
+The [pinned input-shaper reader](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/input_shaper.py)
+configures X, Y and Z, defaults to MZV at zero frequency and damping ratio 0.1,
+and lets each axis override the common preset name. The candidate follows these
+startup rules, including validation of the preset and damping when its frequency
+is zero. Supported damping maxima are 0.99 for ZV/ZVD/MZV, 0.4 for EI, 0.3 for
+2HUMP_EI and 0.2 for 3HUMP_EI. Parameterized expressions, tuning, status rendering
+and live changes remain separate work.
+
+The [preset definitions](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/shaper_defs.py)
+provide the damped pulse formulas and EI approximation coefficients. Frequency
+is converted to a typed period at the boundary; subsequent delays carry time
+units. The default three-pulse MZV has a small closed-form derivation. Center its
+undamped pulses at phases \(-3\pi/4,0,3\pi/4\). For symmetric outer weight \(a\)
+and middle weight \(b\), zero response and unit mass require
+
+\[
+ b + 2a\cos(3\pi/4)=0,\qquad 2a+b=1.
+\]
+
+Thus \(a=1-1/\sqrt{2}\) and \(b=\sqrt{2}-1\). The candidate applies the same
+damping factors and period scaling as the pinned default, avoiding a general
+pseudoinverse for this fixed three-pulse case. It does not generalize this formula
+to parameterized MZV. The other plain presets use their explicit pulse formulas.
+
+Preset construction uses approximate `Double` calculations. Finite delays and
+weights are then encoded into the existing rational kernel, whose normalization
+and centering establish unit mass and zero first moment exactly for those
+encoded coefficients. This does not recover exact resonance measurements.
+The existing upstream oracle fixture supplies 18 preset/frequency/damping cases:
+normalized impulse weights agree within 1e-12 and offsets within 1e-13 seconds.
+Separate checks cover undamped periods, overrides, enabled Z shaping, disabled
+axes and located errors. `Diagnostic.fromReport` permits each axis to complete
+dependent checks before independent axis errors accumulate, preserving warnings.
+
+The configured CLI now carries those kernels through scheduling, spatial
+admission, kinematics and firmware commands. The CoreXY integration witness
+shapes Cartesian X before forming A=X+Y and B=X-Y and before applying unequal
+motor pitches. At the slower feed, A's pulses change while B's crossings remain
+outside the transient; at the faster feed, both motors' pulses change. Both
+retain the commanded endpoints. This distinguishes a changed continuous law
+from a necessarily changed quantized pulse sequence. Nominal CLI mode remains
+explicit and ignores compensation when emitting motion.
 
 ## Remaining review and work
 

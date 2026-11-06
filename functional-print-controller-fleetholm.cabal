@@ -136,8 +136,8 @@ library host
     import: defaults
     hs-source-dirs: src/host
     exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation Fleetholm.Host.Configuration
-                     Fleetholm.Host.Configuration.File
-    other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob
+                     Fleetholm.Host.Configuration.File Fleetholm.Host.Configuration.Shaper
+    other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob Fleetholm.Host.Configuration.Field
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:motion,
@@ -165,7 +165,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,

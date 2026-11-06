@@ -46,6 +46,28 @@ run = do
     check ("configured CoreXY CLI succeeds: " ++ coreDiagnostics) (coreStatus == ExitSuccess)
     corePulses <- traverse (decode corexy) channels
     check "configured CoreXY mapping and unequal actuator pitches compose" (map signed corePulses == [120,80,4,8])
+    (baseStatus,baseCompensated,_) <- compile True "test/fixtures/configuration/demo-corexy.cfg" source
+    (spatialStatus,spatialCompensated,spatialErrors) <- compile True "test/fixtures/configuration/demo-shaper.cfg" source
+    check ("configured spatial shaping succeeds: " ++ spatialErrors) (baseStatus == ExitSuccess && spatialStatus == ExitSuccess)
+    basePulses <- traverse (decode baseCompensated) channels
+    spatialPulses <- traverse (decode spatialCompensated) channels
+    check "slow shaped motion can leave some motor crossings unchanged"
+        (map signed spatialPulses == [120,80,4,8]
+            && zipWith (/=) spatialPulses basePulses == [True,False,False,False])
+    -- At the slow feed, B's first/last crossings lie outside shaping's transient.
+    -- Raise the feed so both CoreXY grids observe the changed Cartesian X law.
+    let fastSource = "G1 X1 Y0.5 Z0.01 E0.02 F600\n"
+    (fastBaseStatus,fastBase,_) <- compile True "test/fixtures/configuration/demo-corexy.cfg" fastSource
+    (fastShapedStatus,fastShaped,fastErrors) <- compile True "test/fixtures/configuration/demo-shaper.cfg" fastSource
+    check ("faster configured shaping succeeds: " ++ fastErrors) (fastBaseStatus == ExitSuccess && fastShapedStatus == ExitSuccess)
+    fastBasePulses <- traverse (decode fastBase) channels
+    fastShapedPulses <- traverse (decode fastShaped) channels
+    check "Cartesian X shaping reaches both CoreXY motors before their distinct grids"
+        (map signed fastShapedPulses == [120,80,4,8]
+            && and (take 2 (zipWith (/=) fastShapedPulses fastBasePulses)))
+    (nominalStatus,spatialNominal,_) <- compile False "test/fixtures/configuration/demo-shaper.cfg" source
+    check "nominal mode remains explicit when spatial shaping is configured"
+        (nominalStatus == ExitSuccess && spatialNominal == corexy)
     (plainStatus,plain,_) <- compile False config "G1 X1 E0.02 F600\n"
     (shapedStatus,shaped,shapedDiagnostics) <- compile True config "G1 X1 E0.02 F600\n"
     check ("configured pressure CLI succeeds: " ++ shapedDiagnostics) (plainStatus == ExitSuccess && shapedStatus == ExitSuccess)

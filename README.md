@@ -45,12 +45,16 @@ uses the synthetic 1 MHz clock and command IDs. Its output header identifies
 those assumptions. Configuration errors and failed compilation produce diagnostics
 without a partial command listing.
 
-With both `--config` and `--compensated`, pressure settings come from the file and
-spatial shaping is the identity; input-shaper configuration is not implemented.
+With both `--config` and `--compensated`, pressure settings and spatial shaping
+come from the file. `Host.Configuration.Shaper.shapers` translates the plain
+`zv`, `zvd`, `mzv`, `ei`, `2hump_ei` and `3hump_ei` presets into kernels for X/Y/Z.
+Axis-specific types override `shaper_type`; absent settings or zero frequencies
+leave the corresponding axes unshaped. Parameterized preset expressions and
+runtime shaper changes remain unsupported.
 The machine's spatial limits still apply. This path supplies no additional
 speed/acceleration bounds on the transformed extrusion law: extrusion-only
 admission limits are not repurposed as those bounds. Without `--compensated`, the
-command emits nominal motion even if the configuration enables pressure advance.
+command emits nominal motion even if the configuration enables compensation.
 Only the implemented configuration fields are consumed; this is not whole-file
 Klipper validation or device execution.
 

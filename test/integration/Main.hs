@@ -26,6 +26,7 @@ import Head qualified
 import Publication qualified
 import Configuration qualified
 import ConfigurationCLI qualified
+import ShaperConfiguration qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -37,6 +38,7 @@ main :: IO ()
 main = do
     Configuration.run
     ConfigurationCLI.run
+    ShaperConfiguration.run
     Publication.run
     Head.run
     Rotary.run

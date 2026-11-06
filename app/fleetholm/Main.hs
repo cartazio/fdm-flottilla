@@ -15,6 +15,7 @@ import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Configuration qualified as Config
 import Fleetholm.Host.Configuration.File qualified as ConfigFile
+import Fleetholm.Host.Configuration.Shaper qualified as ConfigShaper
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.IR qualified as IR
 import Fleetholm.Mechanics (millimetres, inSeconds, inMillimetres, inMillimetresPerSecond, inMillimetresPerSecondSquared)
@@ -26,7 +27,6 @@ import Fleetholm.Motion.Audit qualified as Audit
 import Fleetholm.Motion.Schedule qualified as Schedule
 import Fleetholm.Motion.Pressure.Advance qualified as Pressure
 import Fleetholm.Motion.Steps qualified as Steps
-import Fleetholm.Vector (Vector3 (..))
 import Numeric (showHex)
 import MotionDiagnostics qualified
 import System.Environment (getArgs)
@@ -64,7 +64,7 @@ usage = putStrLn $ unlines
     , "compile-demo emits an offline command listing for a synthetic Cartesian profile."
     , "--config reads Cartesian/CoreXY motion, extrusion and per-motor scales from CONFIG."
     , "It still assumes homed zero, permits extrusion, and uses a synthetic 1 MHz device."
-    , "--compensated uses configured pressure advance, or synthetic X shaping/pressure without --config."
+    , "--compensated uses configured shaping and pressure advance, or synthetic transforms without --config."
     , "Interpret the experimental Klipper-dialect subset into shared IR (JSON lines)."
     , "Omit FILE to read stdin. Diagnostics go to stderr. No hardware is accessed."
     , "By default, stop on the first failed line; --keep-going resumes from the last accepted session."
@@ -84,6 +84,7 @@ compileDemo compensated configuration name input = do
             motion <- requireReport (Config.motion document)
             extruder <- requireReport (Config.extrusion motion "extruder" document)
             pressure <- requireReport (Config.pressure "extruder" document)
+            kernels <- requireReport (ConfigShaper.shapers document)
             (a,b,z,e) <- (,,,)
                 <$> requireReport (Config.linearPitch "stepper_x" document)
                 <*> requireReport (Config.linearPitch "stepper_y" document)
@@ -93,7 +94,7 @@ compileDemo compensated configuration name input = do
             let known = Machine.establish [Machine.X,Machine.Y,Machine.Z] Machine.unknown
                 channelGrid channel = Steps.grid (case channel of
                     Path.MotorA -> a; Path.MotorB -> b; Path.MotorZ -> z; Path.Extruder -> e) (millimetres 0)
-                transforms = Schedule.Transforms (Vector3 mempty mempty mempty)
+                transforms = Schedule.Transforms kernels
                     (Config.pressureAdvance pressure) (Config.pressureMode pressure) Pressure.Symbolic
             settings <- either (die . show) pure (Compile.settings (Compile.SettingsSpec
                 (Config.maximumSpeed motion) (Config.maximumAcceleration motion)
