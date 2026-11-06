@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 module DiagnosticLaws (run) where
 
 import Fleetholm.Reference.Command
@@ -6,12 +7,24 @@ import Fleetholm.Reference.Transactional qualified as T
 import Fleetholm.Reference.Retaining qualified as R
 import Control.Monad (unless)
 import Data.List.NonEmpty (NonEmpty (..))
+import Fleetholm.Diagnostic qualified as D
 
 assert :: String -> Bool -> IO ()
 assert label ok = unless ok (fail label)
 
 run :: IO ()
 run = do
+    let loc = D.Span (D.Source "configuration" 1) 1 2
+        notice = D.Diagnostic D.Warning loc "notice" "retained warning"
+        fault1 = D.Diagnostic D.Error loc "first" "first error"
+        fault2 = D.Diagnostic D.Error loc "second" "second error"
+        reports = [D.Report [notice] (Right (3 :: Int)), D.Report [notice] (Left (fault1 :| [fault2]))]
+    mapM_ (\r -> assert "report-to-validation round trip preserves all diagnostics"
+        (D.runValidation (D.fromReport r) == r)) reports
+    assert "independent dependent-stage reports retain warnings and accumulate errors"
+        (D.runValidation ((,) <$> D.fromReport (D.Report [notice] (Left (fault1 :| []) :: Either (NonEmpty D.Diagnostic) Int))
+            <*> D.fromReport (D.Report [] (Left (fault2 :| []) :: Either (NonEmpty D.Diagnostic) Int)))
+            == D.Report [notice] (Left (fault1 :| [fault2])))
     let w = Warning "source" "warning before failure"
         e1 = Diagnostic "X" "first invalid field"
         e2 = Diagnostic "F" "second invalid field"

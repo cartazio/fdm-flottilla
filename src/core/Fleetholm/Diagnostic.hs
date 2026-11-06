@@ -3,7 +3,7 @@
 module Fleetholm.Diagnostic
     ( Source (..), Span (..), Located (..), Severity (..), Diagnostic (..)
     , Report (..), reportWarnings, reportDiagnostics
-    , Validate, runValidation, failure, warning
+    , Validate, runValidation, fromReport, failure, warning
     ) where
 
 import Data.Foldable (toList)
@@ -53,6 +53,11 @@ instance Applicative Validate where
 
 runValidation :: Validate a -> Report a
 runValidation (Validate (warnings, result)) = Report (toList warnings) result
+
+-- Re-enter independent validation after a dependent stage has produced a
+-- report. This preserves both warning order and every accumulated error.
+fromReport :: Report a -> Validate a
+fromReport (Report warnings result) = Validate (Seq.fromList warnings, result)
 
 failure :: Span -> Text -> Text -> Validate a
 failure span' code message = Validate
