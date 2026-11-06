@@ -69,14 +69,16 @@ The executable is in `app/fleetholm`. Tests live under `test/frontend`,
 `test/unit`, `test/integration`, `test/numerics`, and `test/compile-fail`. Production library code
 does not import test fixtures.
 
-The configuration library has an initial single-source path:
-`Config.Klipper.parse` retains located raw options, and `Host.Configuration.motion`
+The configuration library retains located raw options. `Config.Klipper.parse`
+accepts a single source; `parseWithIncludes` expands includes using a caller-supplied
+resolver, preserving override order and detecting active recursion. A disk/glob
+resolver is not yet supplied. `Host.Configuration.motion`
 elaborates Cartesian/CoreXY workspace and velocity/acceleration limits. These
 values feed the existing machine model and compiler settings. `linearPitch`
 elaborates rotation distance, microsteps, full steps and compound gearing into
 a typed linear step pitch. Reading these values does
-not establish homing or thermal readiness. Includes, DEFAULT inheritance and
-autosave overlays currently report explicit unsupported-layer errors. Pins,
+not establish homing or thermal readiness. DEFAULT inheritance and autosave
+overlays currently report explicit unsupported-layer errors. Pins,
 rotary scale conversion, extrusion, heaters and connection settings still need their own
 elaborators. The CLI continues to use its explicit simulation profile.
 

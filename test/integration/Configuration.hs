@@ -36,6 +36,7 @@ source = T.unlines
 
 run :: IO ()
 run = do
+    includes
     document <- report (Config.parse "machine.cfg" source)
     motion <- report (HostConfig.motion document)
     let model = HostConfig.machine motion
@@ -62,7 +63,10 @@ run = do
         (case rejected of
             Left problems -> any (\case Host.PlanningProblem (D.Located _ (Compile.MachineFailure (Machine.OutsideBounds Machine.X))) -> True; _ -> False) problems
             Right _ -> False)
-    scaled <- report (Config.parse "scale.cfg" (source <> "[stepper_x]\nrotation_distance: 40\nmicrosteps: 16\n"))
+    let driveFile parent spec = pure $ case (parent,D.locatedValue spec) of
+            ("scale.cfg","drive.cfg") -> Right [("drive.cfg","[stepper_x]\nrotation_distance: 40\nmicrosteps: 16\n")]
+            _ -> Left "unexpected drive include"
+    scaled <- Config.parseWithIncludes driveFile "scale.cfg" (source <> "[include drive.cfg]\n") >>= report
     pitch <- report (HostConfig.linearPitch "stepper_x" scaled)
     check "rotation distance and microsteps elaborate to a typed step pitch"
         (Steps.stepDistance pitch == millimetres (1/80))
@@ -131,8 +135,66 @@ run = do
     malformed <- pure (Config.parse "syntax.cfg" "[printer]\nbad line\nother bad line\n")
     check "independent raw configuration errors retain both source lines"
         (case malformed of D.Report _ (Left problems) -> map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems) == [2,3]; _ -> False)
-    putStrLn "configuration: located raw options, overrides, multiline values, explicit unsupported layers, and typed machine admission passed"
+    putStrLn "configuration: located includes, overrides, cycles, chunk boundaries, typed machine admission and configured firmware pulses passed"
   where
     forCode code (D.Report _ result) = check (T.unpack code) (case result of
         Left problems -> any ((== code) . D.diagnosticCode) problems
         Right _ -> False)
+
+includes :: IO ()
+includes = do
+    let resolve parent spec = pure $ case (parent,D.locatedValue spec) of
+            ("root.cfg","child.cfg") -> Right [("child.cfg","[drive]\na: child\nb: child\n")]
+            ("root.cfg","parts/*.cfg") -> Right
+                [("parts/z.cfg","[drive]\na: z\n"),("parts/a.cfg","[drive]\na: a\n")]
+            ("root.cfg","parts/[az].cfg") -> Right [("parts/a.cfg","[drive]\na: bracket\n")]
+            ("root.cfg","nested.cfg") -> Right [("nested.cfg","[include leaf.cfg]\n")]
+            ("nested.cfg","leaf.cfg") -> Right [("leaf.cfg","[drive]\na: leaf\n")]
+            ("root.cfg","cycle.cfg") -> Right [("cycle.cfg","[include root.cfg]\n")]
+            ("cycle.cfg","root.cfg") -> Right [("root.cfg","[include cycle.cfg]\n")]
+            (_,"broken.cfg") -> Left "cannot read broken.cfg"
+            (_,"orphan.cfg") -> Right [("orphan.cfg","b: orphan\n")]
+            _ -> Right []
+        load = Config.parseWithIncludes resolve "root.cfg"
+        value key = fmap D.locatedValue . Config.option "drive" key
+        errors (D.Report _ result) = case result of
+            Left problems -> NE.toList problems
+            Right _ -> []
+        codes = map D.diagnosticCode . errors
+    ordered <- load "[drive]\na: parent\n[include child.cfg]\n[drive]\na: final\n" >>= report
+    check "includes apply overrides in textual order" (value "a" ordered == Just "final" && value "b" ordered == Just "child")
+    check "included and subsequent parent options retain original file and line"
+        (fmap (D.source . D.location) (Config.option "drive" "b" ordered) == Just (D.Source "child.cfg" 3)
+            && fmap (D.source . D.location) (Config.option "drive" "a" ordered) == Just (D.Source "root.cfg" 5))
+    sorted <- load "[include parts/*.cfg]\n" >>= report
+    check "wildcard matches are applied in filename order" (value "a" sorted == Just "z")
+    repeated <- load "[include child.cfg]\n[drive]\na: between\n[include child.cfg]\n" >>= report
+    check "repeated inclusion reapplies values without being a cycle" (value "a" repeated == Just "child")
+    nested <- load "[include nested.cfg]\n" >>= report
+    check "resolver receives the containing file for relative includes" (value "a" nested == Just "leaf")
+    suffixed <- load "[include child.cfg] ignored # comment\n" >>= report
+    check "include preprocessing accepts the pinned loader's trailing suffix" (value "a" suffixed == Just "child")
+    bracketed <- load "[include parts/[az].cfg]\n" >>= report
+    check "include header closes at the last bracket" (value "a" bracketed == Just "bracket")
+    indented <- load "  [include child.cfg]\n"
+    check "indented headers do not silently expand files" (codes indented == ["unsupported-include"])
+    cyclic <- load "[include cycle.cfg]\n"
+    check "active ancestry detects cycles at the reentering directive"
+        (codes cyclic == ["recursive-include"]
+            && map (D.source . D.diagnosticSpan) (errors cyclic) == [D.Source "cycle.cfg" 1])
+    missing <- load "[include absent.cfg]\n[include broken.cfg]\n"
+    check "missing literal and resolver errors accumulate at their directives"
+        (codes missing == ["missing-include","include-resolution"]
+            && map (D.sourceLine . D.source . D.diagnosticSpan) (errors missing) == [1,2])
+    empty <- load "[include absent*.cfg]\n" >>= report
+    plain <- report (Config.parse "root.cfg" "")
+    check "unmatched wildcard is an empty expansion" (empty == plain)
+    orphan <- load "[drive]\na: before\n[include orphan.cfg]\nb: after\n"
+    check "neither included nor resumed chunks inherit a current section"
+        (codes orphan == ["missing-section","missing-section"]
+            && map (D.source . D.diagnosticSpan) (errors orphan) == [D.Source "orphan.cfg" 1,D.Source "root.cfg" 4])
+    macro <- load "[drive]\na:\n  before\n[include child.cfg]\n  after\n"
+    check "include boundaries terminate multiline continuation" (codes macro == ["missing-section"])
+    plainLoaded <- load source >>= report
+    plainParsed <- report (Config.parse "root.cfg" source)
+    check "include-capable parsing preserves the single-source result" (plainLoaded == plainParsed)

@@ -2266,7 +2266,7 @@ and paced replay retains both its frame plan and the unissued outbox head.
 The public API remains a candidate. Producer memory bounds, online device-buffer
 refill and the actual event-loop I/O adapter remain unfinished.
 
-## Single-source configuration and motion elaboration
+## Configuration and motion elaboration
 
 `Fleetholm.Config.Klipper` is a raw configuration frontend; it does not define
 the internal machine ontology. Its current single-source parser accepts complete
@@ -2280,12 +2280,54 @@ Syntax errors accumulate with their original source lines.
 The boundary is based on the pinned
 [configuration reader](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/configfile.py).
 It is a supported syntax slice, not a complete replacement for Python's
-`RawConfigParser`: trailing text after a section header is rejected, and includes,
+`RawConfigParser`: trailing text after an ordinary section header is rejected;
 DEFAULT inheritance and `#*#` autosave content produce explicit unsupported-layer
-diagnostics. Include expansion and autosave precedence must be implemented before
-this path can consume general deployed printer configurations. The document
+diagnostics. The single-source `parse` also rejects includes. The document
 retains other raw options for later consumers; parsing is not whole-config
 semantic validation.
+
+### Include expansion
+
+`parseWithIncludes` accepts an effectful resolver from the containing filename
+and located include pattern to either an error or a list of filename/content
+pairs. The resolver owns relative-path resolution, glob matching and reading;
+the parser owns lexical filename order, textual override order and recursion.
+This keeps the same parser usable with an in-memory source collection or a
+filesystem adapter. No disk/glob adapter is supplied yet.
+
+The root and returned filenames must use one stable normalized naming scheme.
+Equality against the active ancestry detects a recursive include. Completed
+visits do not prevent later inclusions: a repeated include reapplies its values.
+An empty wildcard expansion is valid; an empty literal expansion is a located
+error. Resolver failures and syntax errors accumulate, and any error prevents
+returning a document. Resolver exceptions are not caught by this polymorphic
+entry point; a filesystem adapter must translate expected read failures into its
+explicit error result.
+
+The subtle compatibility rule is the parsing chunk boundary. The pinned reader
+calls `RawConfigParser.read_file` separately on each chunk between includes.
+Accumulated sections and fields survive, but the current section and pending
+multiline option do not. An included file cannot borrow its parent's current
+section, and options following an include need a new section header. The parser
+flushes and clears exactly that local context on entering and leaving each
+expansion. Winning options retain their actual source file and original line,
+including lines after an include in the parent.
+
+Include recognition follows the pinned loader's preprocessing: column-one `[`,
+an `include ` prefix, `#` suffix removal, and the last closing bracket. Trailing
+text after that include header is ignored; ordinary section parsing remains
+stricter. Indented include headers are explicitly unsupported, rather than
+silently expanding them or claiming full `RawConfigParser` compatibility.
+
+Integration checks cover textual overrides, lexical wildcard order, repeated
+and recursive includes, nested resolver context, missing/unreadable files,
+unmatched wildcards, bracket patterns, source locations and both section and
+continuation boundaries. The configured 1 mm motion witness below now reads its
+drive scale from an included file before compiling and reconstructing 80 pulses.
+Autosave precedence and the filesystem adapter remain necessary for deployed
+configuration loading. This resolver interface remains a candidate for review.
+
+### Motion limits
 
 `Fleetholm.Host.Configuration.motion` consumes the motion-limit fields for
 Cartesian and CoreXY machines. It validates finite positive global velocity and
