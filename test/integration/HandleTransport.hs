@@ -35,6 +35,8 @@ import Fleetholm.Runtime.Klipper.Clock qualified as ClockQueryOwner
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.UART qualified as UART
 import Fleetholm.Runtime.Driver.TMC2209 qualified as Driver
+import Fleetholm.Runtime.ClockObservation qualified as Observation
+import Fleetholm.Runtime.ClockTracking qualified as Tracking
 import Fleetholm.Runtime.Klipper.Run qualified as Run
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
@@ -239,6 +241,18 @@ queryClock connection = do
         lower observed = fixtureTick (ClockQueryOwner.issuedAt observed)
         upper observed = fixtureTick (ClockQueryOwner.receivedAt observed)
     range <- liftIO (right (C.tickRange (lower counter) (upper counter)))
+    -- Explicit fixture assumption, not a band inferred from CLOCK_FREQ.
+    slow <- liftIO (right (C.rate 11998800))
+    fast <- liftIO (right (C.rate 12001200))
+    band <- liftIO (right (Observation.rateBand slow fast))
+    first <- liftIO (right (Observation.counterObservation (ClockQueryOwner.issuedAt uptime)
+        (ClockQueryOwner.receivedAt uptime) (ClockQueryOwner.reading uptime)))
+    tracked <- liftIO (right (Tracking.counter (ClockQueryOwner.issuedAt counter) (ClockQueryOwner.receivedAt counter)
+        (ClockQueryOwner.reading counter) (Tracking.begin band first)))
+    atReceipt <- liftIO (right (Tracking.predict tracked (ClockQueryOwner.receivedAt counter)))
+    let trueCoordinate = C.tickPosition (4294967296 + 12000000 * inSeconds (C.timeCoordinate (ClockQueryOwner.receivedAt counter)))
+    liftIO (check "actual I/O samples feed the varying-rate tracker without losing the synthetic clock"
+        (Observation.lower atReceipt <= trueCoordinate && trueCoordinate <= Observation.upper atReceipt))
     liftIO (check "pipe clock observations enclose the peer's synthetic 12 MHz timer sampling"
         (lower uptime <= ClockQueryOwner.reading uptime && ClockQueryOwner.reading uptime <= upper uptime
             && (case C.resolve range (ClockQueryOwner.reading counter) of C.Unique _ -> True; _ -> False)

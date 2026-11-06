@@ -167,6 +167,14 @@ test checks these brackets against its explicitly synthetic 12 MHz timer.
 This is sample acquisition, not a selected clock estimator: regression, drift
 policy, periodic querying and multi-MCU synchronization remain unfinished.
 
+`Runtime.ClockTracking` is a second clock-model candidate: forward reachable
+ticks with a rate that may vary inside an explicit band. It consumes serial,
+non-overlapping observations, resolves wrapped words only when their epoch is
+unique, and reports conflicts without resetting itself. It shares observation
+types with the constant-rate model. The pipe test now feeds acquired samples
+through this path. [The derivation and model comparison](docs/clock-tracking.md)
+include the checked update rule and its limits; no estimator default is selected.
+
 ## Code organization
 
 One Cabal package contains a common library and internal sublibraries:

@@ -44,6 +44,8 @@ run = do
         , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
         , ("Fleetholm.Runtime.Klipper.UART",["failure"])
         , ("Fleetholm.Runtime.Link",["serviceMode"])
+        , ("Fleetholm.Runtime.ClockTracking",["anchor","rates","bounds"])
+        , ("Fleetholm.Runtime.ClockObservation",["lowerRate","upperRate","earliest","latest","reading","lower","upper"])
         , ("Fleetholm.Backend.Klipper.Configuration.Image",["bindings","configurationIdentity","creation","restart","objectId","signal"])
         , ("Fleetholm.Backend.Klipper.StepperSignal",["edge","pulse","driverMode","requestedDuration","durationEncoding","reason"])
         , ("Fleetholm.Backend.Klipper.TMCUART",["busNumber","bitTicks"])

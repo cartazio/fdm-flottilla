@@ -10,52 +10,11 @@ module Fleetholm.Runtime.ClockBounds
     ) where
 
 import Fleetholm.Clock qualified as C
+import Fleetholm.Runtime.ClockObservation
 import Fleetholm.Mechanics (inSeconds, seconds)
 import Data.List (nub)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
-
-data Problem = ReversedRates | ReversedTimes | ReversedReading deriving (Eq, Show)
-
-type role RateBand nominal
-data RateBand device = RateBand !(C.Rate device) !(C.Rate device) deriving (Eq, Show)
-
-rateBand :: C.Rate device -> C.Rate device -> Either Problem (RateBand device)
-rateBand lo hi
-    | C.ticksPerSecond lo <= C.ticksPerSecond hi = Right (RateBand lo hi)
-    | otherwise = Left ReversedRates
-
-type role Bounds nominal
-data Bounds device = Bounds !(C.TickPosition device) !(C.TickPosition device) deriving (Eq, Show)
-
-lower, upper :: Bounds device -> C.TickPosition device
-lower (Bounds lo _) = lo
-upper (Bounds _ hi) = hi
-
-type role Observation nominal
-data Observation device = Observation !(C.Instant C.Host) !(C.Instant C.Host) !(Bounds device)
-    deriving (Eq, Show)
-
--- The caller supplies a sample-time bracket, not transport metadata presumed
--- to be one. The clock reading lies somewhere in this closed interval.
-observation :: C.Instant C.Host -> C.Instant C.Host -> C.TickPosition device -> C.TickPosition device
-    -> Either (NonEmpty Problem) (Observation device)
-observation start end lo hi = case [ReversedTimes | start > end] ++ [ReversedReading | lo > hi] of
-    [] -> Right (Observation start end (Bounds lo hi))
-    p:ps -> Left (p :| ps)
-
--- Conservative closed enclosure of the floor-counter cell [k,k+1).
-counterObservation :: C.Instant C.Host -> C.Instant C.Host -> C.Tick device
-    -> Either (NonEmpty Problem) (Observation device)
-counterObservation start end count = observation start end (C.tickPosition k) (C.tickPosition (k+1))
-  where k = fromInteger (C.tickCount count)
-
-earliest, latest :: Observation device -> C.Instant C.Host
-earliest (Observation start _ _) = start
-latest (Observation _ end _) = end
-
-reading :: Observation device -> Bounds device
-reading (Observation _ _ bounds) = bounds
 
 -- Coordinates in ticks/second and ticks at the envelope's host-time anchor.
 -- The private slope is closed under convex interpolation of positive rates.
@@ -81,10 +40,10 @@ assumedRates :: Conflict device -> RateBand device
 assumedRates (Conflict rates _ _) = rates
 
 begin :: RateBand device -> Observation device -> Envelope device
-begin rates@(RateBand lo hi) o = Envelope rates (earliest o) vertices (o :| [])
+begin rates o = Envelope rates (earliest o) vertices (o :| [])
   where
-    rlo = C.ticksPerSecond lo
-    rhi = C.ticksPerSecond hi
+    rlo = C.ticksPerSecond (lowerRate rates)
+    rhi = C.ticksPerSecond (upperRate rates)
     dt = inSeconds (C.elapsed (latest o) (earliest o))
     l = C.tickCoordinate (lower (reading o))
     u = C.tickCoordinate (upper (reading o))
@@ -105,7 +64,7 @@ refine o (Envelope rates anchor vertices observations) = case NE.nonEmpty clippe
     clipped = clip end (clip start (NE.toList vertices))
 
 predict :: Envelope device -> C.Instant C.Host -> Bounds device
-predict (Envelope _ anchor vertices _) t = Bounds (minimum positions) (maximum positions)
+predict (Envelope _ anchor vertices _) t = hull positions
   where positions = fmap (at anchor t) vertices
 
 data TimeBounds = TimeBounds !(C.Instant C.Host) !(C.Instant C.Host) deriving (Eq, Show)

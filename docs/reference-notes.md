@@ -3535,6 +3535,14 @@ Klipper's secondary-clock recalibration policy has been selected. Fresh query
 retries, periodic service, reconnect epochs and shared connection scheduling
 remain open. These interfaces are provisional.
 
+The alternative `ClockTracking` candidate now consumes non-overlapping sample
+brackets under a possibly varying rate band. `ClockObservation` supplies their
+shared evidence types; `ClockBounds` re-exports its original interface. The
+[derivation](clock-tracking.md) gives the endpoint-elimination argument, the two
+solver-checked obligations, numerical interpretation and executable comparison.
+The subprocess test explicitly supplies its rate band and feeds its acquired
+samples through the varying-rate path; this does not infer hardware bounds.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

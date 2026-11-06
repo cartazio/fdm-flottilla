@@ -29,6 +29,7 @@ import HistoryLaws qualified
 import OpacityLaws qualified
 import ClockLaws qualified
 import ClockBoundsLaws qualified
+import ClockTrackingLaws qualified
 import StepsLaws qualified
 import PulseLaws qualified
 import CompressionLaws qualified
@@ -53,6 +54,7 @@ wordsOf n alphabet = [x : xs | x <- alphabet, xs <- wordsOf (n - 1) alphabet]
 
 main :: IO ()
 main = do
+    ClockTrackingLaws.run
     OutboxLaws.run
     PressureAuditLaws.run
     PolynomialLaws.run
