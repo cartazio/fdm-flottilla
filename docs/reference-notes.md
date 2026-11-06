@@ -2289,15 +2289,19 @@ semantic validation.
 ### Include expansion
 
 `parseWithIncludes` accepts an effectful resolver from the containing filename
-and located include pattern to either an error or a list of filename/content
-pairs. The resolver owns relative-path resolution, glob matching and reading;
+and located include pattern to either an error or a list of `File key` values.
+Each file separates its lookup/diagnostic name, identity and contents. The
+resolver owns relative-path resolution, glob matching and reading;
 the parser owns lexical filename order, textual override order and recursion.
 This keeps the same parser usable with an in-memory source collection or a
-filesystem adapter. No disk/glob adapter is supplied yet.
+filesystem adapter.
 
-The root and returned filenames must use one stable normalized naming scheme.
-Equality against the active ancestry detects a recursive include. Completed
-visits do not prevent later inclusions: a repeated include reapplies its values.
+The root and returned identities must use one stable equality relation.
+Equality against the active ancestry detects a recursive include. Lookup names
+still determine override order and the parent directory of relative includes;
+canonicalizing an identity must not silently canonicalize those observations.
+Completed visits do not prevent later inclusions: a repeated include reapplies
+its values.
 An empty wildcard expansion is valid; an empty literal expansion is a located
 error. Resolver failures and syntax errors accumulate, and any error prevents
 returning a document. Resolver exceptions are not caught by this polymorphic
@@ -2324,8 +2328,55 @@ and recursive includes, nested resolver context, missing/unreadable files,
 unmatched wildcards, bracket patterns, source locations and both section and
 continuation boundaries. The configured 1 mm motion witness below now reads its
 drive scale from an included file before compiling and reconstructing 80 pulses.
-Autosave precedence and the filesystem adapter remain necessary for deployed
-configuration loading. This resolver interface remains a candidate for review.
+Autosave precedence remains necessary for general deployed configuration loading.
+This resolver interface remains a candidate for review.
+
+### Filesystem boundary
+
+`Host.Configuration.File.load` reads a root file and invokes the include parser
+with the exported filesystem `resolve` callback. It uses strict UTF-8 decoding,
+normalizes CRLF and lone CR line endings, and converts I/O and decoding failures
+to diagnostics. Cancellation is not caught. UTF-8 is an explicit file-format
+choice here; the pinned Python reader uses its process's text encoding.
+
+Lookup names are absolute paths; identities are canonical paths, case-folded on
+Windows. This detects aliases without changing their include context or ordering.
+Canonical identity is stronger than the pinned reader's lexical `abspath` cycle
+key. Integration checks demonstrate a `..` alias on the actual filesystem and
+independent identity/order/context behavior with an in-memory resolver; they do
+not constitute an OS symlink test.
+
+The private filename matcher follows Python's ordinary nonrecursive
+[glob](https://github.com/python/cpython/blob/3.12/Lib/glob.py) and
+[fnmatch](https://github.com/python/cpython/blob/3.12/Lib/fnmatch.py) syntax.
+Patterns are split into native path components before matching. `*` and `?`
+stay within a component; `**` has ordinary star behavior. Brackets support
+character ranges and `!` negation; `^` is literal. An unmatched opening bracket
+is literal. Hidden names require a leading literal dot, and a trailing separator
+selects directories. Windows matching lowercases names and patterns. Directory
+enumeration failures are reported rather than silently treated as empty matches.
+
+Matching uses suffix dynamic programming. For pattern suffix \(p\) and filename
+suffix \(s\), a literal/class consumes one character, while a star accepts any
+suffix accepted by the remainder of the pattern. Its row is therefore the
+suffix disjunction of the following row. This bounds work by the product of
+pattern and filename lengths and avoids recursive star-allocation backtracking.
+The implementation is confined to configuration file lookup.
+
+The [Glob 0.10.2 sources](https://hackage.haskell.org/package/Glob-0.10.2/Glob-0.10.2.tar.gz)
+were inspected but the dependency was not adopted: its default syntax adds
+extensions, and its primitive `[.]` is optimized in isolation before composition.
+That makes the primitive constructor unsuitable for building `name[.]cfg`
+compositionally. This is evidence about that API, not a claim about every possible
+adapter around the package.
+
+Disk fixtures exercise nested relative paths, ordered overrides, wildcard/range
+semantics, hidden files, nonrecursive double stars, filename brackets, missing
+files, directory-read failures and invalid UTF-8 at both root and include sites.
+The configuration-to-firmware witness now starts at `File.load`: workspace limits
+and drive pitch come from actual included files, followed by compilation and
+reconstruction of the expected 80 pulses for 1 mm. The fixture is synthetic and
+does not establish calibration or machine readiness. No device I/O is performed.
 
 ### Motion limits
 

@@ -9,6 +9,7 @@ import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Config.Klipper qualified as Config
 import Fleetholm.Diagnostic qualified as D
 import Fleetholm.Host.Configuration qualified as HostConfig
+import Fleetholm.Host.Configuration.File qualified as File
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Mechanics
@@ -19,6 +20,8 @@ import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
 import Firmware qualified
+import System.FilePath ((</>), takeFileName)
+import System.Info (os)
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -37,7 +40,8 @@ source = T.unlines
 run :: IO ()
 run = do
     includes
-    document <- report (Config.parse "machine.cfg" source)
+    files
+    document <- File.load (fixtureRoot </> "machine.cfg") >>= report
     motion <- report (HostConfig.motion document)
     let model = HostConfig.machine motion
         known = Machine.establish [Machine.X,Machine.Y,Machine.Z] Machine.unknown
@@ -63,11 +67,7 @@ run = do
         (case rejected of
             Left problems -> any (\case Host.PlanningProblem (D.Located _ (Compile.MachineFailure (Machine.OutsideBounds Machine.X))) -> True; _ -> False) problems
             Right _ -> False)
-    let driveFile parent spec = pure $ case (parent,D.locatedValue spec) of
-            ("scale.cfg","drive.cfg") -> Right [("drive.cfg","[stepper_x]\nrotation_distance: 40\nmicrosteps: 16\n")]
-            _ -> Left "unexpected drive include"
-    scaled <- Config.parseWithIncludes driveFile "scale.cfg" (source <> "[include drive.cfg]\n") >>= report
-    pitch <- report (HostConfig.linearPitch "stepper_x" scaled)
+    pitch <- report (HostConfig.linearPitch "drive" document)
     check "rotation distance and microsteps elaborate to a typed step pitch"
         (Steps.stepDistance pitch == millimetres (1/80))
     profile <- right Sim.cartesian
@@ -143,7 +143,7 @@ run = do
 
 includes :: IO ()
 includes = do
-    let resolve parent spec = pure $ case (parent,D.locatedValue spec) of
+    let resolve parent spec = pure $ fmap (map (uncurry file)) $ case (parent,D.locatedValue spec) of
             ("root.cfg","child.cfg") -> Right [("child.cfg","[drive]\na: child\nb: child\n")]
             ("root.cfg","parts/*.cfg") -> Right
                 [("parts/z.cfg","[drive]\na: z\n"),("parts/a.cfg","[drive]\na: a\n")]
@@ -155,7 +155,7 @@ includes = do
             (_,"broken.cfg") -> Left "cannot read broken.cfg"
             (_,"orphan.cfg") -> Right [("orphan.cfg","b: orphan\n")]
             _ -> Right []
-        load = Config.parseWithIncludes resolve "root.cfg"
+        load = Config.parseWithIncludes resolve . file "root.cfg"
         value key = fmap D.locatedValue . Config.option "drive" key
         errors (D.Report _ result) = case result of
             Left problems -> NE.toList problems
@@ -198,3 +198,78 @@ includes = do
     plainLoaded <- load source >>= report
     plainParsed <- report (Config.parse "root.cfg" source)
     check "include-capable parsing preserves the single-source result" (plainLoaded == plainParsed)
+    let aliases parent spec = pure $ case (parent,D.locatedValue spec) of
+            ("root.cfg","aliases/*.cfg") -> Right
+                [ Config.File "aliases/z.cfg" (1 :: Int) "[drive]\na: last\n"
+                , Config.File "aliases/a.cfg" 2 "[include local.cfg]\n" ]
+            ("aliases/a.cfg","local.cfg") -> Right [Config.File "aliases/local.cfg" 3 "[drive]\na: first\nb: nested\n"]
+            ("root.cfg","self.cfg") -> Right [Config.File "another-name.cfg" 0 ""]
+            _ -> Left "unexpected alias lookup context"
+    aliasOrder <- Config.parseWithIncludes aliases (Config.File "root.cfg" 0 "[include aliases/*.cfg]\n") >>= report
+    check "identity neither sorts overrides nor replaces the containing filename"
+        (value "a" aliasOrder == Just "last" && value "b" aliasOrder == Just "nested")
+    aliasCycle <- Config.parseWithIncludes aliases (Config.File "root.cfg" 0 "[include self.cfg]\n")
+    check "different lookup names with equal identity form a cycle" (codes aliasCycle == ["recursive-include"])
+
+file :: FilePath -> T.Text -> Config.File FilePath
+file name = Config.File name name
+
+fixtureRoot :: FilePath
+fixtureRoot = "test" </> "fixtures" </> "configuration"
+
+files :: IO ()
+files = do
+    let root = fixtureRoot
+        parent = root </> "machine.cfg"
+        at = D.Span (D.Source parent 1) 1 1
+        matches patternText expected = do
+            found <- File.resolve parent (D.Located at patternText) >>= right
+            check ("filesystem pattern " ++ T.unpack patternText)
+                (map (takeFileName . Config.filename) found == expected)
+    document <- File.load parent >>= report
+    pitch <- report (HostConfig.linearPitch "drive" document)
+    check "disk includes supply the winning drive scale" (Steps.stepDistance pitch == millimetres (1/80))
+    case Config.option "drive" "rotation_distance" document of
+        Nothing -> fail "missing disk option"
+        Just located -> do
+            let origin = D.source (D.location located)
+            check "disk option points to its actual winning source" (takeFileName (D.sourceName origin) == "20.cfg" && D.sourceLine origin == 2)
+            matches (T.pack (D.sourceName origin)) ["20.cfg"]
+    nested <- File.load (root </> "nested.cfg") >>= report
+    check "relative includes use their containing directory"
+        (fmap D.locatedValue (Config.option "drive" "rotation_distance" nested) == Just "40")
+    matches "parts/*.cfg" ["10.cfg","20.cfg"]
+    matches "parts/?0.cfg" ["10.cfg","20.cfg"]
+    matches "parts/*?*?*.cfg" ["10.cfg","20.cfg"]
+    matches "parts/???.cfg" []
+    matches "parts/[12]0.cfg" ["10.cfg","20.cfg"]
+    matches "parts/[!1]0.cfg" ["20.cfg"]
+    matches "parts/[^1]0.cfg" ["10.cfg"]
+    matches "parts/[]1]0.cfg" ["10.cfg"]
+    matches "parts/[2-1]0.cfg" []
+    matches "parts/[!2-1]0.cfg" ["10.cfg","20.cfg"]
+    matches "parts/[.]hidden.cfg" []
+    matches "parts/.hidden.cfg" [".hidden.cfg"]
+    matches "parts/*[.]cfg" ["10.cfg","20.cfg"]
+    matches "parts/*.cfg/" []
+    matches "parts/*.CFG" (if os == "mingw32" then ["10.cfg","20.cfg"] else [])
+    matches "parts/<10-20>.cfg" []
+    matches "parts/1[[:digit:]].cfg" []
+    matches "tree/**/*.cfg" ["one.cfg"]
+    matches "literal[.cfg" ["literal[.cfg"]
+    cycleResult <- File.load (root </> "cycle.cfg")
+    check "normalized file identity catches a dot-dot cycle"
+        (map D.diagnosticCode (D.reportDiagnostics cycleResult) == ["recursive-include"])
+    absent <- File.load (root </> "absent.cfg")
+    check "root read failure is a located diagnostic"
+        (map D.diagnosticCode (D.reportDiagnostics absent) == ["configuration-read"])
+    missing <- File.load (root </> "missing.cfg")
+    check "missing include and directory read failures accumulate"
+        (map D.diagnosticCode (D.reportDiagnostics missing) == ["missing-include","include-resolution"])
+    encoding <- File.load (root </> "invalid-utf8.cfg")
+    check "invalid UTF-8 is a root diagnostic rather than a decoding exception"
+        (map D.diagnosticCode (D.reportDiagnostics encoding) == ["configuration-read"])
+    includedEncoding <- File.load (root </> "bad-encoding.cfg")
+    check "included decoding failure is attributed to its include directive"
+        (map D.diagnosticCode (D.reportDiagnostics includedEncoding) == ["include-resolution"]
+            && map (takeFileName . D.sourceName . D.source . D.diagnosticSpan) (D.reportDiagnostics includedEncoding) == ["bad-encoding.cfg"])

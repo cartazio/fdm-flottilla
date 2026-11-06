@@ -11,6 +11,10 @@ build-type: Simple
 extra-doc-files: README.md CHANGELOG.md docs/*.md
 extra-source-files: examples/*.gcode tools/*.py tools/*.c pyproject.toml
                     research/generated/*.txt research/proofs/*.smt2 test/compile-fail/*.hs
+                    test/fixtures/configuration/*.cfg test/fixtures/configuration/parts/*.cfg
+                    test/fixtures/configuration/parts/.hidden.cfg
+                    test/fixtures/configuration/tree/*.cfg test/fixtures/configuration/tree/a/*.cfg
+                    test/fixtures/configuration/tree/a/deep/*.cfg
 
 common defaults
     default-language: GHC2024
@@ -132,11 +136,15 @@ library host
     import: defaults
     hs-source-dirs: src/host
     exposed-modules: Fleetholm.Host Fleetholm.Host.Simulation Fleetholm.Host.Configuration
-    other-modules: Fleetholm.Host.Configuration.Number
+                     Fleetholm.Host.Configuration.File
+    other-modules: Fleetholm.Host.Configuration.Number Fleetholm.Host.Configuration.Glob
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:motion,
                    functional-print-controller-fleetholm:backend,
+                   bytestring >=0.12 && <0.13,
+                   directory >=1.3 && <1.4,
+                   filepath >=1.5 && <1.6,
                    text >=2.1 && <2.2
 
 executable fleetholm
@@ -168,6 +176,7 @@ test-suite integration
                    functional-print-controller-fleetholm:backend,
                    bytestring >=0.12 && <0.13,
                    process >=1.6 && <1.7,
+                   filepath >=1.5 && <1.6,
                    text >=2.1 && <2.2
 
 test-suite gcode

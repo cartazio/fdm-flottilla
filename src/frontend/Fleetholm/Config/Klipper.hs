@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Raw configuration candidate; filesystem resolution and autosave are separate.
 -- Author: Carter Schonwald
-module Fleetholm.Config.Klipper (Document, parse, parseWithIncludes, origin, section, option) where
+module Fleetholm.Config.Klipper (Document, File (..), parse, parseWithIncludes, origin, section, option) where
 
 import Control.Monad (foldM)
 import Data.Char (isSpace)
@@ -14,6 +14,11 @@ import Fleetholm.Diagnostic
 
 type Sections = M.Map Text (Span,M.Map Text (Located Text))
 data Document = Document !Span !Sections deriving (Eq, Show)
+-- Lookup names determine include context, diagnostics and override ordering.
+-- Identity determines only recursion; resolving an alias must not reorder it
+-- or change the directory used by its relative includes.
+data File key = File { filename :: !FilePath, identity :: !key, contents :: !Text }
+    deriving (Eq, Show)
 data Pending = Pending Text Text Int Span [Text]
 data Build = Build Sections (Maybe Text) (Maybe Pending) [Diagnostic]
 
@@ -44,18 +49,19 @@ parse :: FilePath -> Text -> Report Document
 parse name input = finish name (foldl' (line name) empty (zip [1..] (T.lines input)))
 
 -- The resolver receives the containing filename and located include pattern.
--- Return stable, normalized filenames with contents; use the same naming scheme
--- for the root. Filename equality detects active recursion, not prior visits.
+-- Return lookup names, stable identities and contents, including for the root.
+-- Identity equality detects active recursion, not prior visits.
 -- Matching and reading belong to the resolver; ordering and overrides belong here.
 -- A resolver failure is a diagnostic, not a partially accepted expansion.
-parseWithIncludes :: Monad m
-    => (FilePath -> Located Text -> m (Either Text [(FilePath,Text)]))
-    -> FilePath -> Text -> m (Report Document)
-parseWithIncludes resolve root input = finish root <$> walk [] root input empty
+parseWithIncludes :: (Monad m, Eq key)
+    => (FilePath -> Located Text -> m (Either Text [File key]))
+    -> File key -> m (Report Document)
+parseWithIncludes resolve root = finish (filename root) <$> walk [] root empty
   where
-    walk parents name contents initial = boundary <$> foldM step (boundary initial) (zip [1..] (T.lines contents))
+    walk parents file initial = boundary <$> foldM step (boundary initial) (zip [1..] (T.lines (contents file)))
       where
-        ancestry = name:parents
+        name = filename file
+        ancestry = identity file:parents
         step state numbered@(number,raw) = case include raw of
             Nothing -> pure (line name state numbered)
             Just (patternText,width) -> do
@@ -67,10 +73,10 @@ parseWithIncludes resolve root input = finish root <$> walk [] root input empty
                     Left message -> pure (problem "include-resolution" message)
                     Right [] | not (T.any (`elem` ("*?[" :: String)) patternText) ->
                         pure (problem "missing-include" ("include file does not exist: " <> patternText))
-                    Right files -> foldM (child at) cleared (sortOn fst files)
-        child at state (filename,childContents)
-            | filename `elem` ancestry = pure (addError at "recursive-include" ("recursive include of " <> T.pack filename) state)
-            | otherwise = walk ancestry filename childContents state
+                    Right files -> foldM (child at) cleared (sortOn filename files)
+        child at state included
+            | identity included `elem` ancestry = pure (addError at "recursive-include" ("recursive include of " <> T.pack (filename included)) state)
+            | otherwise = walk ancestry included state
 
 -- Match the pinned loader's anchored, greedy section recognizer before INI
 -- whitespace/semicolon handling. The last ] closes the header; suffixes are

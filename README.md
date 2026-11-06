@@ -72,7 +72,9 @@ does not import test fixtures.
 The configuration library retains located raw options. `Config.Klipper.parse`
 accepts a single source; `parseWithIncludes` expands includes using a caller-supplied
 resolver, preserving override order and detecting active recursion. A disk/glob
-resolver is not yet supplied. `Host.Configuration.motion`
+adapter is available as `Host.Configuration.File.load`, with strict UTF-8 input,
+relative includes and filename-pattern matching. File identity is separate from
+the name used for lookup and diagnostics. `Host.Configuration.motion`
 elaborates Cartesian/CoreXY workspace and velocity/acceleration limits. These
 values feed the existing machine model and compiler settings. `linearPitch`
 elaborates rotation distance, microsteps, full steps and compound gearing into
