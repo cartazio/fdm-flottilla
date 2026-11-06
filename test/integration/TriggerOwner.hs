@@ -30,10 +30,21 @@ run :: C.Instant C.Host -> Connection.Session link device a -> a -> IO ()
 run now connection metadata = do
     samples <- right (E.sampling 180 4 12000 False)
     timing <- right (Owner.schedule (C.tick 1200000) 360000 1200000)
-    let plan = Owner.Plan (T.group 2) (E.input 1) (Owner.motor (S.objectId 0) :| []) samples timing
+    let plan = Owner.Plan (T.group 2) (Owner.OnEndstop (E.input 1) samples) (Owner.motor (S.objectId 0) :| []) timing
         setupBy = C.after (seconds 1) now
         begin = Owner.begin plan metadata now setupBy (C.after (seconds 60) now) connection
     initial <- right begin
+    watchdog <- right (Owner.begin plan {Owner.detection=Owner.NoEndstop}
+        metadata now setupBy (C.after (seconds 60) now) connection)
+    (wat1,b1) <- exchange [25,2,1200000,360000,4] [] (now,watchdog)
+    (wat2,b2) <- exchange [28,0,2] [] (wat1,b1)
+    (wat3,b3) <- exchange [26,2,2400000] [] (wat2,b2)
+    let ((),requested) = Owner.run b3 (Owner.cancel T.pastEndTime)
+    (_,watchdogDone) <- exchange [27,2,3] [[29,2,0,3,0]] (wat3,requested)
+    check "watchdog-only motion arms a timeout and cleans up without touching an endstop"
+        (case (Owner.result watchdogDone,Owner.release watchdogDone) of
+            (Just report,Just _) -> T.triggerReason report == T.pastEndTime
+            _ -> False)
     let (lateSetup,missedSetup) = Owner.run initial (Owner.service setupBy Replay.Contiguous)
     check "an unstarted setup expires independently of the activation deadline"
         (lateSetup == Left (Owner.Lifecycle (Owner.SetupExpired setupBy)) && Owner.result missedSetup == Nothing)

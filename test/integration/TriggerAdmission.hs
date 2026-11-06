@@ -36,7 +36,7 @@ run = do
             check "trigger admission agrees with the reachable counter endpoints"
                 (not (isLeft (Host.admit now deadline tracked schedule)) == expected)
             check "schedule retains the unwrapped initial watchdog expiry"
-                (Trigger.firstSample schedule == C.tick start
+                (Trigger.startTick schedule == C.tick start
                     && Trigger.initialExpiry schedule == C.tick (start+1200000))
         schedule <- right (Trigger.schedule (C.tick (origin+2400000)) 360000 1200000)
         let finalTick = C.tick (origin+3600000)

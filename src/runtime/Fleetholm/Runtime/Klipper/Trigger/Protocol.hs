@@ -3,7 +3,7 @@
 -- Trigger lifecycle independent of connection ownership and I/O arbitration.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Trigger.Protocol
-    ( Motor, motor, motorNumber, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
+    ( Motor, motor, motorNumber, Schedule, schedule, startTick, initialExpiry, ScheduleProblem (..), Detection (..), Plan (..)
     , State, Control, run, prepare, Preparation (..), Failure (..)
     , Batch, payloads, Ticket, ticket, offer, processed, observe, advance, cancel, cancelAt
     , result, failure, nextWake, withdrawRequested ) where
@@ -41,13 +41,18 @@ schedule at reportTicks leaseTicks
     | reportTicks >= leaseTicks = Left ReportNotBeforeExpiry
     | leaseTicks >= 2147483648 = Left ExpiryOutsideTimerHorizon
     | otherwise = Right (Schedule at reportTicks leaseTicks)
-firstSample, initialExpiry :: Schedule device -> C.Tick device
-firstSample (Schedule at _ _) = at
+startTick, initialExpiry :: Schedule device -> C.Tick device
+startTick (Schedule at _ _) = at
 initialExpiry (Schedule at _ lease) = C.tick (C.tickCount at + toInteger lease)
 
+-- Watchdog expiry and explicit host requests exist independently of a switch.
+-- Retraction can retain that protection while moving away from a pressed input.
+-- NoEndstop neither samples nor disables an input owned by another operation.
+data Detection sensor device = NoEndstop | OnEndstop !(E.Input sensor device) !(E.Sampling device)
+    deriving (Eq,Show)
 data Plan event sensor device = Plan
-    { triggerGroup :: !(T.Group event device), input :: !(E.Input sensor device)
-    , motors :: !(NonEmpty (Motor device)), samples :: !(E.Sampling device), timing :: !(Schedule device)
+    { triggerGroup :: !(T.Group event device), detection :: !(Detection sensor device)
+    , motors :: !(NonEmpty (Motor device)), timing :: !(Schedule device)
     } deriving (Eq,Show)
 data Preparation = InvalidDeadline | InvalidSetupDeadline | DuplicateObjects ![Word8]
     | Dictionary !D.Problem | Payload !W.FrameProblem deriving (Eq,Show)
@@ -72,14 +77,15 @@ data Phase event device = Ready !Stage ![W.Payload] | Waiting !Stage !(Ticket ev
     | Monitoring | Finished deriving (Eq,Show)
 data State event sensor device = State
     { phase :: !(Phase event device), plan :: !(Plan event sensor device), tags :: !(T.Tags device)
-    , disable :: !W.Payload, attachments :: ![W.Payload], arm :: ![W.Payload]
+    , disable :: ![W.Payload], attachments :: ![W.Payload], arm :: ![W.Payload]
     , setupDeadline :: !(C.Instant C.Host), deadline :: !(C.Instant C.Host), requested :: !(Maybe T.Reason)
     , scheduled :: !(Maybe (C.Instant C.Host,T.Reason))
     , observed :: !(Maybe (T.Report event device)), installed :: !Word32, desired :: !Word32
     , serial :: !Integer, failed :: !(Maybe Failure) } deriving (Eq,Show)
 
--- Objects must be configured and exclusively owned by this operation, with no
--- old input sampling or foreign motor-stop registrations. Other operations may
+-- The group/motors must be configured and exclusively owned by this operation,
+-- with no foreign motor-stop registrations. OnEndstop additionally owns its
+-- configured input, with no old sampling. Other operations may
 -- use the same connection if they preserve these object and timing contracts.
 -- Admit setup before the first movement, and do not reset the attached motors
 -- during this activation. Failure retains state; it does not establish cleanup.
@@ -90,12 +96,11 @@ prepare specification dictionary now setupBy expires = do
     if expires <= now then Left InvalidDeadline else pure ()
     if setupBy <= now || setupBy > expires then Left InvalidSetupDeadline else pure ()
     let target = triggerGroup specification
-        sensor = input specification
-        objects = T.number target : E.number sensor : [oid | Motor oid <- NE.toList (motors specification)]
+        sensors = case detection specification of NoEndstop -> []; OnEndstop sensor _ -> [E.number sensor]
+        objects = T.number target : sensors ++ [oid | Motor oid <- NE.toList (motors specification)]
         duplicates = [oid | oid:_:_ <- group (sort objects)]
     if null duplicates then pure () else Left (DuplicateObjects duplicates)
     codec <- first Dictionary (T.resolve dictionary)
-    endstop <- first Dictionary (E.resolveSetup dictionary)
     let Schedule firstTick period _ = timing specification
         at = C.lowWord firstTick
         expiry = C.wireValue (C.lowWord (initialExpiry (timing specification)))
@@ -103,10 +108,15 @@ prepare specification dictionary now setupBy expires = do
     start <- payload (T.encode codec target (T.Start at period T.commsTimeout))
     attach <- traverse (\(Motor oid) -> payload (T.encodeStop codec target (S.objectId oid))) (NE.toList (motors specification))
     timeout <- payload (T.encode codec target (T.SetTimeout (C.wireTick expiry)))
-    sample <- payload (E.encodeArm endstop sensor at (samples specification) target T.endstopHit)
-    stopSampling <- payload (E.encodeDisable endstop sensor)
+    (sampling,stopSampling) <- case detection specification of
+        NoEndstop -> pure ([],[])
+        OnEndstop sensor samples -> do
+            endstop <- first Dictionary (E.resolveSetup dictionary)
+            sample <- payload (E.encodeArm endstop sensor at samples target T.endstopHit)
+            disabled <- payload (E.encodeDisable endstop sensor)
+            pure ([sample],[disabled])
     let initial = Ticket 0
-    pure (Batch initial [start],State (Waiting Starting initial) specification codec stopSampling attach [timeout,sample]
+    pure (Batch initial [start],State (Waiting Starting initial) specification codec stopSampling attach (timeout:sampling)
         setupBy expires Nothing Nothing Nothing expiry expiry 1 Nothing)
 
 newtype Control event sensor device value = Control (State.State (State event sensor device) value)
@@ -220,7 +230,7 @@ cleanup = do
     let why = maybe T.hostRequest id (requested state)
     case W.payload (T.encode (tags state) (triggerGroup (plan state)) (T.Fire why)) of
         Left problem -> stop (Encoding problem)
-        Right body -> ready Cleaning [disable state,body]
+        Right body -> ready Cleaning (disable state ++ [body])
 normalize :: Control event sensor device ()
 normalize = do
     state <- Control State.get

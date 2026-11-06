@@ -2,7 +2,7 @@
 -- Exclusive connection adapter for the independently composable protocol.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Trigger
-    ( Motor, motor, motorNumber, Schedule, schedule, firstSample, initialExpiry, ScheduleProblem (..), Plan (..)
+    ( Motor, motor, motorNumber, Schedule, schedule, startTick, initialExpiry, ScheduleProblem (..), Detection (..), Plan (..)
     , Session, Control, run, begin, StartProblem (..), Problem (..), Failure (..)
     , cancel, cancelAt, withdrawn, result, release, failure, nextWake, service, receive, complete ) where
 
@@ -18,7 +18,7 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Publish qualified as Publish
-import Fleetholm.Runtime.Klipper.Trigger.Protocol (Motor,motor,motorNumber,Schedule,schedule,firstSample,initialExpiry,ScheduleProblem (..),Plan (..),Failure (..))
+import Fleetholm.Runtime.Klipper.Trigger.Protocol (Motor,motor,motorNumber,Schedule,schedule,startTick,initialExpiry,ScheduleProblem (..),Detection (..),Plan (..),Failure (..))
 import Fleetholm.Runtime.Klipper.Trigger.Protocol qualified as P
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Outbox qualified as Outbox

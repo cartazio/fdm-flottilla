@@ -12,12 +12,12 @@ import Fleetholm.Runtime.Klipper.Trigger qualified as Trigger
 
 data TimingProblem device = DeadlineNotFuture !(C.Instant C.Host) !(C.Instant C.Host)
     | Clock !(Tracking.Problem device)
-    | SampleNotAfterDeadline !(C.Tick device) !(O.Bounds device)
+    | StartNotAfterDeadline !(C.Tick device) !(O.Bounds device)
     | TimerHorizon !(C.Tick device) !(O.Bounds device) deriving (Eq,Show)
 data StartProblem link device = Timing !(NonEmpty (TimingProblem device))
     | Activation !(Trigger.StartProblem link) deriving (Eq,Show)
 
--- Admit the initial report, sampling and expiry timers for any dispatch in
+-- Admit the initial report, optional sampling and expiry timers for dispatch in
 -- [now,setupBy). This uses the caller's continuing epoch and rate-band evidence.
 -- The expiry is later than the first report/sample, so checking the latest
 -- deadline endpoint and the earliest counter suffices for all three timers.
@@ -29,11 +29,11 @@ admit now setupBy tracked schedule
     | otherwise = do
         current <- first ((:| []) . Clock) (Tracking.predict tracked now)
         latest <- first ((:| []) . Clock) (Tracking.predict tracked setupBy)
-        let sample = Trigger.firstSample schedule
+        let start = Trigger.startTick schedule
             expiry = Trigger.initialExpiry schedule
             earliestCounter = C.tickCount (C.floorTick (O.lower current))
-            faults = [SampleNotAfterDeadline sample latest
-                     | fromInteger (C.tickCount sample) <= C.tickCoordinate (O.upper latest)]
+            faults = [StartNotAfterDeadline start latest
+                     | fromInteger (C.tickCount start) <= C.tickCoordinate (O.upper latest)]
                 ++ [TimerHorizon expiry current | C.tickCount expiry-earliestCounter >= 2147483648]
         case faults of [] -> Right (); problem:rest -> Left (problem :| rest)
 

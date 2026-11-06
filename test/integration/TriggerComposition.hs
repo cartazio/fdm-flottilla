@@ -29,7 +29,7 @@ run now connection metadata = do
     dictionary <- maybe (fail "identified connection required") pure (Connection.dictionary connection)
     samples <- right (E.sampling 180 4 12000 False)
     timing <- right (P.schedule (C.tick 1200000) 360000 1200000)
-    (start,initial) <- right (P.prepare (P.Plan (T.group 2) (E.input 1) (P.motor (S.objectId 0) :| []) samples timing)
+    (start,initial) <- right (P.prepare (P.Plan (T.group 2) (P.OnEndstop (E.input 1) samples) (P.motor (S.objectId 0) :| []) timing)
         dictionary now (C.after (seconds 1) now) (C.after (seconds 60) now))
     -- Establish three batches using the same physical connection. Completion
     -- is tied to actual processed receipts, not to a call to the encoder.

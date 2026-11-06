@@ -1,0 +1,12 @@
+{
+  "commands": {
+    "config_trsync oid=%c": 24,
+    "trsync_start oid=%c report_clock=%u report_ticks=%u expire_reason=%c": 25,
+    "trsync_set_timeout oid=%c clock=%u": 26,
+    "trsync_trigger oid=%c reason=%c": 27,
+    "stepper_stop_on_trigger oid=%c trsync_oid=%c": 28
+  },
+  "responses": {
+    "trsync_state oid=%c can_trigger=%c trigger_reason=%c clock=%u": 29
+  }
+}

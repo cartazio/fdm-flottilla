@@ -2,7 +2,7 @@
 {-# LANGUAGE GADTs #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, Axis, axis, prepare, prepareAxes, preparePlan, prepareLowering, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
+module BufferedMotion (Motor, Axis, axis, prepare, prepareAxes, preparePlan, prepareLowering, publish, Peer, initial, accept, verify, positionAt, positionLaw, halt, requireHalted) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -108,22 +108,23 @@ initial = Peer 0 Nothing [] False
 
 -- Commanded pulse count at a fixture timer coordinate, not a mechanical sensor.
 positionAt :: C.Tick device -> Peer device -> IO Int32
-positionAt _ (Peer origin Nothing _ _) = pure origin
-positionAt now (Halted at position) = do
-    check "stopped-position observation follows the trigger" (now >= at)
-    pure position
-positionAt now (Peer origin (Just epoch) reversed _) = do
-    pulses <- Firmware.executeFrom epoch (reverse reversed)
-    pure (origin + sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
-        | (direction,at) <- pulses, at <= now])
+positionAt now peer = do
+    case peer of
+        Halted at _ -> check "stopped-position observation follows the trigger" (now >= at)
+        _ -> pure ()
+    law <- positionLaw peer
+    pure (law now)
 
--- Fixture switch threshold derived from the received pulse stream, independently
--- of the host's plan. A threshold after n pulses is not a measured tool position.
-pulseAt :: Int -> Peer device -> IO (Maybe (C.Tick device))
-pulseAt count (Peer _ (Just epoch) reversed _) | count > 0 = do
+-- Decode once for the timer driver's pure GPIO callback. A switch threshold on
+-- this counter persists across stop/reset/retract; it is not a per-batch pulse.
+-- This is a scripted switch law, not a mechanical sensor model.
+positionLaw :: Peer device -> IO (C.Tick device -> Int32)
+positionLaw (Halted _ position) = pure (const position)
+positionLaw (Peer origin Nothing _ _) = pure (const origin)
+positionLaw (Peer origin (Just epoch) reversed _) = do
     pulses <- Firmware.executeFrom epoch (reverse reversed)
-    pure (case drop (count-1) pulses of (_,at):_ -> Just at; [] -> Nothing)
-pulseAt _ _ = pure Nothing
+    pure (\now -> origin + sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
+        | (direction,at) <- pulses, at <= now])
 
 -- A trigger discards queued pulses and retains the commanded counter.
 halt :: C.Tick device -> Peer device -> IO (Peer device)

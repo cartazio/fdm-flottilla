@@ -5,6 +5,7 @@ module Trigger (run) where
 import Control.Monad (forM_,unless)
 import Data.ByteString qualified as B
 import Data.Either (isLeft)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Word (Word32)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
@@ -16,6 +17,8 @@ import Fleetholm.Backend.Klipper.Trigger qualified as T
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Diagnostic
+import Fleetholm.Mechanics (seconds)
+import Fleetholm.Runtime.Klipper.Trigger.Protocol qualified as P
 
 check :: String -> Bool -> IO ()
 check label ok = unless ok (fail label)
@@ -56,6 +59,14 @@ run = do
     check "single-sample triggering does not require an unused oversampling period"
         (E.encodeArm setup input (C.wireTick 1200000) single group T.endstopHit
             == wire [21,1,1200000,0,1,12000,1,0,1])
+    triggerOnly <- B.readFile "test/fixtures/protocol/trigger-only-dictionary.json" >>= right . Dictionary.parse
+    timing <- right (P.schedule (C.tick 1200000) 360000 1200000)
+    let watchdog = P.Plan group P.NoEndstop (P.motor (S.objectId 2) :| []) timing
+        prepare plan = P.prepare plan triggerOnly (C.hostTime (seconds 0))
+            (C.hostTime (seconds 1)) (C.hostTime (seconds 5))
+    _ <- right (prepare watchdog)
+    check "watchdog-only preparation needs no endstop schemas; selecting an endstop still requires them"
+        (isLeft (prepare watchdog {P.detection=P.OnEndstop input samples}))
     -- No inference from clock=0: task reports can wrap to zero, while explicit
     -- trigger replies always contain zero. The wire has no origin discriminator.
     forM_ [(active,reason,clock) | active <- [0,1], reason <- [0..255], clock <- [0,1200500,maxBound]] $ \(active,reason,clock) -> do

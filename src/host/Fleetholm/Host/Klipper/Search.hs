@@ -34,7 +34,7 @@ data Options = Options
 data Problem device = MotionTiming !(Preload.TimingProblem device)
     | TriggerTiming !(HostTrigger.TimingProblem device)
     | MotorMismatch ![Word8] ![Word8]
-    | SamplingAfterMotion !(C.Tick device) !(C.Tick device)
+    | MonitoringAfterMotion !(C.Tick device) !(C.Tick device)
     | NoCleanupBudget !(C.Instant C.Host) !(C.Instant C.Host)
     deriving (Eq,Show)
 
@@ -48,14 +48,14 @@ admit now options tracked batch plan = case faults of
   where
     moving = sort (NE.toList (Preload.objects batch))
     attached = sort (map Trigger.motorNumber (NE.toList (Trigger.motors plan)))
-    sample = Trigger.firstSample (Trigger.timing plan)
+    monitor = Trigger.startTick (Trigger.timing plan)
     start = Preload.earliestStart batch
     cutoff = Tracking.pastTick tracked (Preload.endTick batch)
     collect wrap = either (map wrap . NE.toList) (const [])
     faults = collect MotionTiming (Preload.admit now (setupBy options) tracked batch)
         ++ collect TriggerTiming (HostTrigger.admit now (setupBy options) tracked (Trigger.timing plan))
         ++ [MotorMismatch moving attached | moving /= attached]
-        ++ [SamplingAfterMotion sample start | sample > start]
+        ++ [MonitoringAfterMotion monitor start | monitor > start]
         ++ [NoCleanupBudget cutoff (finishBy options) | cutoff >= finishBy options]
 
 -- The actuator type was existentially erased when channels entered the batch.

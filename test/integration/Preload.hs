@@ -136,8 +136,8 @@ run = do
     sampling <- right (Endstop.sampling 10 4 100 False)
     schedule <- right (Trigger.schedule (Preload.earliestStart batch) 100000 1000000)
     let motor = Trigger.motor . Image.objectId
-        trigger = Trigger.Plan (TriggerCodec.group 3) (Endstop.input 2)
-            (motor linear :| [motor rotary]) sampling schedule
+        trigger = Trigger.Plan (TriggerCodec.group 3) (Trigger.OnEndstop (Endstop.input 2) sampling)
+            (motor linear :| [motor rotary]) schedule
         options = Search.Options deadline (C.hostTime (seconds 7)) Replay.Contiguous
     _ <- right (Search.admit now options tracked batch trigger)
     _ <- right (Search.admit now options tracked permuted trigger)
@@ -153,7 +153,7 @@ run = do
         (case Search.admit now options {Search.finishBy=stopAt} tracked batch
                 trigger {Trigger.motors=motor linear :| [],Trigger.timing=late} of
             Left faults -> any (\case Search.MotorMismatch _ _ -> True; _ -> False) faults
-                && any (\case Search.SamplingAfterMotion _ _ -> True; _ -> False) faults
+                && any (\case Search.MonitoringAfterMotion _ _ -> True; _ -> False) faults
                 && any (\case Search.NoCleanupBudget _ _ -> True; _ -> False) faults
             Right _ -> False)
     afterSearch <- right (Tracking.predict tracked stopAt)

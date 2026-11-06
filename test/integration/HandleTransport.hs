@@ -28,6 +28,7 @@ import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (isLeft)
 import Data.IORef (newIORef, modifyIORef', readIORef)
+import Data.Int (Int32)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Word (Word16)
@@ -140,8 +141,9 @@ run = do
                         samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
                         triggerSchedule <- liftIO (right (TriggerRuntime.schedule firstTick 360000 1200000))
                         cancelAt <- Port.now
-                        let stopPlan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware)
-                                (TriggerRuntime.motor (Image.objectId binding) :| []) samples triggerSchedule
+                        let stopPlan = TriggerRuntime.Plan (stopGroup hardware)
+                                (TriggerRuntime.OnEndstop (switchInput hardware) samples)
+                                (TriggerRuntime.motor (Image.objectId binding) :| []) triggerSchedule
                             expires = C.after (seconds 5) cancelAt
                             setupBy = min horizon (C.after (seconds 1) cancelAt)
                             requestedAt = C.after (seconds 2) cancelAt
@@ -311,7 +313,7 @@ searchMotion mode dictionary identified = do
     let motors = case secondBinding hardware of
             Nothing -> TriggerRuntime.motor (Image.objectId binding) :| []
             Just second -> TriggerRuntime.motor (Image.objectId second) :| [TriggerRuntime.motor (Image.objectId binding)]
-        plan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware) motors samples schedule
+        plan = TriggerRuntime.Plan (stopGroup hardware) (TriggerRuntime.OnEndstop (switchInput hardware) samples) motors schedule
     refused <- Search.run options tracked batch plan {TriggerRuntime.motors=
         TriggerRuntime.motor (Image.objectId binding) :| [TriggerRuntime.motor (Image.objectId binding)]}
         (const (pure ())) (Right ()) ready
@@ -377,16 +379,45 @@ searchMotion mode dictionary identified = do
 retractMotion :: Configured device -> Steps.StepIndex BufferedMotion.Motor
     -> Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
 retractMotion hardware initial connection = do
+    (pressed,observed) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) connection
+    liftIO (check "a new operation does not erase the pressed switch"
+        (not (QueryCodec.pinHigh (QueryOwner.reading pressed))))
+    (report,raw,after,retracted) <- moveFromIndex hardware initial
+        (millimetres (-0.25)) (millimetresPerSecond 1) TriggerRuntime.NoEndstop observed
+    liftIO (check "post-stop clock reset preserves the counter and retraction starts from the reconciled index"
+        (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime
+            && QueryOwner.reading raw == 20
+            && Steps.stepCount (QueryOwner.reading after) == Steps.stepCount initial-20))
+    (released,ready) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) retracted
+    liftIO (check "retraction releases the same switch before a second approach"
+        (QueryCodec.pinHigh (QueryOwner.reading released)
+            && QueryOwner.issuedAt released >= QueryOwner.receivedAt after))
+    samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
+    (secondReport,secondRaw,secondIndex,reprobed) <- moveFromIndex hardware (QueryOwner.reading after)
+        (millimetres 0.5) (millimetresPerSecond 0.5)
+        (TriggerRuntime.OnEndstop (switchInput hardware) samples) ready
+    (pressedAgain,_) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) reprobed
+    liftIO (check "slower reprobe stops at the persistent switch threshold, not a per-batch pulse ordinal"
+        (TriggerCodec.triggerReason secondReport == TriggerCodec.endstopHit
+            && QueryOwner.reading secondRaw == 40 && Steps.stepCount (QueryOwner.reading secondIndex) == 40
+            && not (QueryCodec.pinHigh (QueryOwner.reading pressedAgain))))
+
+moveFromIndex :: Configured device -> Steps.StepIndex BufferedMotion.Motor -> Quantity Length Double -> Quantity Speed Double
+    -> TriggerRuntime.Detection LimitSwitch device
+    -> Connection.Session link device (Either Configure.Attempt ())
+    -> Port.Transport link (TriggerCodec.Report MotionStop device,QueryOwner.Sample Int32,
+        QueryOwner.Sample (Steps.StepIndex BufferedMotion.Motor),Connection.Session link device (Either Configure.Attempt ()))
+moveFromIndex hardware initial displacement speed detection connection = do
     (settled,tracked) <- queryClock connection
     now <- Port.now
     let setupBy = C.after (seconds 2) now
         options = Search.Options setupBy (C.after (seconds 5) now) Replay.Contiguous
         binding = motorBinding hardware
-        x = fromInteger (Steps.stepCount initial) / 80
-        location = Span (Source "retract" 1) 1 1
-    start <- liftIO (maybe (fail "invalid fixture start") pure (IR.position (IR.XYZE x 0 0 0)))
-    target <- liftIO (maybe (fail "invalid fixture target") pure (IR.position (IR.XYZE (x-0.25) 0 0 0)))
-    feed <- liftIO (maybe (fail "invalid fixture feed") pure (IR.feedRate 1))
+        x = scale (fromInteger (Steps.stepCount initial)) (millimetres (1/80))
+        location = Span (Source "probe-cycle" 1) 1 1
+    start <- liftIO (maybe (fail "invalid fixture start") pure (IR.position (IR.XYZE (inMillimetres x) 0 0 0)))
+    target <- liftIO (maybe (fail "invalid fixture target") pure (IR.position (IR.XYZE (inMillimetres (add x displacement)) 0 0 0)))
+    feed <- liftIO (maybe (fail "invalid fixture feed") pure (IR.feedRate (inMillimetresPerSecond speed)))
     (profile,lowering) <- BufferedMotion.prepareLowering tracked setupBy settled
     let Host.Report _ compiled = Host.fromIR (Sim.planner profile) Path.EndpointKnots start
             (IR.Program [Located location (IR.Move (IR.Motion target feed))])
@@ -395,21 +426,17 @@ retractMotion hardware initial connection = do
     (before,ready) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId binding)) settled
     expected <- liftIO (right (Position.expect binding output before))
     batch <- liftIO (right (Preload.assemble (freeMoves hardware) (Preload.channel binding output :| [])))
-    samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
     schedule <- liftIO (right (TriggerRuntime.schedule (Preload.earliestStart batch) 600000 4800000))
-    let plan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware)
-            (TriggerRuntime.motor (Image.objectId binding) :| []) samples schedule
+    let plan = TriggerRuntime.Plan (stopGroup hardware) detection
+            (TriggerRuntime.motor (Image.objectId binding) :| []) schedule
     outcome <- Search.run options tracked batch plan (const (pure ())) (Right ()) ready
     case outcome of
         Search.Finished report counters released -> do
             after <- liftIO (right (Position.reconcile expected counters))
             raw <- liftIO (maybe (fail "retraction omitted counter") pure (Search.counter (Image.objectId binding) counters))
-            liftIO (check "post-stop clock reset preserves the counter and the next move starts from the reconciled index"
-                (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime
-                    && QueryCodec.positionCount (QueryOwner.reading before) == 40
-                    && QueryOwner.reading raw == 20
-                    && Steps.stepCount (QueryOwner.reading after) == Steps.stepCount initial-20
-                    && Connection.inFlight released == 0 && not (Connection.writePending released)))
+            liftIO (check "each cycle leg settles command/write ownership"
+                (Connection.inFlight released == 0 && not (Connection.writePending released)))
+            pure (report,raw,after,released)
         _ -> liftIO (fail (show outcome))
 
 timedPeer :: String -> Bool
@@ -591,6 +618,7 @@ peer mode compressed input output = do
     loop Stream.empty ((sequence',ConfigurationPeer.initial sequence',UARTPeer.initialPeer,Map.empty),Timers.empty)
   where
     motionFor = Map.findWithDefault BufferedMotion.initial
+    switchHigh position = not (contactPeer mode) || position < 40
     stopMotor at moving motor = do
         stopped <- BufferedMotion.halt at (motionFor motor moving)
         pure (Map.insert motor stopped moving)
@@ -609,8 +637,8 @@ peer mode compressed input output = do
         | not (timedPeer mode) = pure pair
         | otherwise = do
             now <- FixtureClock.sample
-            contact <- if contactPeer mode then BufferedMotion.pulseAt 40 (motionFor 1 motion) else pure Nothing
-            let high at = maybe True (at <) contact
+            position <- BufferedMotion.positionLaw (motionFor 1 motion)
+            let high at = switchHigh (position at)
                 (events,next) = Timers.advance high now timers
             state <- foldM event (sequence',configuration,registers,motion) events
             pure (state,next)
@@ -670,6 +698,17 @@ peer mode compressed input output = do
                                 <> W.encodeInt32 W.NativeBits position
                     payload <- right (W.payload response)
                     pure (payload,state,False,False)
+                22 -> do
+                    fields <- integers body
+                    (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
+                    response <- integers raw
+                    at <- FixtureClock.sample
+                    position <- BufferedMotion.positionAt at (motionFor 1 motion)
+                    observed <- case response of
+                        [23,oid,homing,clock,_] -> pure [23,oid,homing,clock,if switchHigh position then 1 else 0]
+                        _ -> fail "invalid fixture endstop query response"
+                    payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits) observed)))
+                    pure (payload,(expected,changed,registers,motion),False,False)
                 27 -> do
                     fields <- integers body
                     group <- case fields of [27,oid,_] -> pure oid; _ -> fail "malformed trigger command"

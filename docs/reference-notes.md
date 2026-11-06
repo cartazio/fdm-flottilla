@@ -4279,12 +4279,57 @@ it sets the timer anchor and clears `SF_NEED_RESET`, leaving the position counte
 alone. Each new fixture batch must start with that reset. Its decoded pulse trace
 starts afresh, with the retained counter as its origin. The second publication
 again loses its first queue acknowledgment, exercising replay across the reused
-connection. Both monitored operations settle cleanup and readback. This test first
+connection. Every monitored operation settles cleanup and readback. This test first
 failed at the peer's unsupported post-stop reset and then passed with counter
 preservation; resetting the count to zero would produce -20 instead of 20 and
-fail reconciliation. It exercises resumption, not a complete homing procedure:
-switch-release verification, a second approach, and reference-setting policy are
-still separate work.
+fail reconciliation.
+
+### A watchdog does not imply an endstop condition
+
+An endstop may remain pressed while a motor starts retracting. Arming the same
+contact condition for that move would immediately stop it. The first fixture
+missed this: its switch changed on the fortieth pulse of each batch, so resetting
+the batch inadvertently erased contact. Replacing that law with a threshold on
+the retained counter exposed the immediate stop in the connected test. The host
+needed a real distinction, not a special case that made the fixture pass.
+
+The provisional trigger plan therefore contains one sum:
+
+```haskell
+data Detection sensor device
+    = NoEndstop
+    | OnEndstop (Input sensor device) (Sampling device)
+```
+
+Both alternatives start the trigger group, attach its motors, install and renew
+the watchdog, and settle an explicit stop. Only `OnEndstop` resolves the endstop
+schemas, arms sampling, and disables that sampling before cleanup. `NoEndstop`
+does not touch an unrelated input. Pairing the input with its sampling settings
+also avoids states with one but not the other. The schedule accessor is now
+`startTick`: reporting starts there even when there is no input to sample.
+Existing deadline, receipt, cancellation, and retained-failure semantics are shared.
+
+The connected test now executes this sequence on one configured connection:
+
+| Operation | Detection | Commanded count | Switch query afterward |
+|---|---|---|---|
+| First approach at 1 mm/s | Endstop | 0 to 40; requested endpoint 80 | Pressed |
+| Retract 0.25 mm at 1 mm/s | Watchdog only | 40 to 20 | Released |
+| Approach at 0.5 mm/s | Endstop | 20 to 40; requested endpoint 60 | Pressed |
+
+Timer sampling and direct pin queries use the same persistent counter threshold.
+The third row distinguishes this model from the old per-batch ordinal: the
+second contact follows 20 new pulses, not 40. Counter queries, host-index
+reconciliation, and compilation of the next leg all use the actual previous
+result. No physical-reference assignment is implied. A production homing policy
+still needs explicit treatment of missing release/contact, permitted travel,
+kinematic reconstruction, calibration, and uncertainty.
+
+The cycle requires no additional runtime language: its control flow is ordinary
+Haskell composition of the existing library operations. Tests check the exact
+watchdog-only command sequence and successful preparation against a dictionary
+with no endstop schemas; selecting `OnEndstop` against that dictionary fails.
+This sum and the surrounding APIs remain subject to Carter's design approval.
 
 ## Remaining review and work
 

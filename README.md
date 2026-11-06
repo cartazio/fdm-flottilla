@@ -203,7 +203,7 @@ the existing runner and cleanup path; `ClockTracking.pastTick` can derive a
 conservative request time beyond a search tick. Compiled batches retain an end
 bound that includes dwell and stationary channels. `Host.Klipper.Search` now
 composes finite publication, trigger monitoring, settled cleanup and per-motor
-counter readback on one connection. It checks matching motor sets and sampling
+counter readback on one connection. It checks matching motor sets and monitoring
 placement before sending, and retains the current owner and earlier observations
 on failure. Pipe witnesses cover no contact, timer-driven contact at counter 40,
 renewal through a complete 80-pulse move, firmware expiry when active reports are
@@ -217,10 +217,13 @@ indices 40 and 20 using a pre-move counter/index correspondence, binding directi
 and bounds over all compiled prefixes. It preserves observation intervals and
 rejects missing, out-of-order or out-of-trace readings. Kinematic reconciliation,
 retract/reprobe policy and physical reference establishment remain unfinished host
-work. A connected Cartesian test does feed the reconciled index into a subsequent
-reverse move through the same library operations and connection: stopping at count
-40, resetting the step clock without zeroing the counter, and retracting 20 steps
-leaves count 20. This establishes post-stop command continuity, not homing accuracy.
+work. A connected Cartesian test feeds the reconciled index into retraction and
+a slower second approach through the same library operations and connection.
+It observes the pressed switch at count 40, retracts to 20, queries release, then
+reprobes to 40. `Trigger.Detection` separates `NoEndstop` from `OnEndstop input sampling`;
+both retain watchdog protection and motor stop cleanup. The scripted switch uses
+the persistent counter, so a reset or a new batch cannot manufacture release.
+This establishes command/protocol continuity, not homing accuracy.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay
