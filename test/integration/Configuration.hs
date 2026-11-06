@@ -16,6 +16,7 @@ import Fleetholm.Mechanics
 import Fleetholm.Motion.Machine qualified as Machine
 import Fleetholm.Motion.Compile qualified as Compile
 import Fleetholm.Motion.Extrusion qualified as Extrusion
+import Fleetholm.Motion.Junction qualified as Junction
 import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
@@ -56,9 +57,8 @@ run = do
         (Machine.admit model known (point 0 0 0) (point 236 0 0) == Left (Machine.OutsideBounds Machine.X NE.:| []))
     check "configuration never establishes physical reference knowledge"
         (Machine.admit model Machine.unknown (point 0 0 0) (point 1 0 0) == Left (Machine.MustReference Machine.X NE.:| []))
-    extruder <- right (Extrusion.policy (Extrusion.Spec (millimetres 0.4) (squareMillimetres 2.4)
-        (squareMillimetres 0.6) (millimetresPerSecond 20) (millimetresPerSecondSquared 200)
-        (millimetres 50) (millimetresPerSecond 1)))
+    extruder <- report (HostConfig.extrusion motion "extruder" document)
+    extrusion motion
     settings <- right (Compile.settings (Compile.SettingsSpec (HostConfig.maximumSpeed motion)
         (HostConfig.maximumAcceleration motion) (millimetres 0.1) 0.5 extruder Extrusion.Cold model known))
     let Host.Report _ compiled = Host.gcode settings Path.EndpointKnots "configured.gcode" "G1 X235 F600\n"
@@ -80,6 +80,20 @@ run = do
     check "configured scale governs emitted firmware pulses"
         (Steps.stepCount (Steps.index (Host.finalCursor output)) == 80 && length pulses == 80
             && all ((== Steps.Forward) . fst) pulses)
+    hotSettings <- right (Compile.settings (Compile.SettingsSpec (HostConfig.maximumSpeed motion)
+        (HostConfig.maximumAcceleration motion) (millimetres 0.1) 0.5 extruder Extrusion.Ready model known))
+    let Host.Report _ hotResult = Host.gcode hotSettings Path.EndpointKnots "extrude.gcode" "G1 E4 F6000\n"
+        Host.Report _ coldResult = Host.gcode settings Path.EndpointKnots "extrude.gcode" "G1 E4 F6000\n"
+    (hotPlan,_) <- right hotResult
+    check "configuration does not grant thermal permission" (case coldResult of Left _ -> True; _ -> False)
+    check "configured extrusion-only limits govern the compiled time law"
+        (abs (fromRational (inSeconds (Path.duration (Host.path hotPlan))) - (0.3 :: Double)) < 1e-12)
+    extrusionPitch <- report (HostConfig.linearPitch "extruder" document)
+    extrusionOutput <- right (Host.channel (Sim.lowering profile) Path.Extruder
+        (Steps.grid extrusionPitch (millimetres 0)) (Steps.stepIndex 0) hotPlan)
+    extrusionPulses <- Firmware.pulses (Sim.tags profile) (Command.objectId 0) (Host.instructions extrusionOutput)
+    check "configured extrusion admission, timing and drive scale reach firmware pulses"
+        (length extrusionPulses == 1600 && Steps.stepCount (Steps.index (Host.finalCursor extrusionOutput)) == 1600)
     calibrated <- File.load (fixtureRoot </> "autosave.cfg") >>= report
     calibratedPitch <- report (HostConfig.linearPitch "drive" calibrated)
     calibratedOutput <- right (Host.channel (Sim.lowering profile) Path.MotorA
@@ -341,3 +355,46 @@ autosave = do
     plain <- Config.parseWithIncludes resolver (file "saved.cfg" "[drive]\nrotation_distance: 40\n") >>= report
     check "an absent autosave layer contains no saved values" (Config.section "drive" (Config.saved regular) == Nothing
         && value "rotation_distance" (Config.effective regular) == value "rotation_distance" plain)
+
+extrusion :: HostConfig.Motion -> IO ()
+extrusion motion = do
+    let base = "[extruder]\nnozzle_diameter: 0.4\nfilament_diameter: 1.75\n"
+        policy input = report (Config.parse "extrusion.cfg" input) >>= report . HostConfig.extrusion motion "extruder"
+        limits p = case Extrusion.admit p Extrusion.Ready Extrusion.FilamentOnly (Extrusion.FilamentTravel (millimetres 1)) of
+            Extrusion.Assessment _ (Right admitted) -> Extrusion.pathLimits admitted
+            _ -> Nothing
+        close x y = abs (x-y) <= 1e-11 * max 1 (max (abs x) (abs y))
+        has problem (Extrusion.Assessment _ result) = case result of Left problems -> problem `elem` problems; Right _ -> False
+    defaults <- policy base
+    enlarged <- policy (base <> "max_extrude_cross_section: 2.4\n")
+    let expectedRatio = 0.64 / (pi * 0.875 * 0.875)
+    check "default extrusion-only limits use nozzle area and global motion limits"
+        (case limits defaults of
+            Just (Extrusion.Limits v a) -> close (inMillimetresPerSecond v) (300 * expectedRatio)
+                && close (inMillimetresPerSecondSquared a) (3000 * expectedRatio)
+            _ -> False)
+    check "cross-section override does not rescale extrusion-only defaults" (limits enlarged == limits defaults)
+    segment <- right (Junction.segment (Junction.Spec (millimetres <$> Vector3 10 0 0)
+        (millimetresPerSecond 100) (millimetresPerSecondSquared 1000) (millimetres 0.1) 0.5))
+    let deposit p = Extrusion.admit p Extrusion.Ready (Extrusion.Spatial segment) (Extrusion.FilamentTravel (millimetres 4))
+    check "cross-section override independently changes deposition admission"
+        (has Extrusion.ExcessiveCrossSection (deposit defaults)
+            && case deposit enlarged of Extrusion.Assessment _ (Right _) -> True; _ -> False)
+    explicit <- policy (base <> "max_extrude_only_velocity: 12\nmax_extrude_only_accel: 80\n")
+    check "explicit filament limits retain their units"
+        (limits explicit == Just (Extrusion.Limits (millimetresPerSecond 12) (millimetresPerSecondSquared 80)))
+    check "default distance remains 50 mm"
+        (has Extrusion.ExcessiveFilamentTravel (Extrusion.admit defaults Extrusion.Ready Extrusion.FilamentOnly (Extrusion.FilamentTravel (millimetres 51))))
+    zero <- policy (base <> "max_extrude_only_distance: 0\ninstantaneous_corner_velocity: 0\n")
+    check "zero distance limit is valid configuration and rejects nonzero filament-only travel"
+        (has Extrusion.ExcessiveFilamentTravel (Extrusion.admit zero Extrusion.Ready Extrusion.FilamentOnly (Extrusion.FilamentTravel (millimetres 1))))
+    invalid <- report (Config.parse "invalid-extrusion.cfg"
+        "[extruder]\nnozzle_diameter: 0\nfilament_diameter: nan\nmax_extrude_cross_section: -1\nmax_extrude_only_velocity: 0\nmax_extrude_only_accel: -1\nmax_extrude_only_distance: -1\ninstantaneous_corner_velocity: -1\n")
+    check "independent invalid extrusion options accumulate"
+        (case HostConfig.extrusion motion "extruder" invalid of D.Report _ (Left problems) -> length problems == 7; _ -> False)
+    narrow <- report (Config.parse "diameter.cfg" "[extruder]\nnozzle_diameter: 0.8\nfilament_diameter: 0.4\n")
+    check "filament diameter must be at least the nozzle diameter with precise attribution"
+        (case HostConfig.extrusion motion "extruder" narrow of
+            D.Report _ (Left problems) -> map D.diagnosticCode (NE.toList problems) == ["filament-diameter"]
+                && map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems) == [3]
+            _ -> False)

@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Klipper motion configuration chrome around the typed machine model.
 -- Author: Carter Schonwald
-module Fleetholm.Host.Configuration (Motion, motion, machine, maximumSpeed, maximumAcceleration, linearPitch) where
+module Fleetholm.Host.Configuration (Motion, motion, machine, maximumSpeed, maximumAcceleration, linearPitch, extrusion) where
 
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Maybe (fromMaybe)
@@ -12,6 +12,7 @@ import Fleetholm.Diagnostic
 import Fleetholm.Host.Configuration.Number qualified as Number
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Machine qualified as M
+import Fleetholm.Motion.Extrusion qualified as E
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
 
@@ -19,6 +20,27 @@ data Motion = Motion
     { machine :: !M.Machine
     , maximumSpeed :: !(Quantity Speed Double)
     , maximumAcceleration :: !(Quantity Acceleration Double) } deriving (Eq, Show)
+
+sectionLocation :: C.Document -> Text -> Span
+sectionLocation document name = fromMaybe (C.origin document) (C.section name document)
+
+optionLocation :: C.Document -> Text -> Text -> Span
+optionLocation document name key = maybe (sectionLocation document name) location (C.option name key document)
+
+missingField :: C.Document -> Text -> Text -> Validate a
+missingField document name key = failure (sectionLocation document name) "missing-option" ("required option [" <> name <> "] " <> key)
+
+decimalField :: C.Document -> Text -> Text -> (Double -> Bool) -> Maybe Double -> Validate Double
+decimalField document name key predicate fallback = case C.option name key document of
+    Nothing -> maybe (missingField document name key) pure fallback
+    Just (Located loc text) -> case Number.decimal text of
+        Just value | not (isNaN value || isInfinite value) && predicate value -> pure value
+        _ -> failure loc "invalid-number" ("invalid value for [" <> name <> "] " <> key)
+
+optionalDecimal :: C.Document -> Text -> Text -> (Double -> Bool) -> Validate (Maybe Double)
+optionalDecimal document name key predicate = case C.option name key document of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> decimalField document name key predicate Nothing
 
 -- Only the motion-limit slice is consumed. Other raw sections/options remain
 -- in Document for their own elaborators. This establishes neither configured
@@ -34,20 +56,12 @@ motion document = case runValidation raw of
                     Right model -> Report [] (Right (Motion model (millimetresPerSecond v) (millimetresPerSecondSquared a)))
                     Left problems -> Report [] (Left (fmap (\p -> Diagnostic Error (at "printer") "invalid-machine" (T.pack (show p))) problems))
   where
-    at s = fromMaybe (C.origin document) (C.section s document)
-    fieldAt s k = maybe (at s) location (C.option s k document)
+    at = sectionLocation document
+    fieldAt = optionLocation document
     missing :: Text -> Text -> Validate a
-    missing s k = failure (at s) "missing-option" ("required option [" <> s <> "] " <> k)
-    number s k predicate fallback = case C.option s k document of
-        Nothing -> case fallback of
-            Just value -> pure value
-            Nothing -> missing s k
-        Just (Located loc text) -> case Number.decimal text of
-            Just value | not (isNaN value || isInfinite value) && predicate value -> pure value
-            _ -> failure loc "invalid-number" ("invalid value for [" <> s <> "] " <> k)
-    optional s k = case C.option s k document of
-        Nothing -> pure Nothing
-        Just _ -> Just <$> number s k (> 0) Nothing
+    missing = missingField document
+    number = decimalField document
+    optional s k = optionalDecimal document s k (> 0)
     transform = case C.option "printer" "kinematics" document of
         Nothing -> missing "printer" "kinematics"
         Just (Located loc value) -> case value of
@@ -103,3 +117,46 @@ linearPitch name document = case runValidation values of
         _ -> failure loc "invalid-gearing" ("expected a pair of positive gear quantities: " <> text)
     values = (,,,) <$> distance <*> count "microsteps" Nothing (> 0)
         <*> count "full_steps_per_rotation" (Just 200) (\n -> n > 0 && n `mod` 4 == 0) <*> gears
+
+-- The selected machine's global limits supply Klipper's extrusion-only defaults.
+-- Geometry and admission policy do not establish a temperature or permission.
+extrusion :: Motion -> Text -> C.Document -> Report E.Policy
+extrusion global name document = case runValidation fields of
+    Report notices (Left problems) -> Report notices (Left problems)
+    Report notices (Right (filament,spec))
+        | filament < E.nozzleDiameter spec -> Report notices (Left
+            (Diagnostic Error (at "filament_diameter") "filament-diameter"
+                "filament_diameter must be at least nozzle_diameter" :| []))
+        | otherwise -> Report notices $ case E.policy spec of
+            Right result -> Right result
+            Left problems -> Left (fmap policyProblem problems)
+  where
+    at = optionLocation document name
+    number = decimalField document name
+    optional :: Text -> (Double -> a) -> Validate (Maybe a)
+    optional key constructor = fmap constructor <$> optionalDecimal document name key (> 0)
+    fields = build
+        <$> (millimetres <$> number "nozzle_diameter" (> 0) Nothing)
+        <*> (millimetres <$> number "filament_diameter" (> 0) Nothing)
+        <*> optional "max_extrude_cross_section" squareMillimetres
+        <*> optional "max_extrude_only_velocity" millimetresPerSecond
+        <*> optional "max_extrude_only_accel" millimetresPerSecondSquared
+        <*> (millimetres <$> number "max_extrude_only_distance" (>= 0) (Just 50))
+        <*> (millimetresPerSecond <$> number "instantaneous_corner_velocity" (>= 0) (Just 1))
+    build nozzle filament crossSection velocity acceleration distance corner =
+        let area = scale pi (squareLength (scale 0.5 filament))
+            defaultCrossSection = scale 4 (squareLength nozzle)
+            defaultRatio = ratio defaultCrossSection area
+        in (filament,E.Spec nozzle area (fromMaybe defaultCrossSection crossSection)
+            (fromMaybe (scale defaultRatio (maximumSpeed global)) velocity)
+            (fromMaybe (scale defaultRatio (maximumAcceleration global)) acceleration)
+            distance corner)
+    policyProblem problem = Diagnostic Error (at (case problem of
+        E.InvalidNozzleDiameter -> "nozzle_diameter"
+        E.InvalidFilamentArea -> "filament_diameter"
+        E.InvalidCrossSection -> "max_extrude_cross_section"
+        E.InvalidFilamentSpeed -> "max_extrude_only_velocity"
+        E.InvalidFilamentAcceleration -> "max_extrude_only_accel"
+        E.InvalidFilamentDistance -> "max_extrude_only_distance"
+        E.InvalidInstantaneousSpeed -> "instantaneous_corner_velocity"
+        _ -> "max_extrude_cross_section")) "invalid-extrusion-policy" (T.pack (show problem))

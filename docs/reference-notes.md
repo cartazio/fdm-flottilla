@@ -2493,6 +2493,57 @@ radians per revolution requires a declared numerical treatment, not an exact
 rational fiction. Existing rotary grids continue to accept explicit typed
 angular pitches.
 
+### Configured extrusion admission
+
+`Host.Configuration.extrusion` takes the selected `Motion`, an explicit extruder
+section name and the raw document, and constructs the existing `Extrusion.Policy`.
+It does not create a heater or infer runtime permission. Scalar fields share the
+same finite-decimal reader as motion limits, and independent invalid options
+accumulate before dependent geometry and policy checks.
+
+The [pinned extruder constructor](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/kinematics/extruder.py)
+requires positive nozzle diameter and filament diameter at least as large. With
+nozzle diameter \(d_n\) and filament diameter \(d_f\), the default calculations are
+
+\[
+  A_f = \pi(d_f/2)^2,\qquad A_0 = 4d_n^2,\qquad
+  v_{E,0} = v_{\max} A_0/A_f,\qquad
+  a_{E,0} = a_{\max} A_0/A_f.
+\]
+
+The implementation carries lengths, areas, speeds and accelerations in their
+existing quantity types; only the area ratio is dimensionless. These are nominal
+`Double` geometry calculations, including the approximation to pi, not exact
+physical measurements. `max_extrude_cross_section` defaults to \(A_0\), but
+overriding it does **not** change the defaults for extrusion-only speed and
+acceleration. Those remain based on \(A_0\). Explicit speed and acceleration
+limits must be positive; the travel limit defaults to 50 mm and may be zero;
+instantaneous corner velocity defaults to 1 mm/s and may also be zero.
+
+Integration tests distinguish the two uses of area: increasing cross-section
+permits a previously rejected deposition while preserving the extrusion-only
+defaults. They also check explicit limits, independent numeric failures, the
+diameter relation and its source location, and zero/default travel limits.
+The compiler fixture now obtains its extrusion policy from an included file.
+With explicit runtime permission, `G1 E4 F6000` is limited to 20 mm/s and
+200 mm/s². The rest-to-rest trapezoid takes \(4/20 + 20/200 = 0.3\) seconds.
+The configured 8 mm rotation distance, 200 full steps and 16 microsteps yield
+1600 reconstructed pulses. The same request with `Cold` permission is rejected.
+
+That connected test exposed an avoidable ambiguity in the quadratic step
+kernel's constant-velocity branch: bisection left a nominal crossing enclosure
+straddling a half-tick. For zero acceleration the crossing is directly
+\(t=(x_{\mathrm{boundary}}-x_0)/v\), with nonzero \(v\) guaranteed by the
+monotone range that requested the crossing. The kernel now returns that rational
+point. Regression checks cover both directions and nearest-ties-up rounding at
+1 MHz, even with a coarse requested enclosure width. Quadratic roots still use
+enclosures and still report genuine quantization ambiguity; the clock policy
+has not changed. The law and integration suites passed after this correction.
+
+Heater configuration, pressure-advance configuration, driver registration and
+runtime extruder activation remain separate unfinished work. This elaborator and
+its choice to accept the selected `Motion` for default dependencies are provisional.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
