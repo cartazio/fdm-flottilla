@@ -48,9 +48,13 @@ run :: IO ()
 run = do
     state <- initial
     body <- right (W.payload (B.singleton 42))
+    buffered body
     let (sent,one) = L.run state (L.send (host 0) body [] 7)
     first <- output sent
     check "original output includes the whole frame" (B.length (L.bytes first) == 6 && L.finishes first == host (240/1000000))
+    let (wrongCompletion,stillWriting) = L.run one (L.complete (host 0) (L.identifier first) L.Submitted)
+    check "submission cannot attest scheduled service"
+        (wrongCompletion == Left L.CompletionMismatch && L.activeOutput stillWriting == Just first)
     let (blocked,same) = L.run one (L.send (host 0) body [] 8)
     check "one write in flight, no accidental extra issue" (blocked == Right L.AwaitCompletion && length (L.pending same) == 1)
     ack1 <- ackBytes 1
@@ -100,6 +104,32 @@ recovery body = do
     check "retry response does not fabricate an RTT sample" (E.statistics (L.estimate accepted) == Nothing)
     let (stale,_) = L.run accepted (L.retry (host 1) token P.Contiguous)
     check "old callback cannot replay an accepted frame" (stale == Right L.NoOutput && L.nextWake accepted == Nothing)
+
+buffered :: W.Payload -> IO ()
+buffered body = do
+    capacity <- right (R.limits 12 1024)
+    seq0 <- right (W.sequenceNumber 0)
+    baud <- right (X.bitRate 250000)
+    configuration <- right (E.config E.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
+    let state = L.startBuffered capacity seq0 baud configuration (host 0) :: L.Session Link Device Int
+    bounded <- window 0 10000
+    let (refused,unissued) = L.run state (L.send (host 0) body [bounded] 1)
+    check "buffered transport refuses timing guarantees before issuing any bytes"
+        (refused == Left L.UnverifiedTiming && null (L.pending unissued) && L.activeOutput unissued == Nothing)
+    let (sent,writing) = L.run state (L.send (host 0) body [] 2)
+    first <- output sent
+    check "output carries the buffered submission contract" (L.serviceMode first == L.Buffered)
+    let (wrong,_) = L.run writing (L.complete (L.finishes first) (L.identifier first) L.Written)
+    check "buffered sessions cannot fabricate a timed completion" (wrong == Left L.CompletionMismatch)
+    let (completed,submitted) = L.run writing (L.complete (host 0) (L.identifier first) L.Submitted)
+    _ <- right completed
+    check "submission may complete before nominal serialization without retiring the command"
+        (L.activeOutput submitted == Nothing && length (L.pending submitted) == 1)
+    ack <- ackBytes 1
+    let (received,accepted) = L.run submitted (L.receive (host (1/1000)) ack)
+    _ <- right received
+    check "submission and ACK do not invent a wire-completion RTT sample"
+        (null (L.pending accepted) && E.statistics (L.estimate accepted) == Nothing)
 
 window :: Integer -> Integer -> IO (A.Window Device)
 window lo hi = do

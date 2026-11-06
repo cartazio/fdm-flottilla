@@ -2,7 +2,7 @@
 -- Established-link identification followed by application traffic.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Connection
-    ( Session, Control, run, start, discover, dictionary, failure, inFlight, writePending, nextWake, advance
+    ( Session, Control, run, start, discover, startBuffered, discoverBuffered, dictionary, failure, inFlight, writePending, nextWake, advance
     , StartProblem (..), Failure (..), Problem (..), Notice (..), service, send, receive, complete
     ) where
 
@@ -57,6 +57,17 @@ discover :: R.Limits -> W.Sequence -> X.BitRate -> RT.Config -> C.Instant C.Host
 discover limits seed rate timing now deadline = do
     state <- start limits seed rate timing now deadline
     pure state {transport=L.discover limits seed rate timing now}
+
+-- Buffered drivers attest submission, not timed transmission. All subsequent
+-- application sends inherit Link's rejection of delivery-window guarantees.
+startBuffered, discoverBuffered :: R.Limits -> W.Sequence -> X.BitRate -> RT.Config -> C.Instant C.Host -> C.Instant C.Host
+    -> Either StartProblem (Session link device a)
+startBuffered limits seed rate timing now deadline = do
+    state <- start limits seed rate timing now deadline
+    pure state {transport=L.startBuffered limits seed rate timing now}
+discoverBuffered limits seed rate timing now deadline = do
+    state <- start limits seed rate timing now deadline
+    pure state {transport=L.discoverBuffered limits seed rate timing now}
 
 newtype Control link device a result = Control (State.State (Session link device a) result)
     deriving newtype (Functor, Applicative, Monad)

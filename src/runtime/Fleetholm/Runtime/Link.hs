@@ -2,8 +2,9 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Serially owned transport computations; no device I/O. Author: Carter Schonwald
 module Fleetholm.Runtime.Link
-    ( Session, start, discover, sequenceKnown, Control, run, pending, estimate, stopped, activeOutput, nextWake, Wake (..)
+    ( Session, start, startBuffered, discover, discoverBuffered, sequenceKnown, Control, run, pending, estimate, stopped, activeOutput, nextWake, Wake (..)
     , Output, WriteId, identifier, bytes, begins, finishes, Decision (..), Completion (..)
+    , ServiceMode (..), serviceMode
     , Problem (..), Notice (..), advance, send, receive, retry, continue, service, complete
     ) where
 
@@ -36,25 +37,32 @@ windows (Item _ ws) = ws
 type role WriteId nominal
 newtype WriteId link = WriteId Integer deriving (Eq, Ord, Show)
 type role Output nominal
-data Output link = Output !(WriteId link) !ByteString !(C.Instant C.Host) !(C.Instant C.Host) deriving (Eq, Show)
+data ServiceMode = Scheduled | Buffered deriving (Eq, Show)
+data Output link = Output !(WriteId link) !ByteString !(C.Instant C.Host) !(C.Instant C.Host) !ServiceMode deriving (Eq, Show)
 identifier :: Output link -> WriteId link
-identifier (Output i _ _ _) = i
+identifier (Output i _ _ _ _) = i
 bytes :: Output link -> ByteString
-bytes (Output _ b _ _) = b
+bytes (Output _ b _ _ _) = b
+serviceMode :: Output link -> ServiceMode
+serviceMode (Output _ _ _ _ contract) = contract
+-- Planned interval. Buffered mode uses this only for nominal retry/pacing
+-- policy; neither endpoint is evidence of physical transmission.
 begins, finishes :: Output link -> C.Instant C.Host
-begins (Output _ _ t _) = t
-finishes (Output _ _ _ t) = t
+begins (Output _ _ t _ _) = t
+finishes (Output _ _ _ t _) = t
 
 data Decision link = Emit !(Output link) | WaitUntil !(C.Instant C.Host) | AwaitCompletion | NoOutput deriving (Eq, Show)
 -- Written attests that the declared start/service contract was met. Its callback
--- may arrive later. A backend unable to meet that contract reports Failed.
-data Completion = Written | Failed deriving (Eq, Show)
+-- may arrive later. Submitted attests only ordered acceptance by a buffered
+-- driver. Each session selects one contract for its entire lifetime.
+data Completion = Written | Submitted | Failed deriving (Eq, Show)
 data Wake link = WriteWake !(C.Instant C.Host) | RetryWake !(C.Instant C.Host) !(T.Alarm link)
     | ProbeWake !(C.Instant C.Host) deriving (Eq, Show)
 data Problem link = ClockRegressed !(C.Instant C.Host) !(C.Instant C.Host)
     | Credit !(NonEmpty R.IssueProblem) | Timing !D.Conflict | ReplayTiming !(P.Failure link)
     | RetryRejected !T.Problem | RecoveryRequired | StaleCompletion
-    | CompletionTooEarly !(C.Instant C.Host) | OutputSuspended | SequenceUnknown deriving (Eq, Show)
+    | CompletionTooEarly !(C.Instant C.Host) | CompletionMismatch | UnverifiedTiming
+    | OutputSuspended | SequenceUnknown deriving (Eq, Show)
 data Notice link a = Accepted !(R.Ticket link) a | NotificationReady !(R.Ticket link) a
     | Response !W.Payload | Framing !S.Event | InvalidFrame !Integer !R.ReceiveProblem
     | InvalidTiming !E.SampleProblem | SequenceEstablished !W.Sequence deriving (Eq, Show)
@@ -76,12 +84,19 @@ data Session link device a = Session
     , activeWrite :: !(Maybe (Output link,Part link device a)), queued :: ![Part link device a]
     , needsSync :: !Bool, deferredRetry :: !(Maybe (C.Instant C.Host)), halted :: !(Maybe (Problem link))
     , sequenceState :: !SequenceState
+    , serviceContract :: !ServiceMode
     } deriving (Eq, Show)
 
 -- Established connection only; one continuous owner history per link lifetime.
 start :: R.Limits -> W.Sequence -> X.BitRate -> E.Config -> C.Instant C.Host -> Session link device a
 start limits sequence' rate config now = Session (R.start limits sequence') S.empty
-    (E.start config) E.noSample T.empty rate now 0 Nothing [] False Nothing Nothing Known
+    (E.start config) E.noSample T.empty rate now 0 Nothing [] False Nothing Nothing Known Scheduled
+
+-- No physical service guarantee. Nominal UART rate informs retry/pacing only;
+-- delivery windows are refused before issuing work, and submission cannot
+-- create a wire-completion RTT sample.
+startBuffered :: R.Limits -> W.Sequence -> X.BitRate -> E.Config -> C.Instant C.Host -> Session link device a
+startBuffered limits sequence' rate config now = (start limits sequence' rate config now) {serviceContract=Buffered}
 
 -- The seed is a probe sequence, not knowledge of the peer. Empty frames execute
 -- no commands; both an ACK and a NAK report the peer's next expected sequence.
@@ -89,6 +104,9 @@ start limits sequence' rate config now = Session (R.start limits sequence') S.em
 -- established ledger. Wire sequence bits cannot certify connection freshness.
 discover :: R.Limits -> W.Sequence -> X.BitRate -> E.Config -> C.Instant C.Host -> Session link device a
 discover limits seed rate config now = (start limits seed rate config now) {sequenceState=Seeking limits seed Nothing}
+
+discoverBuffered :: R.Limits -> W.Sequence -> X.BitRate -> E.Config -> C.Instant C.Host -> Session link device a
+discoverBuffered limits seed rate config now = (discover limits seed rate config now) {serviceContract=Buffered}
 
 sequenceKnown :: Session link device a -> Bool
 sequenceKnown state = case sequenceState state of Known -> True; Seeking {} -> False
@@ -150,7 +168,7 @@ admissible now (Part planned _ _ entries _) = do
 emit :: C.Instant C.Host -> Part link device a -> Session link device a
     -> (Either (Problem link) (Decision link),Session link device a)
 emit now part@(Part _ payload duration _ _) state =
-    let output = Output (WriteId (nextIdentifier state)) payload now (C.after duration now)
+    let output = Output (WriteId (nextIdentifier state)) payload now (C.after duration now) (serviceContract state)
     in (Right (Emit output),state {activeWrite=Just (output,part),nextIdentifier=nextIdentifier state+1,deferredRetry=Nothing})
 
 suspend :: Problem link -> Session link device a -> (Either (Problem link) result,Session link device a)
@@ -160,6 +178,7 @@ send :: C.Instant C.Host -> W.Payload -> [D.Window device] -> a -> Control link 
 send now body bounds metadata = at now $ \state -> case available state of
     Just result -> (result,state)
     Nothing | not (sequenceKnown state) -> (Left SequenceUnknown,state)
+    Nothing | serviceContract state == Buffered && not (null bounds) -> (Left UnverifiedTiming,state)
     Nothing | needsSync state && not (null (R.pending (ledgerState state))) -> (Left RecoveryRequired,state)
     Nothing -> case R.issue body (Item metadata bounds) (ledgerState state) of
         Left problem -> (Left (Credit problem),state)
@@ -244,17 +263,20 @@ complete now token outcome = at now $ \state -> case activeWrite state of
     Nothing -> (Left StaleCompletion,state)
     Just (output,Part _ _ _ entries original)
         | identifier output /= token -> (Left StaleCompletion,state)
+        | outcome == Submitted && serviceContract state /= Buffered || outcome == Written && serviceContract state /= Scheduled ->
+            (Left CompletionMismatch,state)
         | outcome == Written && now < finishes output -> (Left (CompletionTooEarly (finishes output)),state)
         | otherwise ->
             let remaining = R.pending (ledgerState state)
                 member e = any ((== R.ticket e) . R.ticket) remaining
                 sample = case (outcome,original,entries) of
                     (Written,True,[(entry,_)]) | member entry -> E.transmitted entry (finishes output) (samplingState state)
+                    (Submitted,_,_) -> E.noSample
                     (Failed,_,_) -> E.replayed (samplingState state)
                     _ -> samplingState state
                 discovery = case sequenceState state of
                     Seeking limits seed _ -> Seeking limits seed (Just (C.after (E.timeout (timingState state))
-                        (if outcome==Failed then now else finishes output)))
+                        (if outcome==Written then finishes output else now)))
                     Known -> Known
                 clear = state {activeWrite=Nothing,samplingState=sample,needsSync=outcome==Failed,sequenceState=discovery,
                     queued=if outcome==Failed then [] else queued state,deferredRetry=Nothing}
@@ -262,7 +284,7 @@ complete now token outcome = at now $ \state -> case activeWrite state of
                     (headEntry:_,[(entry,_)]) -> R.ticket headEntry == R.ticket entry
                     _ -> False
                 extend = outcome==Failed || original && headCompleted || not original && null (queued clear)
-                deadline = C.after (E.timeout (timingState state)) (if outcome==Failed then now else finishes output)
+                deadline = C.after (E.timeout (timingState state)) (if outcome==Written then finishes output else now)
                 timer | null remaining || isJust (halted state) = T.cancel (retryState state)
                       | outcome==Failed = T.arm deadline (retryState state)
                       | extend && maybe True ((== T.Timeout) . T.reason) (T.armed (retryState state)) =

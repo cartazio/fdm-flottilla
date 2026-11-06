@@ -19,6 +19,7 @@ import Fleetholm.Motion.Pulse qualified as Pulse
 import Fleetholm.Motion.Steps qualified as Steps
 import Numeric (showHex)
 import System.Exit (ExitCode (..))
+import System.IO qualified as IO
 import System.Process (readProcessWithExitCode)
 import Schedule qualified
 import Rotary qualified
@@ -35,6 +36,7 @@ import StepperConfiguration qualified
 import StepperSignal qualified
 import TMC2209 qualified
 import ConfigurationImage qualified
+import HandleTransport qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -44,6 +46,7 @@ right = either (fail . show) pure
 
 main :: IO ()
 main = do
+    IO.hSetBuffering IO.stdout IO.LineBuffering
     Configuration.run
     ConfigurationCLI.run
     ShaperConfiguration.run
@@ -55,6 +58,7 @@ main = do
     ConfigurationImage.run
     Identify.run
     Connection.run
+    HandleTransport.run
     Publication.run
     Head.run
     Rotary.run
