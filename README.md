@@ -90,8 +90,11 @@ ledger when moving to dictionary-encoded application traffic. Its newtyped
 control computation consumes whole input batches, gates application sends on
 identification, and preserves outstanding driver callbacks on identification
 failure. A caller-supplied startup deadline bounds identification even when the
-peer never acknowledges or a driver callback stalls. Physical opening, initial
-synchronization and device configuration remain unfinished; the CLI still uses its
+peer never acknowledges or a driver callback stalls. Its `discover` entry point
+learns an unknown peer sequence using empty command frames, then proceeds through
+identification without replacing the decoder or write owner. Connected tests
+exercise every initial peer sequence, lost probes/replies, and application traffic.
+Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 
 ## Code organization

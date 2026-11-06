@@ -2,7 +2,7 @@
 -- Established-link identification followed by application traffic.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Connection
-    ( Session, Control, run, start, dictionary, failure, inFlight, nextWake
+    ( Session, Control, run, start, discover, dictionary, failure, inFlight, nextWake
     , StartProblem (..), Failure (..), Problem (..), Notice (..), service, send, receive, complete
     ) where
 
@@ -49,6 +49,15 @@ start limits sequence0 rate timing now deadline
     | deadline <= now = Left (DeadlineNotAfterStart now deadline)
     | otherwise = Right (Session (L.start limits sequence0 rate timing now) E.start Nothing deadline)
 
+-- Open transport, unknown peer sequence. The chosen seed labels empty probes;
+-- it is not a claimed initial sequence. Discovery and identification share the
+-- same deadline, decoder and physical-write owner.
+discover :: R.Limits -> W.Sequence -> X.BitRate -> RT.Config -> C.Instant C.Host -> C.Instant C.Host
+    -> Either StartProblem (Session link device a)
+discover limits seed rate timing now deadline = do
+    state <- start limits seed rate timing now deadline
+    pure state {transport=L.discover limits seed rate timing now}
+
 newtype Control link device a result = Control (State.State (Session link device a) result)
     deriving newtype (Functor, Applicative, Monad)
 run :: Session link device a -> Control link device a result -> (result,Session link device a)
@@ -75,6 +84,7 @@ nextWake state
     linkWake = case L.nextWake link of
         Just (L.WriteWake time) -> Just time
         Just (L.RetryWake time _) -> Just time
+        Just (L.ProbeWake time) -> Just time
         Nothing -> Nothing
 
 withLink :: L.Control link device (Traffic a) result -> Control link device a result
@@ -120,7 +130,7 @@ service now mode = guarded now $ do
     case existing of
         Right L.NoOutput -> do
             state <- Control State.get
-            if inFlight state /= 0 then pure (Right L.NoOutput) else
+            if not (L.sequenceKnown (transport state)) || inFlight state /= 0 then pure (Right L.NoOutput) else
                 case prepare (exchange state) of
                     Left problem -> stop problem >> pure (Left (Identification problem))
                     Right Nothing -> pure (Right L.NoOutput)
@@ -185,6 +195,7 @@ receive now bytes = do
         L.Framing event -> pure [LinkNotice (L.Framing event)]
         L.InvalidFrame offset problem -> pure [LinkNotice (L.InvalidFrame offset problem)]
         L.InvalidTiming problem -> pure [LinkNotice (L.InvalidTiming problem)]
+        L.SequenceEstablished sequence' -> pure [LinkNotice (L.SequenceEstablished sequence')]
     consume bytes'
         | B.null bytes' = pure []
         | otherwise = do

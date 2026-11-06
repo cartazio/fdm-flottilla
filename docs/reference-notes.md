@@ -2832,7 +2832,7 @@ the command frame, and verifies its application metadata after replay and ACK.
 Additional witnesses cover response progress before credit release, ACK before
 write completion, failure before write completion, unknown bootstrap bytes,
 the terminal response's trailing bytes, and six unanswered attempts. Physical
-opening, initial sequence synchronization, firmware configuration and device I/O
+opening, firmware configuration and device I/O
 remain unfinished. The owner is an
 executable design candidate, not an approved API.
 
@@ -2861,6 +2861,48 @@ actual link backoff until the exact deadline, an unreturned driver callback,
 late callback settlement, clock regression after expiry, and terminal dictionary
 delivery just before, at and after the boundary. Existing application-traffic
 tests run well after that startup deadline, checking its removal on success.
+
+### Unknown-sequence startup
+
+`Connection.discover` starts with an open transport but no known peer sequence.
+Its seed is only the sequence on an empty probe, not a claim about firmware
+state. The same startup deadline covers discovery and identification. The link
+owns discovery writes, completion identifiers, the input decoder and probe
+backoff; the connection does not duplicate these resources in a second owner.
+
+The wire requirement comes from the pinned firmware's
+[frame admission](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/command.c#L276)
+and dispatch loop. An empty valid command frame executes no commands. If its
+sequence matches, the peer advances once and acknowledges; if it differs, the
+peer rejects it and reports the sequence it expects. Either response supplies
+the sequence for the first identification request. Repeating the same probe
+after losing its response works in both cases, including sequence wrap.
+
+The link's sequence state is explicitly `Seeking` or `Known`. While seeking,
+ordinary `send` rejects publication, and `service` emits a synchronization byte
+followed by the empty probe. Probes own physical writes but no application ledger
+entries. Their retry delay uses the existing timeout estimate and exponential
+backoff; input acknowledgements during discovery are not RTT samples for an
+application request. A complete valid received frame establishes the peer's
+reported sequence, initializes the still-unused ledger, and emits `SequenceEstablished`.
+The stream decoder and outstanding write are retained. Subsequent frames use
+the established ledger's normal receive-window rules; discovery cannot be
+re-entered to excuse an out-of-window sequence.
+
+The fresh, ordered, exclusively owned transport assumption remains explicit.
+Four wire sequence bits cannot establish that an arbitrary queued response
+belongs to a new physical connection. Physical opening, draining/reset policy
+and transport-specific service contracts remain separate work.
+
+An independent test peer applies the firmware's empty-frame sequence rule for
+all sixteen initial sequences, probe seeds zero and fifteen, and three delivery
+cases: no loss, a lost probe, or a lost probe reply. Every one of these 96 cases
+continues through dictionary acquisition, identification-response loss,
+dictionary-encoded application publication and application replay. Fragmented
+discovery input, a partial following frame, and ACK-before-write-completion
+exercise preservation of decoder and driver ownership across the transition.
+Corrupt input cannot establish a sequence, and silent discovery expires under
+the shared startup deadline. These remain executable candidates for approval.
 
 ## Remaining review and work
 

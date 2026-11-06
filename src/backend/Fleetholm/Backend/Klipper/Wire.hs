@@ -2,7 +2,7 @@
 module Fleetholm.Backend.Klipper.Wire
     ( Encoding (..), encodeWord32, encodeInt32, decodeWord32, decodeInt32, IntegerProblem (..)
     , Sequence, sequenceNumber, sequenceValue, nextSequence
-    , Payload, payload, payloadBytes, Frame, frame, frameSequence, framePayload
+    , Payload, emptyPayload, payload, payloadBytes, Frame, frame, frameSequence, framePayload
     , encodeFrame, decodeFrame, crc16, FrameProblem (..)
     ) where
 
@@ -81,6 +81,9 @@ nextSequence (Sequence n) = Sequence ((n+1) .&. 15)
 payload :: ByteString -> Either FrameProblem Payload
 payload bytes | B.length bytes <= 59 = Right (Payload bytes)
               | otherwise = Left (PayloadTooLong (B.length bytes))
+
+emptyPayload :: Payload
+emptyPayload = Payload B.empty
 
 payloadBytes :: Payload -> ByteString
 payloadBytes (Payload bytes) = bytes

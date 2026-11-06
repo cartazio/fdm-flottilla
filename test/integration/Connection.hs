@@ -35,6 +35,16 @@ run = do
     timing <- right (RT.config RT.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
     body <- right (W.payload "command")
     initial <- right (K.start limits sequence0 baud timing (host 0) (host 5)) :: IO Session
+    discovering <- right (K.discover limits sequence0 baud timing (host 0) (host 5)) :: IO Session
+    undiscovered <- silence 0 (host 0) discovering
+    check "sequence discovery shares the connection startup deadline"
+        (K.failure undiscovered == Just (K.StartupExpired (host 5)) && K.inFlight undiscovered == 0)
+    let raw = L.discover limits sequence0 baud timing (host 0) :: L.Session Connection Device String
+        (premature,_) = L.run raw (L.send (host 0) body [] "premature")
+    check "an unknown sequence cannot issue application frames" (premature == Left L.SequenceUnknown)
+    let (corruption,stillSeeking) = L.run raw (L.receive (host 0) (B.pack [0,126]))
+    _ <- right corruption
+    check "framing corruption cannot establish the peer sequence" (not (L.sequenceKnown stillSeeking))
     check "startup deadline must follow connection creation"
         (K.start limits sequence0 baud timing (host 0) (host 0) == (Left (K.DeadlineNotAfterStart (host 0) (host 0)) :: Either K.StartProblem Session))
     let (early,untouched) = K.run initial (K.send (host 0) body [] "early")

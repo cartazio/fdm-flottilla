@@ -75,13 +75,21 @@ run = do
     timing <- right (RoundTrip.config RoundTrip.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
     session <- right (Connection.start capacity initialSequence baud timing (host 0) (host 5)) :: IO Session
     forM_ [1,5] $ \dropped -> do
-        (settled,requests) <- exchange compressed dropped 0 (host 0) session
+        (settled,requests) <- exchange compressed 14 dropped 0 (host 0) session
         check "identify response stream hands off the exact dictionary" (Connection.dictionary settled == Just dictionary)
         check "completed exchange has no wake" (Connection.nextWake settled == Nothing)
         check "transfer crosses a sequence wrap and settles frame ownership"
             (requests == (B.length compressed + 39) `div` 40 + 1 + dropped && Connection.inFlight settled == 0)
-        application dictionary requests settled
-    putStrLn "identify: library connection owns bootstrap retries and preserves the link into dictionary-encoded application traffic"
+        application dictionary 14 requests settled
+    forM_ [0,15] $ \probeSequence -> do
+        seed <- right (Wire.sequenceNumber probeSequence)
+        forM_ [0..15] $ \peerSequence -> forM_ [NoLoss,LoseProbe,LoseReply] $ \loss -> do
+            discovering <- right (Connection.discover capacity seed baud timing (host 0) (host 5)) :: IO Session
+            (synchronized,expected,at) <- discover loss False (host 0) peerSequence discovering
+            (identified,requests) <- exchange compressed expected 1 0 at synchronized
+            check "unknown-sequence startup reaches the complete dictionary" (Connection.dictionary identified == Just dictionary)
+            application dictionary expected requests identified
+    putStrLn "identify: 96 unknown-sequence startups through loss, fragmented discovery, dictionary acquisition and application replay passed"
 
 collect :: Int -> B.ByteString -> Either Identify.Problem Identify.Transfer
 collect size = go 0 Identify.start
@@ -108,8 +116,8 @@ complete session output = do
 
 -- The fixture supplies peer behavior and driver callbacks. All host-side
 -- identification, acknowledgement and retry composition lives in Connection.
-exchange :: B.ByteString -> Int -> Int -> Clock.Instant Clock.Host -> Session -> IO (Session,Int)
-exchange compressed dropped count now session = case Connection.dictionary session of
+exchange :: B.ByteString -> Int -> Int -> Int -> Clock.Instant Clock.Host -> Session -> IO (Session,Int)
+exchange compressed initialSequence dropped count now session = case Connection.dictionary session of
     Just _ -> pure (session,count)
     Nothing -> do
         check "identify fixture makes bounded progress" (count < (B.length compressed + 39) `div` 40 + 1 + dropped)
@@ -133,7 +141,7 @@ exchange compressed dropped count now session = case Connection.dictionary sessi
             [value] -> pure value
             _ -> fail "expected one identify request frame"
         check "fresh requests advance the peer's expected sequence across wrap"
-            (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (14 + count) `mod` 16)
+            (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (initialSequence + count) `mod` 16)
         (decoded,rest) <- right (Codec.decodeRequest (Wire.payloadBytes (Wire.framePayload frame)))
         let expectedOffset = min (B.length compressed) (40 * (count - min dropped (max 0 (count-1))))
         check "peer decodes the expected next offset"
@@ -179,11 +187,11 @@ exchange compressed dropped count now session = case Connection.dictionary sessi
             check "ACK without response releases link credit without an immediate application retry"
                 (Connection.inFlight acknowledged == 0 && early == Right Link.NoOutput)
             wake <- maybe (fail "ACK-only response has no application wake") pure (Connection.nextWake acknowledged)
-            exchange compressed dropped (count+1) wake acknowledged
-          else exchange compressed dropped (count+1) at acknowledged
+            exchange compressed initialSequence dropped (count+1) wake acknowledged
+          else exchange compressed initialSequence dropped (count+1) at acknowledged
 
-application :: Dictionary.Dictionary -> Int -> Session -> IO ()
-application dictionary requests session = do
+application :: Dictionary.Dictionary -> Int -> Int -> Session -> IO ()
+application dictionary initialSequence requests session = do
     tags <- right (Dictionary.stepperTags dictionary)
     let command = Command.ResetClock (Clock.wireTick 12000000) :: Command.Command Motor Device
         oid = Command.objectId 3
@@ -193,7 +201,7 @@ application dictionary requests session = do
     (frame,suffix) <- right (Wire.decodeFrame (Link.bytes output))
     check "one application frame in the driver write" (B.null suffix)
     check "application traffic continues the identification sequence"
-        (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (14+requests) `mod` 16)
+        (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (initialSequence+requests) `mod` 16)
     (decoded,rest) <- right (Command.decode tags oid (Wire.payloadBytes (Wire.framePayload frame)))
     check "discovered command schema reaches the same connection" (decoded == command && B.null rest)
     completed <- complete writing output
@@ -211,3 +219,49 @@ application dictionary requests session = do
     check "application metadata survives replay and acknowledgement"
         ([value | Connection.LinkNotice (Link.Accepted _ value) <- notices] == ["configured-command"]
             && Connection.inFlight settled == 0 && Connection.dictionary settled == Just dictionary)
+
+data ProbeLoss = NoLoss | LoseProbe | LoseReply deriving (Eq,Show)
+
+-- Independent peer rule from command_find_block: a matching empty frame
+-- advances the expected sequence; a mismatch does not. Both report the result.
+discover :: ProbeLoss -> Bool -> Clock.Instant Clock.Host -> Int -> Session
+    -> IO (Session,Int,Clock.Instant Clock.Host)
+discover loss repeated now expected session = do
+    let (sent,writing) = Connection.run session (Connection.service now Replay.Contiguous)
+    output <- emitted sent
+    let (events,_) = Stream.feed (Link.bytes output) Stream.empty
+    frame <- case [value | Stream.Received _ value <- events] of
+        [value] -> pure value
+        _ -> fail "expected one discovery probe"
+    check "sequence probe contains no firmware commands" (B.null (Wire.payloadBytes (Wire.framePayload frame)))
+    let delivered = repeated || loss /= LoseProbe
+        next = if delivered && fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == expected
+            then (expected+1) `mod` 16 else expected
+    if not repeated && loss /= NoLoss then do
+        completed <- complete writing output
+        wake <- maybe (fail "lost discovery probe has no wake") pure (Connection.nextWake completed)
+        discover loss True wake next completed
+      else do
+        sequence' <- right (Wire.sequenceNumber (fromIntegral next))
+        suffixBody <- right (Wire.payload (Wire.encodeInt32 Wire.NativeBits 77 <> "probe-tail"))
+        let ack = Wire.encodeFrame (Wire.frame sequence' Wire.emptyPayload)
+            suffix = Wire.encodeFrame (Wire.frame sequence' suffixBody)
+            at = Clock.after (seconds (1/1000)) (Link.finishes output)
+            (partialResult,partial) = Connection.run writing (Connection.receive at (B.take 2 ack))
+        partialNotices <- right partialResult
+        check "partial discovery frame cannot establish sequence" (null partialNotices)
+        let (received,synchronized) = Connection.run partial
+                (Connection.receive at (B.drop 2 ack <> B.take 2 suffix))
+        notices <- right received
+        check "discovery reports precisely the peer's resulting sequence"
+            ([s | Connection.LinkNotice (Link.SequenceEstablished s) <- notices] == [sequence']
+                && Connection.inFlight synchronized == 0)
+        let (blocked,_) = Connection.run synchronized (Connection.service at Replay.Contiguous)
+        check "discovery response does not settle the outstanding probe write" (blocked == Right Link.AwaitCompletion)
+        let (completion,ready) = Connection.run synchronized (Connection.complete at (Link.identifier output) Link.Written)
+        _ <- right completion
+        let (tailResult,retained) = Connection.run ready (Connection.receive at (B.drop 2 suffix))
+        tailNotices <- right tailResult
+        check "partial following frame survives sequence discovery"
+            (Connection.Unparsed (Wire.payloadBytes suffixBody) `elem` tailNotices)
+        pure (retained,next,at)

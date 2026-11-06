@@ -2,7 +2,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Serially owned transport computations; no device I/O. Author: Carter Schonwald
 module Fleetholm.Runtime.Link
-    ( Session, start, Control, run, pending, estimate, stopped, activeOutput, nextWake, Wake (..)
+    ( Session, start, discover, sequenceKnown, Control, run, pending, estimate, stopped, activeOutput, nextWake, Wake (..)
     , Output, WriteId, identifier, bytes, begins, finishes, Decision (..), Completion (..)
     , Problem (..), Notice (..), advance, send, receive, retry, continue, service, complete
     ) where
@@ -49,14 +49,19 @@ data Decision link = Emit !(Output link) | WaitUntil !(C.Instant C.Host) | Await
 -- Written attests that the declared start/service contract was met. Its callback
 -- may arrive later. A backend unable to meet that contract reports Failed.
 data Completion = Written | Failed deriving (Eq, Show)
-data Wake link = WriteWake !(C.Instant C.Host) | RetryWake !(C.Instant C.Host) !(T.Alarm link) deriving (Eq, Show)
+data Wake link = WriteWake !(C.Instant C.Host) | RetryWake !(C.Instant C.Host) !(T.Alarm link)
+    | ProbeWake !(C.Instant C.Host) deriving (Eq, Show)
 data Problem link = ClockRegressed !(C.Instant C.Host) !(C.Instant C.Host)
     | Credit !(NonEmpty R.IssueProblem) | Timing !D.Conflict | ReplayTiming !(P.Failure link)
     | RetryRejected !T.Problem | RecoveryRequired | StaleCompletion
-    | CompletionTooEarly !(C.Instant C.Host) | OutputSuspended deriving (Eq, Show)
+    | CompletionTooEarly !(C.Instant C.Host) | OutputSuspended | SequenceUnknown deriving (Eq, Show)
 data Notice link a = Accepted !(R.Ticket link) a | NotificationReady !(R.Ticket link) a
     | Response !W.Payload | Framing !S.Event | InvalidFrame !Integer !R.ReceiveProblem
-    | InvalidTiming !E.SampleProblem deriving (Eq, Show)
+    | InvalidTiming !E.SampleProblem | SequenceEstablished !W.Sequence deriving (Eq, Show)
+
+-- Nothing means no probe has yet been issued. Once known, sequence discovery
+-- cannot be re-entered during this link lifetime.
+data SequenceState = Known | Seeking !R.Limits !W.Sequence !(Maybe (C.Instant C.Host)) deriving (Eq, Show)
 
 -- Entry offsets are relative to this write's actual start. A sync-only paced
 -- part has no entries; a contiguous replay part contains all original entries.
@@ -70,12 +75,23 @@ data Session link device a = Session
     , bitRate :: !X.BitRate, observedTime :: !(C.Instant C.Host), nextIdentifier :: !Integer
     , activeWrite :: !(Maybe (Output link,Part link device a)), queued :: ![Part link device a]
     , needsSync :: !Bool, deferredRetry :: !(Maybe (C.Instant C.Host)), halted :: !(Maybe (Problem link))
+    , sequenceState :: !SequenceState
     } deriving (Eq, Show)
 
 -- Established connection only; one continuous owner history per link lifetime.
 start :: R.Limits -> W.Sequence -> X.BitRate -> E.Config -> C.Instant C.Host -> Session link device a
 start limits sequence' rate config now = Session (R.start limits sequence') S.empty
-    (E.start config) E.noSample T.empty rate now 0 Nothing [] False Nothing Nothing
+    (E.start config) E.noSample T.empty rate now 0 Nothing [] False Nothing Nothing Known
+
+-- The seed is a probe sequence, not knowledge of the peer. Empty frames execute
+-- no commands; both an ACK and a NAK report the peer's next expected sequence.
+-- Requires exclusive ownership and a fresh ordered receive stream, as does the
+-- established ledger. Wire sequence bits cannot certify connection freshness.
+discover :: R.Limits -> W.Sequence -> X.BitRate -> E.Config -> C.Instant C.Host -> Session link device a
+discover limits seed rate config now = (start limits seed rate config now) {sequenceState=Seeking limits seed Nothing}
+
+sequenceKnown :: Session link device a -> Bool
+sequenceKnown state = case sequenceState state of Known -> True; Seeking {} -> False
 
 -- Results are explicit per operation. Binding a later failed operation retains
 -- earlier attempted effects; this is not a transaction over physical writes.
@@ -100,6 +116,7 @@ nextWake :: Session link device a -> Maybe (Wake link)
 nextWake state | Just _ <- halted state = Nothing
               | Just _ <- activeWrite state = Nothing
               | Part scheduled _ _ _ _: _ <- queued state = Just (WriteWake (max scheduled (observedTime state)))
+              | Seeking _ _ deadline <- sequenceState state = Just (ProbeWake (maybe (observedTime state) (max (observedTime state)) deadline))
               | otherwise = fmap (\token -> RetryWake (maximum [observedTime state,T.wakeAt token,
                     maybe (T.wakeAt token) id (deferredRetry state)]) token) (T.armed (retryState state))
 
@@ -142,6 +159,7 @@ suspend problem state = (Left problem,state {halted=Just problem,queued=[],retry
 send :: C.Instant C.Host -> W.Payload -> [D.Window device] -> a -> Control link device a (Either (Problem link) (Decision link))
 send now body bounds metadata = at now $ \state -> case available state of
     Just result -> (result,state)
+    Nothing | not (sequenceKnown state) -> (Left SequenceUnknown,state)
     Nothing | needsSync state && not (null (R.pending (ledgerState state))) -> (Left RecoveryRequired,state)
     Nothing -> case R.issue body (Item metadata bounds) (ledgerState state) of
         Left problem -> (Left (Credit problem),state)
@@ -202,8 +220,24 @@ service :: C.Instant C.Host -> P.Mode -> Control link device a (Either (Problem 
 service now mode = do
     state <- Control State.get
     case nextWake state of
+        Just (ProbeWake deadline) | deadline <= now -> sendProbe now
         Just (RetryWake deadline token) | deadline <= now -> retry now token mode
         _ -> continue now
+
+-- A probe is a physical write but owns no application ledger entry. Repeating
+-- the same empty frame after a lost response is harmless even when the first
+-- probe matched and advanced the peer. Framing padding permits resynchronization.
+sendProbe :: C.Instant C.Host -> Control link device a (Either (Problem link) (Decision link))
+sendProbe now = at now $ \state -> case (available state,sequenceState state) of
+    (Just result,_) -> (result,state)
+    (Nothing,Known) -> (Right NoOutput,state)
+    (Nothing,Seeking limits seed previous) ->
+        let timing = maybe (timingState state) (const (E.backoff (timingState state))) previous
+            payload = B.singleton 126 <> W.encodeFrame (W.frame seed W.emptyPayload)
+            duration = X.serviceDuration (X.uart8N1Bytes (bitRate state) payload)
+            deadline = C.after (add duration (E.timeout timing)) now
+            part = Part now payload duration [] False
+        in emit now part state {sequenceState=Seeking limits seed (Just deadline),timingState=timing}
 
 complete :: C.Instant C.Host -> WriteId link -> Completion -> Control link device a (Either (Problem link) ())
 complete now token outcome = at now $ \state -> case activeWrite state of
@@ -218,7 +252,11 @@ complete now token outcome = at now $ \state -> case activeWrite state of
                     (Written,True,[(entry,_)]) | member entry -> E.transmitted entry (finishes output) (samplingState state)
                     (Failed,_,_) -> E.replayed (samplingState state)
                     _ -> samplingState state
-                clear = state {activeWrite=Nothing,samplingState=sample,needsSync=outcome==Failed,
+                discovery = case sequenceState state of
+                    Seeking limits seed _ -> Seeking limits seed (Just (C.after (E.timeout (timingState state))
+                        (if outcome==Failed then now else finishes output)))
+                    Known -> Known
+                clear = state {activeWrite=Nothing,samplingState=sample,needsSync=outcome==Failed,sequenceState=discovery,
                     queued=if outcome==Failed then [] else queued state,deferredRetry=Nothing}
                 headCompleted = case (remaining,entries) of
                     (headEntry:_,[(entry,_)]) -> R.ticket headEntry == R.ticket entry
@@ -238,9 +276,15 @@ receive now bytes' = at now $ \state ->
         (updated,notices) = foldl' observe (state {decoderState=decoder},Q.empty) events
     in (Right (toList notices),updated)
   where
-    observe (state,out) event = case event of
-        S.Received offset frame -> case R.receive frame (ledgerState state) of
-            Left problem -> (state,out Q.|> InvalidFrame offset problem)
+    observe (initial,out) event = case event of
+        S.Received offset frame ->
+          let (state,out') = case sequenceState initial of
+                Known -> (initial,out)
+                Seeking limits _ _ ->
+                    (initial {ledgerState=R.start limits (W.frameSequence frame),sequenceState=Known},
+                        out Q.|> SequenceEstablished (W.frameSequence frame))
+          in case R.receive frame (ledgerState state) of
+            Left problem -> (state,out' Q.|> InvalidFrame offset problem)
             Right (receipt,ledger) ->
                 let (sample,probe,timingNotices) = case E.acknowledged now receipt (samplingState state) of
                         Left problem -> (Nothing,E.noSample,[InvalidTiming problem])
@@ -266,5 +310,5 @@ receive now bytes' = at now $ \state ->
                         ++ maybe [] (pure . Response) (R.response receipt) ++ timingNotices ++ sampleNotices
                 in (state {ledgerState=ledger,samplingState=if null pending' then E.noSample else probe,
                     timingState=timing,retryState=requested,queued=queue,
-                    deferredRetry=if changed || T.armed requested /= T.armed (retryState state) then Nothing else deferredRetry state},out <> Q.fromList reports)
-        _ -> (state,out Q.|> Framing event)
+                    deferredRetry=if changed || T.armed requested /= T.armed (retryState state) then Nothing else deferredRetry state},out' <> Q.fromList reports)
+        _ -> (initial,out Q.|> Framing event)
