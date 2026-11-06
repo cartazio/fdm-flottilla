@@ -3452,8 +3452,8 @@ contract is verified by its embedding backend.
 ### Running protocol owners through I/O
 
 `Runtime.Klipper.Run` supplies provisional library entry points:
-`identify`, `configure`, `uart` and `clock`. Each interprets the existing owner's service,
-receive and completion transitions through `Transport.Handle`; their common
+`identify`, `configure`, `uart`, `clock` and `publish`. Each interprets the existing
+owner's service, receive and completion transitions through `Transport.Handle`; their common
 loop is private. The protocol owners still choose commands, retries and phase
 transitions. The runner submits emitted bytes, waits for transport events, and
 forwards every returned connection notice to the embedding caller.
@@ -3542,6 +3542,48 @@ shared evidence types; `ClockBounds` re-exports its original interface. The
 solver-checked obligations, numerical interpretation and executable comparison.
 The subprocess test explicitly supplies its rate band and feeds its acquired
 samples through the varying-rate path; this does not infer hardware bounds.
+
+### Publishing compiled motion on the established connection
+
+`Runtime.Klipper.Publish` owns a finite `Outbox` and the identified connection.
+Its newtyped computation services existing transport work before attempting the
+next original publication. `Outbox.publishWith` shares the queue transition
+between the bare link and the connection: only original emission removes the
+head. Replay, waits and rejected sends leave the unissued suffix untouched.
+The supplied publication action must therefore attempt original issuance, not
+service replay. The representation remains private.
+
+Frame acceptance and byte-credit release are distinct. A data response can
+accept the last frame while leaving its bytes reserved until notification
+eligibility advances. The publisher waits in that state even with zero frames
+in flight. For a byte-limit rejection, subtracting the ledger's current reserved
+bytes from the requested total gives this head's encoded size. If that size
+exceeds the entire budget, waiting cannot help: publication fails with the head
+retained. Simultaneous frame pressure must not hide this permanent rejection.
+The pure tests exercise both cases and acknowledgement before the final write
+callback. Completion requires an empty outbox, no unaccepted frames, no pending
+write and no latched failure; it says nothing about device execution.
+
+The subprocess witness composes dictionary acquisition, image configuration
+(UART object zero and stepper object one), driver mode/readback, clock sampling,
+and publication on the same connection. It compiles four repetitions of
+`G1 X0.2 F60` followed by `G1 X0`, with the explicitly homed synthetic Cartesian
+profile and 80 steps/mm. The image binding selects the stepper's command tags,
+object ID and matching driver edge mode. The finite preload fits the fixture's
+verified 64 move slots and emits more than 16 frames. The peer drops the first
+step-queue acknowledgement, checks sequence deduplication through replay, and
+reconstructs 128 pulses from received bytes. It checks increasing ticks, position
+range 0 through 16 and return to zero; it does not receive compiler chunks or
+expected step times.
+
+The fixture's known synthetic 12 MHz timer supplies a start five seconds in the
+future. This is an explicit test origin, not an estimate derived from the clock
+queries or a bound on OS latency. The publisher assumes the caller has admitted
+device resources and chosen command order and timing requirements. Continuous
+queue refill, source barriers, homing/enable permission, execution completion
+and a physical serial backend remain separate work. This witness establishes
+library composition through real pipe I/O, not physical motion accuracy. The
+publisher and its interfaces remain provisional.
 
 ## Remaining review and work
 

@@ -2,7 +2,7 @@
 -- Connected configuration witness; the peer implements only the fixture's
 -- control commands. It is not a physical device model or a host startup API.
 -- Author: Carter Schonwald
-module ConfigurationStartup (run, Peer, initial, execute, configuredUart, receive, stepClock, expectedSequence) where
+module ConfigurationStartup (run, Peer, initial, execute, configuredUart, configuredStepper, receive, stepClock, expectedSequence) where
 
 import Control.Monad (unless)
 import Data.Bifunctor (first)
@@ -48,6 +48,9 @@ initial sequence' = Peer sequence' Nothing Map.empty Map.empty Nothing 0
 
 configuredUart :: Word32 -> Peer -> Bool
 configuredUart oid peer = identity peer /= Nothing && Map.member oid (uarts peer)
+
+configuredStepper :: Word32 -> Peer -> Bool
+configuredStepper oid peer = identity peer /= Nothing && Map.member oid (motors peer)
 
 stepClock :: Word32 -> Peer -> Maybe Word32
 stepClock oid peer = case Map.lookup oid (motors peer) of

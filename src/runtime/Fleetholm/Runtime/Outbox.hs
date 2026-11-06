@@ -1,7 +1,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Ordered transfer from unissued work to the link's replay ledger.
 -- Author: Carter Schonwald
-module Fleetholm.Runtime.Outbox (Outbox, empty, enqueue, pending, publish, service) where
+module Fleetholm.Runtime.Outbox (Outbox, empty, enqueue, pending, publish, publishWith, service) where
 
 import Data.Foldable (toList)
 import Data.Sequence qualified as Q
@@ -34,10 +34,17 @@ pending (Outbox queue) = [value | Item _ _ value <- toList queue]
 -- and driver callbacks continue through Link.Control, without touching Outbox.
 publish :: C.Instant C.Host -> Outbox device a
     -> L.Control link device a (Either (L.Problem link) (L.Decision link),Outbox device a)
-publish now outbox@(Outbox queue) = case Q.viewl queue of
+publish now = publishWith (L.send now)
+
+-- The supplied action attempts an ORIGINAL publication through its owning
+-- connection. It must not service replay: only original emission transfers the
+-- head. This shares queue semantics without exposing the queue representation.
+publishWith :: Monad m => (W.Payload -> [D.Window device] -> a -> m (Either problem (L.Decision link)))
+    -> Outbox device a -> m (Either problem (L.Decision link),Outbox device a)
+publishWith issue outbox@(Outbox queue) = case Q.viewl queue of
     Q.EmptyL -> pure (Right L.NoOutput,outbox)
     Item body windows value Q.:< rest -> do
-        result <- L.send now body windows value
+        result <- issue body windows value
         pure (result,case result of Right (L.Emit _) -> Outbox rest; _ -> outbox)
 
 -- Candidate arbitration policy: existing link work has priority when ready.

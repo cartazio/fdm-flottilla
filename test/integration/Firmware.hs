@@ -1,6 +1,6 @@
--- Offline zero-epoch stepper interpreter for integration tests.
+-- Offline stepper interpreter with an explicit initial epoch for integration tests.
 -- Author: Carter Schonwald
-module Firmware (pulses, execute) where
+module Firmware (pulses, execute, executeFrom) where
 
 import Control.Monad (unless)
 import Data.ByteString qualified as B
@@ -29,8 +29,12 @@ pulses tags oid instructions = do
         pure decoded
 
 execute :: [Command.Command actuator device] -> IO [(S.Direction,C.Tick device)]
-execute commands = case commands of
-    Command.ResetClock epoch:rest | C.wireValue epoch == 0 -> go Nothing (C.tick 0) rest
+execute = executeFrom (C.tick 0)
+
+-- The embedding fixture supplies the full epoch; the wire reset must agree.
+executeFrom :: C.Tick device -> [Command.Command actuator device] -> IO [(S.Direction,C.Tick device)]
+executeFrom initial commands = case commands of
+    Command.ResetClock epoch:rest | epoch == C.lowWord initial -> go Nothing initial rest
     _ -> fail "host did not initialize the joint clock"
   where
     go _ _ [] = pure []

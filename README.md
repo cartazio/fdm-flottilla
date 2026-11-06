@@ -140,14 +140,21 @@ Link replay retains the original command; fresh UART retries,
 failed-exchange recovery and shared-bus arbitration remain work, along with full
 driver initialization, board aliases and other firmware object families.
 `Runtime.Transport.Handle` now performs bounded asynchronous reads and writes on
-owned handles. `Runtime.Klipper.Run` drives identification, configuration and
-single UART exchanges through that transport, returning the protocol state on
-success or failure. Its explicit I/O deadline also bounds waiting for an
+owned handles. `Runtime.Klipper.Run` drives identification, configuration,
+single UART/clock exchanges and finite publication through that transport,
+returning the protocol state on success or failure. Its explicit I/O deadline also bounds waiting for an
 outstanding write callback after a protocol answer arrives. A subprocess-pipe
-test runs discovery, dictionary acquisition, compiled UART-object configuration,
-and the five-exchange driver register program on one connection. Its peer
-interprets emitted bytes; unrelated response frames reach the caller's notice
+test runs discovery, dictionary acquisition, compiled UART/stepper configuration,
+the five-exchange driver register program, clock queries and compiled G-code
+motion on one connection. Its peer interprets emitted bytes; unrelated response
+frames reach the caller's notice
 handler. This exercises actual OS I/O, not device electronics or mechanics.
+`Runtime.Klipper.Publish` transfers a finite FIFO into that connection's replay
+ledger, waits for credit, and retains the unissued suffix on failure. Completion
+means command acceptance and settled write callbacks, not device execution.
+The pipe peer reconstructs 128 steps from four 0.2 mm out-and-back moves,
+including a lost acknowledgement and frame-sequence wrap. Its synthetic timer
+provides an explicit future origin; live motion scheduling remains work.
 The buffered link variant reports submission
 separately from timed transmission and rejects delivery-window guarantees.
 Scope shutdown requires a backend operation that unblocks pending I/O; generic

@@ -2,7 +2,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Serially owned transport computations; no device I/O. Author: Carter Schonwald
 module Fleetholm.Runtime.Link
-    ( Session, start, startBuffered, discover, discoverBuffered, sequenceKnown, Control, run, pending, estimate, stopped, activeOutput, nextWake, Wake (..)
+    ( Session, start, startBuffered, discover, discoverBuffered, sequenceKnown, Control, run, pending, reservedBytes, estimate, stopped, activeOutput, nextWake, Wake (..)
     , Output, WriteId, identifier, bytes, begins, finishes, Decision (..), Completion (..)
     , ServiceMode (..), serviceMode
     , Problem (..), Notice (..), advance, send, receive, retry, continue, service, complete
@@ -120,6 +120,9 @@ run state (Control computation) = State.runState computation state
 
 pending :: Session link device a -> [(R.Ticket link,a)]
 pending = map (\e -> (R.ticket e,value (R.value e))) . R.pending . ledgerState
+-- Includes accepted data still awaiting notification eligibility.
+reservedBytes :: Session link device a -> Int
+reservedBytes = R.reservedBytes . ledgerState
 estimate :: Session link device a -> E.Estimate
 estimate = timingState
 stopped :: Session link device a -> Maybe (Problem link)

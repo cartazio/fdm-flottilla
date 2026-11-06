@@ -1,7 +1,7 @@
 -- Provisional I/O runners for the existing serial protocol owners.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Run
-    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, clock ) where
+    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, clock, publish ) where
 
 import Control.Exception (IOException)
 import Data.ByteString (ByteString)
@@ -10,6 +10,7 @@ import Fleetholm.Backend.Klipper.Dictionary (Dictionary)
 import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Clock qualified as Clock
+import Fleetholm.Runtime.Klipper.Publish qualified as Publish
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.UART qualified as UART
 import Fleetholm.Runtime.Link qualified as Link
@@ -83,6 +84,17 @@ clock = drive Owner
     , service = \at mode state -> Clock.run state (Clock.service at mode)
     , receive = \at bytes state -> Clock.run state (Clock.receive at bytes)
     , complete = \at token outcome state -> Clock.run state (Clock.complete at token outcome)
+    }
+
+publish :: Options -> (Connection.Notice link a -> Port.Transport link ())
+    -> Publish.Session link device a
+    -> Port.Transport link (Outcome (Publish.Session link device a) (Publish.Problem link) ())
+publish = drive Owner
+    { inspect = \state -> maybe (Right (Publish.result state)) Left (Publish.failure state)
+    , wake = Publish.nextWake
+    , service = \at mode state -> Publish.run state (Publish.service at mode)
+    , receive = \at bytes state -> Publish.run state (Publish.receive at bytes)
+    , complete = \at token outcome state -> Publish.run state (Publish.complete at token outcome)
     }
 
 -- Private factoring of the existing state machines. These are ordinary

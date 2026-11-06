@@ -2,7 +2,7 @@
 -- Established-link identification followed by application traffic.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Connection
-    ( Session, Control, run, start, discover, startBuffered, discoverBuffered, dictionary, failure, inFlight, writePending, nextWake, advance
+    ( Session, Control, run, start, discover, startBuffered, discoverBuffered, dictionary, failure, inFlight, reservedBytes, writePending, nextWake, advance
     , StartProblem (..), Failure (..), Problem (..), Notice (..), service, send, receive, complete
     ) where
 
@@ -80,6 +80,8 @@ failure :: Session link device a -> Maybe Failure
 failure = failed
 inFlight :: Session link device a -> Int
 inFlight = length . L.pending . transport
+reservedBytes :: Session link device a -> Int
+reservedBytes = L.reservedBytes . transport
 
 writePending :: Session link device a -> Bool
 writePending = isJust . L.activeOutput . transport
