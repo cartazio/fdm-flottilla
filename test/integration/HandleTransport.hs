@@ -14,6 +14,7 @@ import ConfigurationStartup qualified as ConfigurationPeer
 import ClockQuery qualified
 import PositionQuery qualified
 import Shutdown qualified
+import Endstop qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
 import FixtureClock qualified
@@ -25,6 +26,7 @@ import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Word (Word16)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Query qualified as QueryCodec
+import Fleetholm.Backend.Klipper.Endstop qualified as EndstopCodec
 import Fleetholm.Backend.Klipper.Shutdown qualified as ShutdownCodec
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
@@ -90,14 +92,21 @@ run = do
                         liftIO (ClockQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PositionQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (Shutdown.run dictionary (C.after (seconds 1) at) settled (Right ()))
+                        liftIO (Endstop.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PublicationOwner.run (C.after (seconds 1) at) settled (Right ()))
-                        (configured,binding,available) <- configureDriver dictionary settled
-                        let position = QueryCodec.StepperPosition (Image.objectId binding)
-                        (before,positioned) <- sampleQuery position configured
+                        (configured,hardware) <- configureDriver dictionary settled
+                        let binding = motorBinding hardware
+                            position = QueryCodec.StepperPosition (Image.objectId binding)
+                        (switch,observedSwitch) <- sampleQuery (QueryCodec.Endstop (switchInput hardware)) configured
+                        liftIO (check "configured endstop is queried over the existing pipe connection"
+                            (QueryCodec.pinHigh (QueryOwner.reading switch)
+                                && not (QueryCodec.reportedHoming (QueryOwner.reading switch))
+                                && C.wireValue (QueryCodec.reportedNextClock (QueryOwner.reading switch)) == 0))
+                        (before,positioned) <- sampleQuery position observedSwitch
                         liftIO (check "configured stepper reports its initial pulse count"
                             (QueryCodec.positionCount (QueryOwner.reading before) == 0))
                         (sampled,tracked) <- queryClock positioned
-                        (published,horizon,firstTick) <- BufferedMotion.publish binding available tracked sampled
+                        (published,horizon,firstTick) <- BufferedMotion.publish binding (freeMoves hardware) tracked sampled
                         liftIO (check "sample-derived start is after the deadline on the nonnominal peer clock"
                             (FixtureClock.coordinate horizon < C.tickPosition (fromInteger (C.tickCount firstTick))))
                         (queued,positionRead) <- sampleQuery position published
@@ -213,9 +222,14 @@ run = do
 
 -- A library client composes startup and the five-exchange driver program on
 -- one connection. Only the fixture peer knows how to answer emitted bytes.
+data LimitSwitch
+data Configured device = Configured
+    { motorBinding :: Image.Binding BufferedMotion.Motor device
+    , switchInput :: EndstopCodec.Input LimitSwitch device, freeMoves :: Word16 }
+
 configureDriver :: forall link device. Dictionary.Dictionary
     -> Connection.Session link device (Either Configure.Attempt ())
-    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),Image.Binding BufferedMotion.Motor device,Word16)
+    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),Configured device)
 configureDriver dictionary connection = do
     let Report _ parsed = SourceConfig.parse "pipe-startup.cfg" "[mcu]\n"
     document <- liftIO (right parsed)
@@ -224,9 +238,12 @@ configureDriver dictionary connection = do
             (Located origin (seconds (1/40000)))
         motor = Image.Stepper (Located origin "motor") (Located origin "PA3") (Located origin "PA7")
             Signal.ActiveHigh Image.Normal (Located origin (seconds (2/1000000)))
+        limit = Image.Endstop (Located origin "limit") (Located origin "PA6") True
         token = Config.identity 0x12345678
-        Report warnings compiled = Image.compile origin dictionary Stepper.RoundUpNominal token ((,) <$> Image.uart spec <*> Image.stepper motor)
+        Report warnings compiled = Image.compile origin dictionary Stepper.RoundUpNominal token
+            ((,,) <$> Image.uart spec <*> Image.stepper motor <*> Image.endstop limit)
     image <- liftIO (right compiled)
+    let (bus,binding,input) = Image.bindings image
     liftIO (check "exact UART bit period needs no rounding warning" (null warnings))
     now <- Port.now
     let deadline = C.after (seconds 5) now
@@ -234,11 +251,11 @@ configureDriver dictionary connection = do
     configured <- Run.configure (Run.Options deadline Replay.Contiguous) (const (pure ())) owner
     (released,available) <- case configured of
         Run.Stopped problem _ -> liftIO (fail (show problem))
-        Run.Completed established@(Configure.Established _ _ freeMoves) finished -> do
+        Run.Completed established@(Configure.Established _ _ availableMoves) finished -> do
             liftIO (check "pipe startup verifies the configured identity and move capacity"
                 (established == Configure.Established Configure.Created (Config.Status True token False 64) 64))
             next <- liftIO (maybe (fail "configured owner did not release") pure (Configure.release finished))
-            pure (next,freeMoves)
+            pure (next,availableMoves)
     notices <- liftIO (newIORef (0 :: Int))
     let observe notice = case notice of
             Connection.Unparsed bytes | bytes == B.pack [10,3,99] -> liftIO (modifyIORef' notices (+1))
@@ -249,7 +266,7 @@ configureDriver dictionary connection = do
             state <- State.get
             at <- lift Port.now
             let expires = C.after (seconds 5) at
-            pending <- liftIO (right (UART.begin (fst (Image.bindings image)) command (Right ()) at expires state))
+            pending <- liftIO (right (UART.begin bus command (Right ()) at expires state))
             outcome <- lift (Run.uart (Run.Options expires Replay.Contiguous) observe pending)
             case outcome of
                 Run.Stopped problem _ -> liftIO (fail (show problem))
@@ -258,15 +275,14 @@ configureDriver dictionary connection = do
                     State.put next
                     pure (Right bytes)
     slave <- liftIO (right (Chip.address 0))
-    let binding = snd (Image.bindings image)
-        mode = case Signal.driverMode (Image.signal binding) of Signal.SingleEdgeMode -> Chip.RisingEdge; Signal.BothEdgeMode -> Chip.BothEdges
+    let mode = case Signal.driverMode (Image.signal binding) of Signal.SingleEdgeMode -> Chip.RisingEdge; Signal.BothEdgeMode -> Chip.BothEdges
     (outcome,settled) <- State.runStateT (Driver.run slave exchange (Driver.configureEdges mode)) released
     verified <- liftIO (right outcome)
     count <- liftIO (readIORef notices)
     liftIO (check "real I/O driver readback preserves other bits, rolls IFCNT over, and forwards each unrelated response"
         (Driver.verifiedChopper verified == 0x10000053 && count == 5
             && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
-    pure (settled,binding,available)
+    pure (settled,Configured binding input available)
 
 sampleQuery :: QueryCodec.Query device value -> Connection.Session link device (Either Configure.Attempt ())
     -> Port.Transport link (QueryOwner.Sample value,Connection.Session link device (Either Configure.Attempt ()))

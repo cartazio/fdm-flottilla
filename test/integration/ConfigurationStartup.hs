@@ -34,9 +34,11 @@ import UARTExchange qualified
 -- UART setup fields come from src/tmcuart.c at the same revision.
 data Motor = Motor Word32 Word32 Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 data Uart = Uart Word32 Word32 Word32 Word32 deriving (Eq,Show)
+data Endstop = Endstop Word32 Word32 deriving (Eq,Show)
 data Peer = Peer
     { expected :: W.Sequence, capacity :: Maybe Word32
     , motors :: Map.Map Word32 Motor, uarts :: Map.Map Word32 Uart
+    , endstops :: Map.Map Word32 Endstop
     , identity :: Maybe Word32, executions :: Int
     } deriving (Eq,Show)
 
@@ -44,7 +46,7 @@ expectedSequence :: Peer -> W.Sequence
 expectedSequence = expected
 
 initial :: W.Sequence -> Peer
-initial sequence' = Peer sequence' Nothing Map.empty Map.empty Nothing 0
+initial sequence' = Peer sequence' Nothing Map.empty Map.empty Map.empty Nothing 0
 
 configuredUart :: Word32 -> Peer -> Bool
 configuredUart oid peer = identity peer /= Nothing && Map.member oid (uarts peer)
@@ -85,20 +87,27 @@ execute fields peer = case fields of
     [3,count] | capacity peer == Nothing && count <= 255 ->
         Right (B.empty,peer { capacity = Just count })
     [6,oid,step,direction,edge,width]
-        | Just count <- capacity peer, oid < count, Map.notMember oid (motors peer)
-        , Map.notMember oid (uarts peer)
-        , identity peer == Nothing, step < 16, direction < 16
+        | unused oid, step < 16, direction < 16
         , edge `elem` [0,1,maxBound] ->
             Right (B.empty,peer { motors = Map.insert oid (Motor step direction edge width Nothing) (motors peer) })
     [9,oid,rx,pull,tx,period]
-        | Just count <- capacity peer, oid < count, Map.notMember oid (motors peer)
-        , Map.notMember oid (uarts peer), identity peer == Nothing, rx < 16, tx < 16
+        | unused oid, rx < 16, tx < 16
         , pull <= 1, period > 0 ->
             Right (B.empty,peer { uarts = Map.insert oid (Uart rx pull tx period) (uarts peer) })
+    [20,oid,pin,pull] | unused oid, pin < 16, pull <= 1 ->
+        Right (B.empty,peer {endstops=Map.insert oid (Endstop pin pull) (endstops peer)})
+    [21,oid,_,_,0,_,_,_,_] | Map.member oid (endstops peer) -> Right (B.empty,peer)
+    -- This fixture's switch is idle and electrically high. It implements no
+    -- sampling/trigger behavior; pull-up configuration is not a measurement.
+    [22,oid] | identity peer /= Nothing, Map.member oid (endstops peer) ->
+        Right (B.concat (map (W.encodeWord32 W.NativeBits) [23,oid,0,0,1]),peer)
     [4,token] | identity peer == Nothing -> Right (B.empty,peer { identity = Just token })
     [320,oid,tick] | Just (Motor step direction edge width _) <- Map.lookup oid (motors peer) ->
         Right (B.empty,peer { motors = Map.insert oid (Motor step direction edge width (Just tick)) (motors peer) })
     _ -> Left ("configuration peer rejected command/state: " ++ show (fields,peer))
+  where
+    unused oid = identity peer == Nothing && maybe False (oid <) (capacity peer)
+        && Map.notMember oid (motors peer) && Map.notMember oid (uarts peer) && Map.notMember oid (endstops peer)
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)

@@ -23,7 +23,7 @@ run = do
             (fail ("configuration identity role probe " ++ show variant ++ ": " ++ errors))
     putStrLn ("opacity: GHC rejects record updates through all " ++ show (sum (length . snd <$> protected))
         ++ " audited candidate accessors; public record positive control compiles")
-    forM_ [0..3 :: Int] $ \variant -> do
+    forM_ [0..8 :: Int] $ \variant -> do
         (exit,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/motion","-isrc/backend",
              "-DPROBE=" ++ show variant,"test/compile-fail/QueryIdentityProbe.hs"] ""
@@ -51,7 +51,8 @@ run = do
         , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
         , ("Fleetholm.Runtime.Klipper.UART",["failure"])
         , ("Fleetholm.Runtime.Klipper.Query",["failure"])
-        , ("Fleetholm.Backend.Klipper.Query",["positionCount"])
+        , ("Fleetholm.Backend.Klipper.Query",["positionCount","reportedHoming","reportedNextClock","pinHigh"])
+        , ("Fleetholm.Backend.Klipper.Endstop",["number"])
         , ("Fleetholm.Runtime.Link",["serviceMode"])
         , ("Fleetholm.Runtime.ClockTracking",["anchor","rates","bounds"])
         , ("Fleetholm.Runtime.ClockObservation",["lowerRate","upperRate","earliest","latest","reading","lower","upper"])

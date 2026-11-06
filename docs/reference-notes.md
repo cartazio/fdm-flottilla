@@ -3732,6 +3732,53 @@ publication owner and does not roll back device effects. Continuous refill,
 barrier execution, hardware readiness acquisition and physical completion are
 still separate unfinished work. The representations and APIs remain provisional.
 
+## Endstop observation before reference establishment
+
+An endstop object is an input identified by a sensor and MCU type. It is not an
+axis, and it is not proof of a coordinate reference. `Configuration.Image.endstop`
+allocates it using the same object namespace, pin claims and firmware reservations
+as steppers and UARTs. The declaration carries a physical pin and pull-up choice.
+It deliberately does not identify an electrical high level with a logical hit;
+the selected input polarity remains an interpretation by the caller or frontend.
+`Backend.Klipper.Endstop` encodes its setup and restart-disable commands using
+complete schemas from the acquired dictionary.
+
+The disable encoding follows a concrete firmware branch: in
+[`command_endstop_home`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/endstop.c#L76),
+`sample_count=0` removes the timer and clears the input's trigger pointer and flags
+before any trigger-object lookup. Thus zero in the remaining fields is padding
+for this command form, not an invented timestamp or a claim that trigger object
+zero exists. This implementation does not yet expose sampling-arm commands.
+
+The typed query result preserves `reportedHoming`, `reportedNextClock`, and
+`pinHigh`. The names distinguish wire observations from stronger conclusions:
+
+- [`endstop_oversample_event`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/endstop.c#L45)
+  can trigger the coordinated stop and return without clearing `ESF_HOMING`.
+  A set flag therefore does not prove that sampling is still active.
+- `next_clock` is the retained `nextwake` field. It can be zero before sampling,
+  or remain from a previous sampling attempt. Its low word is retained with MCU
+  identity; no epoch lifting or trigger-time inference happens in the query codec.
+- [`command_endstop_query_state`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/endstop.c#L102)
+  snapshots flags and `nextwake` with interrupts disabled, then reads the pin
+  separately. The returned fields are not an atomic physical sample. The query
+  owner's causal host-time bracket encloses their acquisition, rather than
+  assigning them a fabricated common device timestamp.
+
+The existing query owner routes by response schema and object number, retains
+unrelated reports, and waits for its outstanding write callback before releasing
+the result. No new event loop or retry mechanism was introduced. Tests exercise
+both pin levels, both flag values, raw clock extrema, malformed fields, wrong
+objects, and response-before-callback ordering. Compiler probes reject cross-sensor
+and cross-MCU coercions. The subprocess startup now configures an endstop alongside
+the UART and motor, then reads the fixture's independently supplied high input
+over the same live I/O connection used for motion publication.
+
+Coordinated trigger arming, communication-timeout handling, stop-position
+reconciliation, retract/reprobe policy, and reference establishment are still
+unfinished. In particular, no endstop query updates `Machine.Knowledge`.
+The input/configuration/query APIs are provisional candidates for Carter's review.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

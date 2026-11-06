@@ -11,6 +11,9 @@
     "get_uptime": 12,
     "get_clock": 14,
     "stepper_get_position oid=%c": 16,
+    "config_endstop oid=%c pin=%c pull_up=%c": 20,
+    "endstop_home oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u pin_value=%c trsync_oid=%c trigger_reason=%c": 21,
+    "endstop_query_state oid=%c": 22,
     "queue_step oid=%c interval=%u count=%hu add=%hi": -32,
     "set_next_step_dir oid=%c dir=%c": 42,
     "reset_step_clock oid=%c clock=%u": 320
@@ -23,6 +26,7 @@
     "stepper_position oid=%c pos=%i": 17,
     "shutdown clock=%u static_string_id=%hu": 18,
     "is_shutdown static_string_id=%hu": 19,
+    "endstop_state oid=%c homing=%c next_clock=%u pin_value=%c": 23,
     "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5
   },
   "config": { "CLOCK_FREQ": 12000000, "MCU": "synthetic" },

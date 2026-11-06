@@ -5,6 +5,7 @@
 module Fleetholm.Backend.Klipper.Configuration.Image
     ( Stepper (..), DirectionSense (..), Build, stepper, stepperWith, compile
     , Uart (..), UartWiring (..), uart
+    , Endstop (..), endstop
     , Binding, objectId, signal, encode, Image, bindings, configurationIdentity, creation, restart
     ) where
 
@@ -21,6 +22,7 @@ import Data.Text qualified as T
 import Data.Word (Word8, Word32)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
+import Fleetholm.Backend.Klipper.Endstop qualified as E
 import Fleetholm.Backend.Klipper.Pin qualified as Pin
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as S
@@ -45,6 +47,12 @@ data UartWiring = SingleWire !(Located Text) | TwoWire !(Located Text) !(Located
 data Uart = Uart
     { uartLabel :: !(Located Text), uartWiring :: !UartWiring, uartPullUp :: !Bool
     , uartBitPeriod :: !(Located (Quantity Time Rational))
+    } deriving (Eq,Show)
+
+-- Pull-up is electrical configuration. Active-low interpretation and a
+-- coordinate reference belong to the consumer of the observed pin level.
+data Endstop = Endstop
+    { endstopLabel :: !(Located Text), endstopPin :: !(Located Text), endstopPullUp :: !Bool
     } deriving (Eq,Show)
 
 type role Binding nominal nominal
@@ -163,6 +171,17 @@ uart spec = define $ make
     make raw tag (rx,tx) period =
         let target = UART.bus raw
         in (target,UART.encodeSetup tag (UART.Setup target rx (uartPullUp spec) tx period),[])
+
+endstop :: Endstop -> Build device (E.Input sensor device)
+endstop spec = define $ make
+    <$> reserve (endstopLabel spec)
+    <*> inContext (\(Context dictionary _) -> checked at "endstop-schema" (E.resolveSetup dictionary))
+    <*> claimPin (endstopLabel spec) "input" (endstopPin spec)
+  where
+    at = location (endstopLabel spec)
+    make raw tags pin =
+        let target = E.input raw
+        in (target,E.encodeSetup tags (E.Setup target pin (endstopPullUp spec)),[E.encodeDisable tags target])
 
 uartPeriod :: D.Dictionary -> Located (Quantity Time Rational) -> Validate (UART.BitTime device)
 uartPeriod dictionary (Located at duration) = case D.clockRate dictionary of

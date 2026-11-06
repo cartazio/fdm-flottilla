@@ -180,8 +180,14 @@ remain unfinished; the CLI still uses its synthetic device. These APIs remain
 provisional. The Windows subprocess fixture currently requires GHC's default
 `mio` manager; its `winio` shutdown case remains unresolved.
 
-`Backend.Klipper.Query` distinguishes full uptime, wrapped timer counters and
-per-stepper position queries in their result types. `Runtime.Klipper.Query` owns
+`Backend.Klipper.Query` distinguishes full uptime, wrapped timer counters,
+per-stepper position and endstop observations in their result types.
+`Configuration.Image.endstop` allocates typed inputs through the shared pin/object
+checks and emits sampling-disable commands for restart. The endstop result retains
+raw pin level, the firmware's `homing` flag and its wrapped `next_clock` field.
+Those last two fields can remain set/stale after a trigger; no query establishes
+a coordinate reference. Trigger coordination and homing remain unfinished.
+`Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay
 does not move that lower bound forward. Their interpretation requires a fresh,
