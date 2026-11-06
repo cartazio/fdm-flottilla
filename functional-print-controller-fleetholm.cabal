@@ -63,6 +63,7 @@ library motion
                      Fleetholm.Motion.Schedule
                      Fleetholm.Motion.ShapedPath
                      Fleetholm.Motion.Steps
+                     Fleetholm.Motion.TimeLaw
                      Fleetholm.Motion.Trajectory
                      Fleetholm.Motion.Window
     build-depends: functional-print-controller-fleetholm,

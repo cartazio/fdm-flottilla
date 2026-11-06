@@ -605,8 +605,8 @@ it does not become a universal machine configuration type.
 ### From a geometric request to executable polynomials
 
 The request is to hold a 100 mm tool's tip at \((200,150,50)\) mm while tilting
-B from zero to 0.1 rad over four seconds. A and C remain zero. For normalized
-time \(u=t/(4\,\mathrm{s})\), the exact compensating geometry is
+B from zero to 0.1 rad. A and C remain zero. For normalized path progress
+\(u\in[0,1]\), the exact compensating geometry is
 
 \[
 B=0.1u,\qquad X=200+100\sin B,\qquad
@@ -642,12 +642,53 @@ The test admits each projected curve against travel, speed and acceleration
 bounds, lowers all six on the same print-clock origin, and encodes/decodes their
 queue and direction commands. X emits 1,997 forward pulses, Z emits 100 backward
 pulses, and B emits 1,000 forward pulses. Y/A/C emit none but retain the full
-four-second duration. All six finish at the same print time.
+five-second duration under the rest-to-rest law below. All six finish at the
+same print time, with zero entry and exit velocity.
 
-This is a moving segment: X enters at 2.5 mm/s and B at 0.025 rad/s. The exact
-entry/exit velocities of the compiled polynomials are supplied to admission.
-It requires compatible preceding and following motion; it is not a standalone
-rest-to-rest launch or stop.
+### Rest-to-rest timing by polynomial substitution
+
+`Motion.TimeLaw.restToRest` validates a supplied sequence of dimensionless
+progress polynomials. Progress must start at zero, end at one, be continuous
+with continuous physical rate at joins, and have zero endpoint rates. Each
+phase's derivative must be nonnegative throughout its interval. These facts
+together establish that the complete law stays in \([0,1]\); an interior hold
+is permitted. The validator accumulates endpoint, join, and reversal failures.
+It does not choose a fastest law or infer machine limits.
+
+The witness uses three phases. Writing \(r\in[0,1]\) for each phase's local
+normalized time, they are
+
+| Duration | Progress polynomial |
+|---|---|
+| 1 s | \(r^2/8\) |
+| 3 s | \(1/8+3r/4\) |
+| 1 s | \(7/8+r/4-r^2/8\) |
+
+The first phase accelerates progress from rest to 0.25/s; the second cruises
+at 0.25/s; the third returns to rest. The joins agree in both progress and
+physical rate, where differentiating a local polynomial requires division by
+that phase's duration. The overall duration is five seconds.
+
+`Motion.Polynomial.substitute` composes a coordinate polynomial \(q\) with a
+timed dimensionless polynomial \(s\), producing \(q\circ s\). Horner
+substitution uses scalar multiplication and addition of same-dimension
+coordinate coefficients; it introduces no fitting error. `TimeLaw.apply`
+applies the retained law to a coordinate's geometric coefficients. A source
+phase's nominal duration is not carried into this operation: the input is its
+coefficient sequence, and the new law supplies the execution durations.
+
+The curved X and Z paths become degree-six and degree-eight polynomials on
+the accelerating and decelerating phases. The joint admission rechecks every
+composed phase and join, with zero boundary velocities. The fixture uses
+3 mm/s and 3 mm/s² slide limits, and 0.1 rad/s and 0.1 rad/s² rotary limits.
+A valid progress law alone would not establish those joint bounds.
+
+The integration checks substitution against independent nested evaluation at
+phase endpoints and interior points. Rejection tests include an endpoint-resting
+law with an interior reversal, progress jumps with matching rates, a rate jump
+caused by differing durations, incorrect progress endpoints, and nonzero endpoint
+rates. A separate law stops at progress 0.5, holds there, and resumes, checking
+that monotonicity is not confused with strict increase.
 
 ### Accounting for the commanded lattice and clock
 
