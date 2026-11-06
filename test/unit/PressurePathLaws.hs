@@ -32,7 +32,7 @@ run = do
     precision <- right (S.precision (seconds (1/1000000000000)))
     coarsePrecision <- right (S.precision (seconds (1/1000000000)))
     rate <- right (C.rate 12000000 :: Either C.Problem (C.Rate Device))
-    let grid = S.grid pitch (millimetres 0) :: S.Grid Extruder
+    let grid = S.grid pitch (millimetres 0) :: S.Grid Length Extruder
         origin = C.printTime (seconds 7)
         clock = C.clock origin (C.tickPosition (1/7)) rate
         signature = map (\e -> (S.direction e,S.destination e))

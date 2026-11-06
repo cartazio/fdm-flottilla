@@ -126,7 +126,7 @@ compile transforms admission source = Report warnings $ do
         in (end,Batch p spatial extrusion output (P.batchBarrier batch))
 
 data Attribution = Spatial !(NonEmpty H.Contribution) | Extrusion ![E.Attribution] deriving (Eq, Show)
-data Event actuator = Crossing !Attribution !(S.Crossing actuator) | Await !(Located (Clock.Instant Clock.Print))
+data Event actuator = Crossing !Attribution !(S.Crossing Length actuator) | Await !(Located (Clock.Instant Clock.Print))
     deriving (Eq, Show)
 data StepProblem = CrossingProblem !S.Problem | AttributionProblem !E.AttributionProblem
     | ReversedPlacement deriving (Eq, Show)
@@ -134,8 +134,8 @@ data StepProblem = CrossingProblem !S.Problem | AttributionProblem !E.Attributio
 -- Each branch has its own support origin, but nominal time is shared. Constant
 -- padding preserves position and step cell; it contributes time, never pulses.
 -- Only admitted curves reach this function. Attribution remains many-to-many.
-steps :: P.Channel -> S.Precision -> S.Grid actuator -> S.StepIndex actuator -> Clock.Instant Clock.Print
-    -> Schedule -> Either StepProblem ([Event actuator],S.Cursor actuator)
+steps :: P.Channel -> S.Precision -> S.Grid Length actuator -> S.StepIndex actuator -> Clock.Instant Clock.Print
+    -> Schedule -> Either StepProblem ([Event actuator],S.Cursor Length actuator)
 steps channel precision grid initial origin (Schedule transform position _ bs) = do
     cursor <- first CrossingProblem (S.start grid initial origin (P.component transform channel position))
     (output,final) <- foldM consume (Seq.empty,cursor) bs

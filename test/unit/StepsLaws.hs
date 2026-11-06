@@ -22,7 +22,7 @@ right = either (fail . show) pure
 run :: IO ()
 run = do
     pitch <- right (S.pitch (millimetres (1/80)))
-    let grid = S.grid pitch (millimetres 0) :: S.Grid Motor
+    let grid = S.grid pitch (millimetres 0) :: S.Grid Length Motor
     precision <- right (S.precision (seconds (1/1000000000000)))
     initial <- right (S.start grid (S.stepIndex 0) (C.printTime (seconds 0)) (millimetres 0))
     line <- right (S.phase (seconds (1/100)) (millimetresPerSecond 10) (millimetresPerSecondSquared 0))
@@ -53,7 +53,7 @@ run = do
     check "GHC rejects coercing step counts between actuators" (exit /= ExitSuccess
         && "Couldn't match type" `isInfixOf` errors && "FirstMotor" `isInfixOf` errors && "SecondMotor" `isInfixOf` errors)
 
-ties :: S.Precision -> S.Cursor Motor -> IO ()
+ties :: S.Precision -> S.Cursor Length Motor -> IO ()
 ties precision initial = do
     toBoundary <- right (S.phase (seconds (1/1600)) (millimetresPerSecond 10) (millimetresPerSecondSquared 0))
     still <- right (S.phase (seconds (1/100)) (millimetresPerSecond 0) (millimetresPerSecondSquared 0))
@@ -67,7 +67,7 @@ ties precision initial = do
             && S.index afterCrossing == S.stepIndex 1
         _ -> False
     p <- right (S.pitch (millimetres (1/80)))
-    check "initial cell mismatch is explicit" $ case S.start (S.grid p (millimetres 0) :: S.Grid Motor)
+    check "initial cell mismatch is explicit" $ case S.start (S.grid p (millimetres 0) :: S.Grid Length Motor)
             (S.stepIndex 0) (C.printTime (seconds 0)) (millimetres (1/80)) of
         Left S.OutsideInitialCell -> True
         _ -> False
@@ -146,11 +146,11 @@ reference (count,worst) (caseId,record@(_,_,_,expected,finalPosition)) = do
     check "native commanded position" (abs (fromRational (inMillimetres (S.commandedPosition final))-finalPosition) <= 1e-10)
     pure (count+length events,maximum (worst:errors))
 
-compileRecord :: Reference -> IO ([S.Crossing Motor],S.Cursor Motor)
+compileRecord :: Reference -> IO ([S.Crossing Length Motor],S.Cursor Length Motor)
 compileRecord (spacing,origin,inputs,_,_) = do
     pitch <- right (S.pitch (millimetres (fraction spacing)))
     precision <- right (S.precision (seconds (1/1000000000000)))
-    initial <- right (S.start (S.grid pitch (millimetres (fraction origin)) :: S.Grid Motor)
+    initial <- right (S.start (S.grid pitch (millimetres (fraction origin)) :: S.Grid Length Motor)
         (S.stepIndex 0) (C.printTime (seconds 0)) (millimetres (fraction origin)))
     phases <- traverse (\(dt,v,a) -> right (S.phase (seconds (fraction dt))
         (millimetresPerSecond (fraction v)) (millimetresPerSecondSquared (fraction a)))) inputs

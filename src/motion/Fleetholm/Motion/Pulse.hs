@@ -34,8 +34,8 @@ data QuantizationProblem device = AmbiguousTicks !(C.Tick device) !(C.Tick devic
 -- Every rounding choice is monotone. Agreement at both bounds certifies that
 -- every possible crossing time maps to the same tick. Ambiguity is retained,
 -- rather than resolved by an unadvertised midpoint or scheduling adjustment.
-quantize :: Rounding -> C.Clock C.Print device -> S.Crossing actuator
-    -> Either (QuantizationProblem device) (Request actuator device (S.Crossing actuator))
+quantize :: Rounding -> C.Clock C.Print device -> S.Crossing dimension actuator
+    -> Either (QuantizationProblem device) (Request actuator device (S.Crossing dimension actuator))
 quantize rounding clock crossing
     | lo == hi = Right (Request lo (S.direction crossing) crossing)
     | otherwise = Left (AmbiguousTicks lo hi)

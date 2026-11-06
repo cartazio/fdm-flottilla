@@ -116,7 +116,7 @@ integration = do
                 && A.admittedJoinPolicy admitted == A.WarnVelocityJumps)
             pitch <- right (S.pitch (millimetres (1/80)))
             precision <- right (S.precision (seconds (1/1000000000)))
-            (_,cursor) <- right (A.steps P.MotorA precision (S.grid pitch (millimetres 0) :: S.Grid Motor)
+            (_,cursor) <- right (A.steps P.MotorA precision (S.grid pitch (millimetres 0) :: S.Grid Length Motor)
                 (S.stepIndex 0) (K.printTime (seconds 10)) admitted)
             check "admitted path reaches certified crossings under its checked transform"
                 (S.stepCount (S.index cursor) == 80 && S.position cursor == millimetres 1)

@@ -93,7 +93,7 @@ pipeline = do
     pitch <- right (S.pitch (millimetres (1/80)))
     precision <- right (S.precision (seconds (1/1000000000)))
     let origin = K.printTime (seconds 10)
-        grid = S.grid pitch (millimetres 0) :: S.Grid Motor
+        grid = S.grid pitch (millimetres 0) :: S.Grid Length Motor
     forM_ [track,coefficients] $ \selected ->
       forM_ [(M.Cartesian,[160,80,0,4]),(M.CoreXY,[240,80,0,4])] $ \(transform,counts) ->
         forM_ (zip [P.MotorA,P.MotorB,P.MotorZ,P.Extruder] counts) $ \(channel,count) -> do
@@ -118,7 +118,7 @@ pipeline = do
                 (S.earliest crossing >= origin && S.latest crossing <= S.time cursor)
     tangent <- lower P.EndpointKnots =<< compile "G1 X.0078125 F60"
     binaryPitch <- right (S.pitch (millimetres (1/64)))
-    (touches,cursor) <- right (P.steps M.Cartesian P.MotorA precision (S.grid binaryPitch (millimetres 0) :: S.Grid Motor)
+    (touches,cursor) <- right (P.steps M.Cartesian P.MotorA precision (S.grid binaryPitch (millimetres 0) :: S.Grid Length Motor)
         (S.stepIndex 0) origin tangent)
     check "exact half-step endpoint is a touch, not a manufactured crossing"
         (null [() | Located _ (P.Cross _) <- touches] && S.stepCount (S.index cursor) == 0)

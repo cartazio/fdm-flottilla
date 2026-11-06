@@ -16,6 +16,7 @@ import Fleetholm.Diagnostic qualified as D
 import Fleetholm.Diagnostic (Located (..), Span)
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.IR qualified as IR
+import Fleetholm.Mechanics (Length)
 import Fleetholm.Motion.Compile qualified as Compile
 import Fleetholm.Motion.Audit qualified as Audit
 import Fleetholm.Motion.Compression qualified as Compression
@@ -75,21 +76,21 @@ data ChannelProblem device = StepProblem !Steps.Problem | ScheduleProblem !Sched
     deriving (Eq, Show)
 
 data Attribution = Nominal !Span | Transformed !Schedule.Attribution deriving (Eq, Show)
-type Run actuator device = Compression.Chunk actuator device (Attribution,Steps.Crossing actuator)
+type Run actuator device = Compression.Chunk actuator device (Attribution,Steps.Crossing Length actuator)
 data Event actuator device = Run !(Run actuator device) | Await !(Located (Clock.Instant Clock.Print))
     deriving (Eq, Show)
-data Output actuator device = Output !(Clock.Tick device) [Event actuator device] !(Steps.Cursor actuator)
+data Output actuator device = Output !(Clock.Tick device) [Event actuator device] !(Steps.Cursor Length actuator)
     deriving (Show)
 
 events :: Output actuator device -> [Event actuator device]
 events (Output _ output _) = output
-finalCursor :: Output actuator device -> Steps.Cursor actuator
+finalCursor :: Output actuator device -> Steps.Cursor Length actuator
 finalCursor (Output _ _ cursor) = cursor
 
 -- The nominal path is deliberately explicit: this entry point does not yet
 -- compose input shaping or pressure advance. No pulse cancellation is hidden.
 -- Every wait splits compression, so a run can never straddle a source barrier.
-channel :: Lowering device -> Path.Channel -> Steps.Grid actuator -> Steps.StepIndex actuator
+channel :: Lowering device -> Path.Channel -> Steps.Grid Length actuator -> Steps.StepIndex actuator
     -> Plan -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
 channel config selected grid initial (Plan model track) = do
     (crossings,cursor) <- first ((:| []) . StepProblem)
@@ -107,7 +108,7 @@ schedule :: Schedule.Transforms -> Audit.JoinPolicy -> Audit.Limits -> PressureA
 schedule transforms joins spatial extrusion (Plan model track) = Schedule.compile transforms
     (Schedule.Admission (Machine.transformOf model) (Audit.fromMachine model <> spatial) extrusion joins) track
 
-scheduledChannel :: Lowering device -> Path.Channel -> Steps.Grid actuator -> Steps.StepIndex actuator
+scheduledChannel :: Lowering device -> Path.Channel -> Steps.Grid Length actuator -> Steps.StepIndex actuator
     -> Schedule.Schedule -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
 scheduledChannel config selected grid initial compiled = do
     (crossings,cursor) <- first ((:| []) . ScheduleProblem)
@@ -117,10 +118,10 @@ scheduledChannel config selected grid initial compiled = do
     convert (Schedule.Crossing sources crossing) = Cross (Transformed sources) crossing
     convert (Schedule.Await marker) = Marker marker
 
-data CrossingEvent actuator = Cross !Attribution !(Steps.Crossing actuator)
+data CrossingEvent actuator = Cross !Attribution !(Steps.Crossing Length actuator)
     | Marker !(Located (Clock.Instant Clock.Print))
 
-lower :: Lowering device -> [CrossingEvent actuator] -> Steps.Cursor actuator
+lower :: Lowering device -> [CrossingEvent actuator] -> Steps.Cursor Length actuator
     -> Either (NonEmpty (ChannelProblem device)) (Output actuator device)
 lower config crossings cursor = do
     output <- batches (initialTick config) crossings

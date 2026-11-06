@@ -18,7 +18,7 @@ run :: IO ()
 run = do
     spacing <- right (S.pitch (millimetres (1/80)))
     tolerance <- right (S.precision (seconds (1/1000000000)))
-    let grid = S.grid spacing (millimetres 0) :: S.Grid Extruder
+    let grid = S.grid spacing (millimetres 0) :: S.Grid Length Extruder
         origin = C.printTime (seconds 10)
         signature = map (\e -> (S.direction e,S.destination e))
     -- Differential check against the existing independent quadratic algorithm.

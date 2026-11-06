@@ -16,19 +16,19 @@ import Data.List (sortBy)
 import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NE
 
-type LengthQ = Quantity Length Rational
+type Coordinate dimension = Quantity dimension Rational
 type TimeQ = Quantity Time Rational
 
-newtype Pitch = Pitch LengthQ deriving (Eq, Show)
+newtype Pitch dimension = Pitch (Coordinate dimension) deriving (Eq, Show)
 newtype Precision = Precision TimeQ deriving (Eq, Show)
 data Problem = NonPositivePitch | NonPositivePrecision | NonPositiveDuration | OutsideInitialCell | DiscontinuousPosition
     deriving (Eq, Show)
 
-pitch :: LengthQ -> Either Problem Pitch
-pitch p | p > millimetres 0 = Right (Pitch p)
+pitch :: Coordinate dimension -> Either Problem (Pitch dimension)
+pitch p | p > scale 0 p = Right (Pitch p)
         | otherwise = Left NonPositivePitch
 
-stepDistance :: Pitch -> LengthQ
+stepDistance :: Pitch dimension -> Coordinate dimension
 stepDistance (Pitch p) = p
 
 precision :: TimeQ -> Either Problem Precision
@@ -36,10 +36,11 @@ precision p | p > seconds 0 = Right (Precision p)
             | otherwise = Left NonPositivePrecision
 
 -- Grid origin is a commanded actuator coordinate, not a measured position.
-type role Grid nominal
-data Grid actuator = Grid !Pitch !LengthQ deriving (Eq, Show)
+-- Angular coordinates are unwrapped joint positions, not orientations modulo a turn.
+type role Grid nominal nominal
+data Grid dimension actuator = Grid !(Pitch dimension) !(Coordinate dimension) deriving (Eq, Show)
 
-grid :: Pitch -> LengthQ -> Grid actuator
+grid :: Pitch dimension -> Coordinate dimension -> Grid dimension actuator
 grid = Grid
 
 type role StepIndex nominal
@@ -59,11 +60,11 @@ phase :: TimeQ -> Quantity Speed Rational -> Quantity Acceleration Rational -> E
 phase dt v a | dt > seconds 0 = Right (Phase dt v a)
              | otherwise = Left NonPositiveDuration
 
-type role Cursor nominal
-data Cursor actuator = Cursor !(Grid actuator) !(StepIndex actuator) !(C.Instant C.Print) !LengthQ
+type role Cursor nominal nominal
+data Cursor dimension actuator = Cursor !(Grid dimension actuator) !(StepIndex actuator) !(C.Instant C.Print) !(Coordinate dimension)
     deriving (Eq, Show)
 
-start :: Grid actuator -> StepIndex actuator -> C.Instant C.Print -> LengthQ -> Either Problem (Cursor actuator)
+start :: Grid dimension actuator -> StepIndex actuator -> C.Instant C.Print -> Coordinate dimension -> Either Problem (Cursor dimension actuator)
 start g@(Grid (Pitch p) _) n t x
     | x >= difference center half && x <= add center half = Right (Cursor g n t x)
     | otherwise = Left OutsideInitialCell
@@ -71,35 +72,35 @@ start g@(Grid (Pitch p) _) n t x
     center = gridPosition g n
     half = scale (1/2) p
 
-index :: Cursor actuator -> StepIndex actuator
+index :: Cursor dimension actuator -> StepIndex actuator
 index (Cursor _ n _ _) = n
 
-position :: Cursor actuator -> LengthQ
+position :: Cursor dimension actuator -> Coordinate dimension
 position (Cursor _ _ _ x) = x
 
-time :: Cursor actuator -> C.Instant C.Print
+time :: Cursor dimension actuator -> C.Instant C.Print
 time (Cursor _ _ t _) = t
 
-commandedPosition :: Cursor actuator -> LengthQ
+commandedPosition :: Cursor dimension actuator -> Coordinate dimension
 commandedPosition (Cursor g n _ _) = gridPosition g n
 
-gridPosition :: Grid actuator -> StepIndex actuator -> LengthQ
+gridPosition :: Grid dimension actuator -> StepIndex actuator -> Coordinate dimension
 gridPosition (Grid (Pitch p) origin) (StepIndex n) = add origin (scale (fromInteger n) p)
 
-type role Crossing nominal
-data Crossing actuator = Crossing !Direction !(StepIndex actuator) !LengthQ !(C.Instant C.Print) !(C.Instant C.Print)
+type role Crossing nominal nominal
+data Crossing dimension actuator = Crossing !Direction !(StepIndex actuator) !(Coordinate dimension) !(C.Instant C.Print) !(C.Instant C.Print)
     deriving (Eq, Show)
 
-direction :: Crossing actuator -> Direction
+direction :: Crossing dimension actuator -> Direction
 direction (Crossing d _ _ _ _) = d
 
-destination :: Crossing actuator -> StepIndex actuator
+destination :: Crossing dimension actuator -> StepIndex actuator
 destination (Crossing _ n _ _ _) = n
 
-boundary :: Crossing actuator -> LengthQ
+boundary :: Crossing dimension actuator -> Coordinate dimension
 boundary (Crossing _ _ x _ _) = x
 
-earliest, latest :: Crossing actuator -> C.Instant C.Print
+earliest, latest :: Crossing dimension actuator -> C.Instant C.Print
 earliest (Crossing _ _ _ lo _) = lo
 latest (Crossing _ _ _ _ hi) = hi
 
@@ -108,7 +109,7 @@ latest (Crossing _ _ _ _ hi) = hi
 -- to create a crossing. A later phase may leave that boundary at its start.
 -- Thus a mere tangent touch emits nothing, and a plateau has no invented steps.
 -- These are proposed crossing semantics, not the upstream pulse-filter policy.
-advance :: Precision -> Phase -> Cursor actuator -> ([Crossing actuator], Cursor actuator)
+advance :: Precision -> Phase -> Cursor Length actuator -> ([Crossing Length actuator], Cursor Length actuator)
 advance (Precision epsilon) (Phase dt v a) (Cursor g@(Grid (Pitch p) _) initial origin x0) =
     (events,Cursor g final (C.after dt origin) (at dt))
   where
@@ -152,19 +153,20 @@ advance (Precision epsilon) (Phase dt v a) (Cursor g@(Grid (Pitch p) _) initial 
           where mid = scale (1/2) (add l u)
 
 -- Absolute position coefficients in normalized local time u=t/duration. Every
--- coefficient has length units. This accepts any finite degree; the pressure
--- compiler currently produces at most quartics. No implicit fitting is done.
-data PolynomialPhase = PolynomialPhase !TimeQ !(NonEmpty LengthQ) deriving (Eq, Show)
+-- coefficient has the joint coordinate's units. This accepts any finite degree;
+-- the pressure compiler currently produces at most quartics. No implicit fitting
+-- is done.
+data PolynomialPhase dimension = PolynomialPhase !TimeQ !(NonEmpty (Coordinate dimension)) deriving (Eq, Show)
 
-polynomialPhase :: TimeQ -> NonEmpty LengthQ -> Either Problem PolynomialPhase
+polynomialPhase :: TimeQ -> NonEmpty (Coordinate dimension) -> Either Problem (PolynomialPhase dimension)
 polynomialPhase dt cs | dt > seconds 0 = Right (PolynomialPhase dt cs)
                       | otherwise = Left NonPositiveDuration
 
 -- Exact reference: enumerate possible grid planes using a Bernstein image
 -- bound, isolate their roots, and process them in algebraic order. This is a
 -- correctness-oriented alternative to the quadratic monotone cell walk.
-advancePolynomial :: Precision -> PolynomialPhase -> Cursor actuator
-    -> Either Problem ([Crossing actuator],Cursor actuator)
+advancePolynomial :: Precision -> PolynomialPhase dimension -> Cursor dimension actuator
+    -> Either Problem ([Crossing dimension actuator],Cursor dimension actuator)
 advancePolynomial (Precision epsilon) (PolynomialPhase dt cs) (Cursor g@(Grid (Pitch p) gridOrigin) initial origin x0)
     | NE.head cs /= x0 = Left DiscontinuousPosition
     | otherwise = Right (events,Cursor g final (C.after dt origin) (foldl1 add cs))

@@ -197,13 +197,13 @@ shape policy kernels source = do
         (batch,placement) <- render policy table time input
         pure (es <> Seq.fromList batch,ps Seq.|> placement,outputUntil placement)
 
-data StepEvent actuator = Crossing !(NonEmpty Contribution) !(S.Crossing actuator) | Boundary !Marker
+data StepEvent actuator = Crossing !(NonEmpty Contribution) !(S.Crossing Length actuator) | Boundary !Marker
     deriving (Eq, Show)
 
 -- origin is the beginning of emitted output. The placement table locates the
 -- nominal program within it. Boundary markers retain their nominal/drained kind.
-steps :: M.Transform -> P.Channel -> S.Precision -> S.Grid actuator -> S.StepIndex actuator
-    -> K.Instant K.Print -> Track -> Either S.Problem ([StepEvent actuator],S.Cursor actuator)
+steps :: M.Transform -> P.Channel -> S.Precision -> S.Grid Length actuator -> S.StepIndex actuator
+    -> K.Instant K.Print -> Track -> Either S.Problem ([StepEvent actuator],S.Cursor Length actuator)
 steps transform channel precision grid initial origin track = do
     firstCursor <- S.start grid initial origin (project (initialPosition track))
     (result,lastCursor) <- foldM advance (Seq.empty,firstCursor) (events track)

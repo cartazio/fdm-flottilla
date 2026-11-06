@@ -21,6 +21,7 @@ import Numeric (showHex)
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
 import Schedule qualified
+import Rotary qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -30,6 +31,7 @@ right = either (fail . show) pure
 
 main :: IO ()
 main = do
+    Rotary.run
     Schedule.run
     profile <- right Sim.cartesian
     let source = "G1 X1 E0.02 F600\nM400\nG4 P20\nG1 X0 E0\nM400\nM400\nG4 P50\n"

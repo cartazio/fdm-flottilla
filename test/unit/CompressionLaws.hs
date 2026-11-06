@@ -50,7 +50,7 @@ pipeline :: IO ()
 pipeline = do
     pitch <- right (S.pitch (millimetres (1/80)))
     precision <- right (S.precision (seconds (1/1000000000000)))
-    start <- right (S.start (S.grid pitch (millimetres 0) :: S.Grid Motor) (S.stepIndex 0)
+    start <- right (S.start (S.grid pitch (millimetres 0) :: S.Grid Length Motor) (S.stepIndex 0)
         (C.printTime (seconds 0)) (millimetres 0))
     phase <- right (S.phase (seconds (1/100)) (millimetresPerSecond 10) (millimetresPerSecondSquared 0))
     rate <- right (C.rate 12000000 :: Either C.Problem (C.Rate Device))

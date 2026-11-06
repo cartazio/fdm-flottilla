@@ -72,7 +72,7 @@ run = do
         (A.admittedCurve smooth == transformed && A.admittedLimits smooth == loose && A.admittedJoinPolicy smooth == A.RequireContinuousVelocity)
     pitch <- right (S.pitch (millimetres (1/80)))
     precision <- right (S.precision (seconds (1/1000000000)))
-    let grid = S.grid pitch (millimetres 0) :: S.Grid Extruder
+    let grid = S.grid pitch (millimetres 0) :: S.Grid Length Extruder
         origin = C.printTime (seconds 7)
     checked <- right (A.steps precision grid (S.stepIndex 0) origin smooth)
     direct <- right (Path.stepsCompiled precision grid (S.stepIndex 0) origin transformed)

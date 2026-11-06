@@ -246,7 +246,7 @@ admitWith scope policy ls transform track = Report warnings $ case sortOn observ
 
 -- The admitted transform travels with the path; this adapter cannot substitute
 -- different actuator kinematics after admission. Grid/clock contracts are separate.
-steps :: P.Channel -> S.Precision -> S.Grid actuator -> S.StepIndex actuator
-    -> K.Instant K.Print -> Admitted -> Either S.Problem ([H.StepEvent actuator],S.Cursor actuator)
+steps :: P.Channel -> S.Precision -> S.Grid Length actuator -> S.StepIndex actuator
+    -> K.Instant K.Print -> Admitted -> Either S.Problem ([H.StepEvent actuator],S.Cursor Length actuator)
 steps channel precision grid initial origin (Admitted _ _ _ transform track) =
     H.steps transform channel precision grid initial origin track

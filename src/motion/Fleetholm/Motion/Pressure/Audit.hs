@@ -137,6 +137,6 @@ admit policy ls curve = Report warnings $ case sortOn observedAt errors of
 
 -- The admitted curve is retained; a caller cannot swap a different pressure
 -- setting or polynomial compilation into this lowering operation.
-steps :: S.Precision -> S.Grid actuator -> S.StepIndex actuator -> C.Instant C.Print -> Admitted
-    -> Either S.Problem ([Path.CompiledCrossing actuator],S.Cursor actuator)
+steps :: S.Precision -> S.Grid Length actuator -> S.StepIndex actuator -> C.Instant C.Print -> Admitted
+    -> Either S.Problem ([Path.CompiledCrossing actuator],S.Cursor Length actuator)
 steps precision grid initial origin (Admitted _ _ curve) = Path.stepsCompiled precision grid initial origin curve

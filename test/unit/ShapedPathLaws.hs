@@ -167,7 +167,7 @@ integration a b signed = do
     pitch <- right (S.pitch (millimetres (1/80)))
     precision <- right (S.precision (seconds (1/1000000000)))
     forM_ [continuous,drained] $ \track -> do
-        (events,cursor) <- right (H.steps M.CoreXY P.MotorA precision (S.grid pitch (millimetres 0) :: S.Grid Motor)
+        (events,cursor) <- right (H.steps M.CoreXY P.MotorA precision (S.grid pitch (millimetres 0) :: S.Grid Length Motor)
             (S.stepIndex 0) (K.printTime (seconds 10)) track)
         check "shaped CoreXY path reaches the original final actuator cell" (S.stepCount (S.index cursor) == 240)
         check "shaped step timeline includes support padding" (S.time cursor == K.printTime (add (seconds 10) (H.duration track)))
@@ -185,7 +185,7 @@ integration a b signed = do
         checkOrder (K.printTime (seconds 10)) (K.printTime (seconds 10)) events
     overshootSource <- compile "G1 X1 F600\nM400"
     overshoot <- right (H.shape H.DrainAtBarriers (Vector3 signed mempty mempty) overshootSource)
-    (signedEvents,signedCursor) <- right (H.steps M.Cartesian P.MotorA precision (S.grid pitch (millimetres 0) :: S.Grid Motor)
+    (signedEvents,signedCursor) <- right (H.steps M.Cartesian P.MotorA precision (S.grid pitch (millimetres 0) :: S.Grid Length Motor)
         (S.stepIndex 0) (K.printTime (seconds 10)) overshoot)
     check "signed kernels may reverse direction while retaining the final position"
         (any (\event -> case event of H.Crossing _ c -> S.direction c == S.Backward; _ -> False) signedEvents

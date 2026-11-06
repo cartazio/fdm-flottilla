@@ -235,7 +235,7 @@ lowerEvent mode (Located loc event) = case event of
         pure (dt',v',a')
 
 data Channel = MotorA | MotorB | MotorZ | Extruder deriving (Eq, Show)
-data StepEvent actuator = Cross !(S.Crossing actuator) | Await !(K.Instant K.Print)
+data StepEvent actuator = Cross !(S.Crossing Length actuator) | Await !(K.Instant K.Print)
     deriving (Eq, Show)
 
 component :: M.Transform -> Channel -> IR.XYZE (Quantity d Rational) -> Quantity d Rational
@@ -249,9 +249,9 @@ component transform channel (IR.XYZE x y z e) = case channel of
 -- Single-channel reference lowering. Coordinates are transformed before grid
 -- crossings. The caller supplies the print-clock origin and initial step cell.
 -- No input shaping, pressure advance, pulse filtering or hardware I/O here.
-steps :: M.Transform -> Channel -> S.Precision -> S.Grid actuator -> S.StepIndex actuator
+steps :: M.Transform -> Channel -> S.Precision -> S.Grid Length actuator -> S.StepIndex actuator
     -> K.Instant K.Print -> Track
-    -> Either S.Problem ([Located (StepEvent actuator)], S.Cursor actuator)
+    -> Either S.Problem ([Located (StepEvent actuator)], S.Cursor Length actuator)
 steps transform channel precision grid initial origin track = do
     first <- S.start grid initial origin (project (initialPosition track))
     (es,lastCursor) <- foldM advance (Seq.empty,first) (events track)

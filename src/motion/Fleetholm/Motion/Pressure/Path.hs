@@ -79,8 +79,8 @@ attribute (Output (Prepared _ sources _) result) polynomial
 
 data StepProblem = StepProblem !S.Problem | AttributionFailure !AttributionProblem
     deriving (Eq, Show)
-data AttributedCrossing actuator = AttributedCrossing [Attribution] !(S.Crossing actuator) deriving (Eq, Show)
-crossing :: AttributedCrossing actuator -> S.Crossing actuator
+data AttributedCrossing actuator = AttributedCrossing [Attribution] !(S.Crossing Length actuator) deriving (Eq, Show)
+crossing :: AttributedCrossing actuator -> S.Crossing Length actuator
 crossing (AttributedCrossing _ event) = event
 contributions :: AttributedCrossing actuator -> [Attribution]
 contributions (AttributedCrossing sources _) = sources
@@ -88,8 +88,8 @@ contributions (AttributedCrossing sources _) = sources
 -- The supplied print origin is the beginning of emitted pressure support,
 -- compiledBegin, not nominal time zero. Barriers remain nominal annotations;
 -- this adapter does not declare a joint Cartesian/extruder drain schedule.
-steps :: S.Precision -> S.Grid actuator -> S.StepIndex actuator -> C.Instant C.Print -> Output
-    -> Either StepProblem ([AttributedCrossing actuator],S.Cursor actuator)
+steps :: S.Precision -> S.Grid Length actuator -> S.StepIndex actuator -> C.Instant C.Print -> Output
+    -> Either StepProblem ([AttributedCrossing actuator],S.Cursor Length actuator)
 steps precision grid initial origin output = do
     (events,final) <- first StepProblem (stepsCompiled precision grid initial origin (compiled output))
     attributed <- traverse attach events
@@ -99,16 +99,16 @@ steps precision grid initial origin output = do
         sources <- first AttributionFailure (attribute output polynomial)
         pure (AttributedCrossing sources event)
 
-data CompiledCrossing actuator = CompiledCrossing !A.Polynomial !(S.Crossing actuator) deriving (Eq, Show)
+data CompiledCrossing actuator = CompiledCrossing !A.Polynomial !(S.Crossing Length actuator) deriving (Eq, Show)
 emittingPolynomial :: CompiledCrossing actuator -> A.Polynomial
 emittingPolynomial (CompiledCrossing polynomial _) = polynomial
-compiledCrossing :: CompiledCrossing actuator -> S.Crossing actuator
+compiledCrossing :: CompiledCrossing actuator -> S.Crossing Length actuator
 compiledCrossing (CompiledCrossing _ event) = event
 
 -- Library lowering independent of frontend source attribution. The polynomial
 -- accompanies each crossing; adapters can resolve its region indices to spans.
-stepsCompiled :: S.Precision -> S.Grid actuator -> S.StepIndex actuator -> C.Instant C.Print -> A.Compiled
-    -> Either S.Problem ([CompiledCrossing actuator],S.Cursor actuator)
+stepsCompiled :: S.Precision -> S.Grid Length actuator -> S.StepIndex actuator -> C.Instant C.Print -> A.Compiled
+    -> Either S.Problem ([CompiledCrossing actuator],S.Cursor Length actuator)
 stepsCompiled precision grid initial origin result = do
     cursor <- S.start grid initial origin (A.compiledSample result (A.compiledBegin result))
     (events,final) <- foldM consume (Seq.empty,cursor) (A.polynomials result)

@@ -21,13 +21,13 @@ import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Vector (Vector3 (..))
 
 data Device
-data Profile = Profile !Compile.Settings !(Host.Lowering Device) !Steps.Pitch !(Command.Tags Device)
+data Profile = Profile !Compile.Settings !(Host.Lowering Device) !(Steps.Pitch Length) !(Command.Tags Device)
 
 planner :: Profile -> Compile.Settings
 planner (Profile config _ _ _) = config
 lowering :: Profile -> Host.Lowering Device
 lowering (Profile _ config _ _) = config
-grid :: Profile -> Steps.Grid actuator
+grid :: Profile -> Steps.Grid Length actuator
 grid (Profile _ _ pitch _) = Steps.grid pitch (millimetres 0)
 tags :: Profile -> Command.Tags Device
 tags (Profile _ _ _ commands) = commands

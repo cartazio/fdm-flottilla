@@ -463,6 +463,57 @@ certificate. It rejects nonfinite inputs and unrepresentable intermediate result
 The mathematics describes the chosen mechanism model, with physical accuracy
 still depending on its parameters and validity.
 
+## Carrying rotary coordinates to firmware commands
+
+`Motion.Steps` now parameterizes `Pitch`, `Grid`, `Cursor`, `Crossing`, and
+`PolynomialPhase` by their coordinate dimension. An angular phase therefore
+consumes an angular cursor and grid. The actuator identity is a separate nominal
+parameter: two axes with the same physical units still cannot exchange cursors
+by coercion. The existing printer paths explicitly use `Length`; this change
+does not reinterpret extrusion or invent an XYZABC frontend.
+
+An angular grid uses an unwrapped joint coordinate. Orientations separated by
+a full turn can agree as rigid transformations while requiring different motor
+motion. Choosing the turn or inverse-kinematics branch belongs before step
+generation; this layer neither wraps angles nor infers the shorter rotation.
+
+The mathematical boundary is small. For a coordinate polynomial \(q(u)\),
+grid origin \(o\), and positive pitch \(h\), define
+
+\[
+r(u)=\frac{q(u)-o}{h}.
+\]
+
+The numerator and denominator have the same units. The scalar polynomial root
+solver receives dimensionless step coordinates and seeks half-integer planes
+\(r(u)=k+1/2\). It already handles reversals, stationary crossings, tangent
+touches, and endpoint ties. Generalizing the coordinate dimension leaves this
+algorithm unchanged. Crossing positions retain their physical units; clock
+quantization consumes their time enclosures and preserves the typed crossing as
+payload. Compression and the firmware command language operate on ticks,
+directions, and pulse counts.
+
+`test/integration/Rotary.hs` supplies an angular cubic
+\(q(u)=0.2(3u^2-2u^3)\) rad over two seconds, a quarter-second dwell, and a
+two-second return. With an illustrative pitch of 0.01 rad per step, it emits
+20 forward pulses and 20 backward pulses and ends in its initial cell. The
+test quantizes at a synthetic 1 MHz clock, compresses with zero tick tolerance,
+encodes and decodes the firmware queue commands, and checks every expanded tick
+and direction. Direction commands are separately encoded and decoded. A
+0.25 mm linear cubic with pitch 1/80 mm has exactly the same normalized curve;
+the two produce identical crossing traces. Compile probes reject mixed-unit
+starts, mixed-unit phases, and coercions between angular and linear grids or
+crossings.
+
+This integrates a supplied angular polynomial with the existing backend. It
+does not fit an arbitrary smooth kinematic path to polynomials, establish the
+fit's error, or construct a coordinated six-joint time law. The specialized
+quadratic velocity/acceleration entry point remains linear; the polynomial
+entry point supports both kinds of coordinates. Rational arithmetic specifies
+the reference curve and root enclosures, not a physically exact motor pitch.
+The synthetic clock and arithmetic tolerance also make no hardware accuracy
+claim.
+
 ## Measuring the derivative interpretation
 
 The `head-kinematics` Cabal benchmark compares the explicit closed formula,
