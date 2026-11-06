@@ -1,0 +1,121 @@
+-- Provisional I/O runners for the existing serial protocol owners.
+-- Author: Carter Schonwald
+module Fleetholm.Runtime.Klipper.Run
+    ( Options (..), Outcome (..), Problem (..), identify, configure, uart ) where
+
+import Control.Exception (IOException)
+import Data.ByteString (ByteString)
+import Data.Maybe (catMaybes)
+import Fleetholm.Backend.Klipper.Dictionary (Dictionary)
+import Fleetholm.Clock qualified as C
+import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.Klipper.Configure qualified as Configure
+import Fleetholm.Runtime.Klipper.UART qualified as UART
+import Fleetholm.Runtime.Link qualified as Link
+import Fleetholm.Runtime.Replay qualified as Replay
+import Fleetholm.Runtime.Transport.Handle qualified as Port
+
+-- The runner deadline bounds waiting for I/O, including a write callback after
+-- the protocol has its answer. It does not replace the owner's protocol deadline
+-- or bound caller-supplied notice handlers. Both deadlines are exclusive.
+data Options = Options
+    { deadline :: !(C.Instant C.Host), replayMode :: !Replay.Mode } deriving (Eq,Show)
+data Outcome state fault value = Completed value state | Stopped !(Problem fault) state
+    deriving (Show)
+data Problem fault = Protocol !fault | Submission !Port.SubmitProblem
+    | EndOfInput | ReadFailure !IOException | WriteFailure !IOException !(Maybe fault)
+    | Expired !(C.Instant C.Host) deriving (Show)
+
+-- Failure retains the actual owner, including submitted work. There is no
+-- rollback or implicit retry of an uncertain operation. A returned state remains
+-- tied to this transport scope; it cannot be transferred to a new connection.
+identify :: Options -> (Connection.Notice link a -> Port.Transport link ())
+    -> Connection.Session link device a
+    -> Port.Transport link (Outcome (Connection.Session link device a) (Connection.Problem link) Dictionary)
+identify = drive Owner
+    { inspect = \state -> case Connection.failure state of
+        Just problem -> Left (Connection.Identification problem)
+        Nothing -> Right $ if Connection.inFlight state == 0 && not (Connection.writePending state)
+            then Connection.dictionary state else Nothing
+    , wake = Connection.nextWake
+    , service = \at mode state -> Connection.run state (Connection.service at mode)
+    , receive = \at bytes state -> Connection.run state (Connection.receive at bytes)
+    , complete = \at token outcome state -> Connection.run state (Connection.complete at token outcome)
+    }
+
+configure :: Options -> (Connection.Notice link (Either Configure.Attempt a) -> Port.Transport link ())
+    -> Configure.Session link device a
+    -> Port.Transport link (Outcome (Configure.Session link device a) (Configure.Problem link) Configure.Established)
+configure = drive Owner
+    { inspect = \state -> case Configure.failure state of
+        Just problem -> Left (Configure.Configuration problem)
+        Nothing -> Right $ case Configure.release state of
+            Just connection | not (Connection.writePending connection) -> Configure.result state
+            _ -> Nothing
+    , wake = Configure.nextWake
+    , service = \at mode state -> Configure.run state (Configure.service at mode)
+    , receive = \at bytes state -> Configure.run state (Configure.receive at bytes)
+    , complete = \at token outcome state -> Configure.run state (Configure.complete at token outcome)
+    }
+
+uart :: Options -> (Connection.Notice link a -> Port.Transport link ())
+    -> UART.Session link device a
+    -> Port.Transport link (Outcome (UART.Session link device a) (UART.Problem link) ByteString)
+uart = drive Owner
+    { inspect = \state -> case UART.failure state of
+        Just problem -> Left (UART.Exchange problem)
+        Nothing -> Right (UART.result state)
+    , wake = UART.nextWake
+    , service = \at mode state -> UART.run state (UART.service at mode)
+    , receive = \at bytes state -> UART.run state (UART.receive at bytes)
+    , complete = \at token outcome state -> UART.run state (UART.complete at token outcome)
+    }
+
+-- Private factoring of the three existing state machines. These are ordinary
+-- transition functions, not a language of runtime effects or a public framework.
+data Owner link state fault notice value = Owner
+    { inspect :: state -> Either fault (Maybe value)
+    , wake :: state -> Maybe (C.Instant C.Host)
+    , service :: C.Instant C.Host -> Replay.Mode -> state -> (Either fault (Link.Decision link),state)
+    , receive :: C.Instant C.Host -> ByteString -> state -> (Either fault [notice],state)
+    , complete :: C.Instant C.Host -> Link.WriteId link -> Link.Completion -> state -> (Either fault (),state)
+    }
+
+drive :: Owner link state fault notice value -> Options -> (notice -> Port.Transport link ())
+    -> state -> Port.Transport link (Outcome state fault value)
+drive owner options notify = loop
+  where
+    loop state = do
+        at <- Port.now
+        case inspect owner state of
+            Left problem -> pure (Stopped (Protocol problem) state)
+            Right _ | at >= deadline options -> pure (Stopped (Expired (deadline options)) state)
+            Right (Just value) -> pure (Completed value state)
+            Right Nothing -> case service owner at (replayMode options) state of
+                (Left problem,next) -> pure (Stopped (Protocol problem) next)
+                (Right decision,next) -> case decision of
+                    Link.Emit output -> do
+                        submitted <- Port.submit output
+                        case submitted of
+                            Left problem -> pure (Stopped (Submission problem) next)
+                            Right () -> await Nothing next
+                    Link.WaitUntil time -> await (Just time) next
+                    _ -> await Nothing next
+    await extra state = do
+        let expires = minimum (deadline options : catMaybes [extra,wake owner state])
+        (at,event) <- Port.next (Just expires)
+        -- Dequeued input/completions must be applied even if delivered late:
+        -- otherwise the retained owner would lose an event already consumed.
+        case event of
+            Port.Input bytes -> case receive owner at bytes state of
+                (Left problem,next) -> pure (Stopped (Protocol problem) next)
+                (Right notices,next) -> mapM_ notify notices >> loop next
+            Port.Submitted token -> case complete owner at token Link.Submitted state of
+                (Left problem,next) -> pure (Stopped (Protocol problem) next)
+                (Right (),next) -> loop next
+            Port.WriteFailed token problem ->
+                let (settled,next) = complete owner at token Link.Failed state
+                in pure (Stopped (WriteFailure problem (either Just (const Nothing) settled)) next)
+            Port.ReadFailed problem -> pure (Stopped (ReadFailure problem) state)
+            Port.Closed -> pure (Stopped EndOfInput state)
+            Port.Wake -> loop state

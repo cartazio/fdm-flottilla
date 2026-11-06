@@ -3437,8 +3437,8 @@ its input, refusal of further writes after failure, and exceptional scope exit.
 Link tests separately reject timed obligations on buffered sessions, reject
 contract-mismatched completion, and show that submission neither retires a
 command nor creates a wire-completion RTT sample. This connects real I/O to
-startup; serial-port opening, live configuration/driver orchestration and a
-physical motion transport contract remain work. All APIs are provisional.
+startup; serial-port opening and a physical motion transport contract remain
+work. All APIs are provisional.
 
 The subprocess witness passes on native Windows with GHC 9.14.1's default
 `mio` manager. A separate run with `--io-manager=winio` hung even after the
@@ -3448,6 +3448,43 @@ This is an unresolved backend limitation, not evidence that all WinIO handles
 are unusable or that thread cancellation is generally sufficient under `mio`.
 The generic adapter still requires a concrete shutdown action whose unblock
 contract is verified by its embedding backend.
+
+### Running protocol owners through I/O
+
+`Runtime.Klipper.Run` supplies three provisional library entry points:
+`identify`, `configure` and `uart`. Each interprets the existing owner's service,
+receive and completion transitions through `Transport.Handle`; their common
+loop is private. The protocol owners still choose commands, retries and phase
+transitions. The runner submits emitted bytes, waits for transport events, and
+forwards every returned connection notice to the embedding caller.
+
+There are two completion obligations: the protocol answer and the outstanding
+driver callback. For example, `Configure.result` can be established before that
+callback arrives. The runner waits for both before returning `Completed`, so its
+caller can begin a UART exchange without an outstanding local write. An explicit
+runner deadline bounds this wait even after the protocol owner's deadline has
+ceased to apply. Deadline equality expires the run; a callback or input already
+dequeued is processed before returning, preserving the event in the retained
+state. The next clock observation prevents late success. Notice-handler effects
+and backend shutdown are caller obligations, not bounded by this deadline.
+
+`Stopped` returns the current owner alongside the reason. A failed OS write is
+first delivered to the owner as `Link.Failed`; EOF and read failure do not invent
+an acknowledgement. Submission rejection retains the issued output so the
+caller can distinguish it from a successful operation. No failure rolls state
+back or reconnects automatically. A thrown exception from caller code escapes
+to the enclosing transport scope, whose shutdown contract still applies.
+
+The subprocess test now continues from dictionary acquisition through compiled
+UART object allocation/setup/finalization and status verification. It then runs
+the driver's five exchanges, preserving unrelated CHOPCONF bits and checking
+IFCNT rollover and readback. The peer reuses the independent fixture interpreters
+for configuration commands and UART packets, and injects an unrelated response
+frame on each exchange; all five reach the notice handler. Additional runner
+cases check expiry before publication, expiry with an outstanding command, EOF
+after a request, and a failed write that settles the callback while retaining
+the unaccepted command. These are executable composition checks, not physical
+device evidence or approval of the proposed API.
 
 ## Remaining review and work
 

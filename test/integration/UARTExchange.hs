@@ -1,5 +1,5 @@
 -- Author: Carter Schonwald
-module UARTExchange (run) where
+module UARTExchange (run, Peer, initialPeer, interpret, envelope) where
 
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
@@ -123,6 +123,9 @@ run bus now connection metadata = do
 
 data Peer = Peer { chopper :: !Word32, counter :: !Word8, operations :: !Int }
 
+initialPeer :: Peer
+initialPeer = Peer 0x10000053 255 0
+
 -- The driver callback runs each operation through the same connection. The
 -- peer consumes emitted bytes, not the Request passed to the callback.
 driverProgram :: forall link device a. Codec.Bus device -> C.Instant C.Host -> Connection.Session link device a -> a -> IO ()
@@ -148,7 +151,7 @@ driverProgram bus now connection metadata = do
             pure (Right raw)
     (outcome,(released,_,peer)) <- State.runStateT
         (Driver.run slave exchange (Driver.configureEdges Chip.BothEdges))
-        (connection,now,Peer 0x10000053 255 0)
+        (connection,now,initialPeer)
     verified <- right outcome
     check "driver operation traverses the configured connection and preserves unrelated register bits"
         (Driver.verifiedChopper verified == 0x30000053 && chopper peer == 0x30000053

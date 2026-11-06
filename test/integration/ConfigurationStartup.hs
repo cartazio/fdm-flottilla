@@ -2,7 +2,7 @@
 -- Connected configuration witness; the peer implements only the fixture's
 -- control commands. It is not a physical device model or a host startup API.
 -- Author: Carter Schonwald
-module ConfigurationStartup (run, Peer, receive, stepClock, expectedSequence) where
+module ConfigurationStartup (run, Peer, initial, execute, configuredUart, receive, stepClock, expectedSequence) where
 
 import Control.Monad (unless)
 import Data.Bifunctor (first)
@@ -42,6 +42,12 @@ data Peer = Peer
 
 expectedSequence :: Peer -> W.Sequence
 expectedSequence = expected
+
+initial :: W.Sequence -> Peer
+initial sequence' = Peer sequence' Nothing Map.empty Map.empty Nothing 0
+
+configuredUart :: Word32 -> Peer -> Bool
+configuredUart oid peer = identity peer /= Nothing && Map.member oid (uarts peer)
 
 stepClock :: Word32 -> Peer -> Maybe Word32
 stepClock oid peer = case Map.lookup oid (motors peer) of
@@ -105,7 +111,7 @@ run dictionary sequence' now session = do
     ConfigureChecks.run dictionary now session
     tags <- right (Config.resolve dictionary)
     let token = Config.identity 0x12345678 -- Fixture token; no identity policy selected.
-        peer0 = Peer sequence' Nothing Map.empty Map.empty Nothing 0
+        peer0 = initial sequence'
         Report _ source = SourceConfig.parse "startup-actuator.cfg"
             "[actuator]\nstep_pin: PA3\ndir_pin: PA7\nstep_pulse_duration: 0.000002\n"
     document <- right source

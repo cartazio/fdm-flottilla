@@ -1,5 +1,6 @@
 -- Author: Carter Schonwald
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE OverloadedStrings #-}
 module HandleTransport (run, peerMain) where
 
 import Codec.Compression.Zlib qualified as Zlib
@@ -7,15 +8,31 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, try)
 import Control.Monad (foldM, forever, unless, when)
 import Control.Monad.IO.Class (liftIO)
+import Control.Monad.Trans.Class (lift)
+import Control.Monad.Trans.State.Strict qualified as State
+import ConfigurationStartup qualified as ConfigurationPeer
+import UARTExchange qualified as UARTPeer
 import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (isLeft)
+import Data.IORef (newIORef, modifyIORef', readIORef)
+import Fleetholm.Backend.Klipper.Configuration qualified as Config
+import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
+import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
+import Fleetholm.Backend.Klipper.TMCUART qualified as Codec
+import Fleetholm.Config.Klipper qualified as SourceConfig
+import Fleetholm.Diagnostic (Report (..), Located (..))
+import Fleetholm.Driver.TMC2209 qualified as Chip
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.Identify qualified as Identify
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.Klipper.Configure qualified as Configure
+import Fleetholm.Runtime.Klipper.UART qualified as UART
+import Fleetholm.Runtime.Driver.TMC2209 qualified as Driver
+import Fleetholm.Runtime.Klipper.Run qualified as Run
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
@@ -51,8 +68,54 @@ run = do
                 refused <- Port.submit output
                 liftIO (check "handle transport refuses a scheduled-service output before writing" (refused == Left Port.RequiresScheduledService))
                 connection <- liftIO (right (Connection.discoverBuffered capacity seed rate timing now (C.after (seconds 5) now)))
-                drive connection
+                outcome <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous) (const (pure ())) connection
+                case outcome of
+                    Run.Completed dictionary settled -> configureDriver dictionary settled >> pure dictionary
+                    Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
+            withPeer "idle" $ do
+                (output,_) <- bufferedOutput
+                Port.submit output >>= liftIO . right
+                duplicate <- Port.submit output
+                liftIO (check "one driver write stays owned until its completion is consumed" (duplicate == Left Port.WriteBusy))
+                connection <- pendingIdentification
+                now <- Port.now
+                outcome <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous) (const (pure ())) connection
+                liftIO (check "runner preserves the issued state when a busy driver rejects submission"
+                    (case outcome of
+                        Run.Stopped (Run.Submission Port.WriteBusy) retained -> Connection.inFlight retained == 1
+                            && Connection.writePending retained
+                        _ -> False))
+            withPeer "idle" $ do
+                connection <- pendingIdentification
+                now <- Port.now
+                let (offered,writing) = Connection.run connection (Connection.service now Replay.Contiguous)
+                output <- liftIO (right offered >>= \case Link.Emit value -> pure value; other -> fail (show other))
+                Port.submit output >>= liftIO . right
+                start <- Port.now
+                let deadline = C.after (seconds (1/100)) start
+                outcome <- Run.identify (Run.Options deadline Replay.Contiguous) (const (pure ())) writing
+                liftIO (check "runner deadline retains the outstanding identification command"
+                    (case outcome of
+                        Run.Stopped (Run.Expired at) retained -> at == deadline
+                            && Connection.inFlight retained == 1 && Connection.dictionary retained == Nothing
+                        _ -> False))
+            withPeer "idle" $ do
+                connection <- pendingIdentification
+                deadline <- Port.now
+                outcome <- Run.identify (Run.Options deadline Replay.Contiguous) (const (pure ())) connection
+                liftIO (check "expired runner does not publish a new command"
+                    (case outcome of
+                        Run.Stopped (Run.Expired _) retained -> retained == connection
+                        _ -> False))
+            withPeer "eof-on-request" $ do
+                connection <- pendingIdentification
+                now <- Port.now
+                outcome <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous) (const (pure ())) connection
+                liftIO (check "runner reports EOF with the unacknowledged command retained"
+                    (case outcome of
+                        Run.Stopped Run.EndOfInput retained -> Connection.inFlight retained == 1
+                        _ -> False))
             withPeer "idle" $ do
                 start <- Port.now
                 let deadline = C.after (seconds (1/100)) start
@@ -62,6 +125,16 @@ run = do
             withPeer "closed" $ do
                 (_,event) <- Port.next Nothing
                 liftIO (check "EOF is an event, not a successful response" (case event of Port.Closed -> True; _ -> False))
+            withPeer "no-input" $ do
+                _ <- Port.next Nothing
+                connection <- pendingIdentification
+                now <- Port.now
+                outcome <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous) (const (pure ())) connection
+                liftIO (check "runner applies the failed-write callback and retains the unaccepted command"
+                    (case outcome of
+                        Run.Stopped (Run.WriteFailure _ Nothing) retained -> Connection.inFlight retained == 1
+                            && not (Connection.writePending retained)
+                        _ -> False))
             withPeer "no-input" $ do
                 (_,ready) <- Port.next Nothing
                 liftIO (check "peer closed its input before the write attempt"
@@ -81,9 +154,68 @@ run = do
             exceptional <- try @IOException (withPeer "idle" (liftIO (ioError (userError "caller failure"))) :: IO ())
             check "caller exceptions leave the I/O scope without hanging" (isLeft exceptional)
     check "pipe transport test completes within its wall-clock bound" (finished == Just ())
-    putStrLn "handle transport: subprocess pipes, discovery, dictionary acquisition, timed-output rejection, idle deadlines, EOF, write failure and exceptional shutdown passed"
+    putStrLn "handle transport: subprocess discovery, configuration, driver register program, notices, retained timeout state, timed-output rejection, idle deadlines, EOF, write failure and exceptional shutdown passed"
+
+-- A library client composes startup and the five-exchange driver program on
+-- one connection. Only the fixture peer knows how to answer emitted bytes.
+configureDriver :: forall link device. Dictionary.Dictionary
+    -> Connection.Session link device (Either Configure.Attempt ()) -> Port.Transport link ()
+configureDriver dictionary connection = do
+    let Report _ parsed = SourceConfig.parse "pipe-startup.cfg" "[mcu]\n"
+    document <- liftIO (right parsed)
+    let origin = SourceConfig.origin document
+        spec = Image.Uart (Located origin "driver-uart") (Image.SingleWire (Located origin "PA5")) True
+            (Located origin (seconds (1/40000)))
+        token = Config.identity 0x12345678
+        Report warnings compiled = Image.compile origin dictionary Stepper.RoundUpNominal token (Image.uart spec)
+    image <- liftIO (right compiled)
+    liftIO (check "exact UART bit period needs no rounding warning" (null warnings))
+    now <- Port.now
+    let deadline = C.after (seconds 5) now
+    owner <- liftIO (right (Configure.begin (Configure.fromImage 0 image) Configure.RequireUnconfigured now deadline connection))
+    configured <- Run.configure (Run.Options deadline Replay.Contiguous) (const (pure ())) owner
+    released <- case configured of
+        Run.Stopped problem _ -> liftIO (fail (show problem))
+        Run.Completed established finished -> do
+            liftIO (check "pipe startup verifies the configured identity and move capacity"
+                (established == Configure.Established Configure.Created (Config.Status True token False 64) 64))
+            liftIO (maybe (fail "configured owner did not release") pure (Configure.release finished))
+    notices <- liftIO (newIORef (0 :: Int))
+    let observe notice = case notice of
+            Connection.Unparsed bytes | bytes == B.pack [10,3,99] -> liftIO (modifyIORef' notices (+1))
+            _ -> pure ()
+        exchange :: Chip.Request -> State.StateT (Connection.Session link device (Either Configure.Attempt ()))
+            (Port.Transport link) (Either String B.ByteString)
+        exchange command = do
+            state <- State.get
+            at <- lift Port.now
+            let expires = C.after (seconds 5) at
+            pending <- liftIO (right (UART.begin (Image.bindings image) command (Right ()) at expires state))
+            outcome <- lift (Run.uart (Run.Options expires Replay.Contiguous) observe pending)
+            case outcome of
+                Run.Stopped problem _ -> liftIO (fail (show problem))
+                Run.Completed bytes finished -> do
+                    next <- liftIO (maybe (fail "UART owner did not release") pure (UART.release finished))
+                    State.put next
+                    pure (Right bytes)
+    slave <- liftIO (right (Chip.address 0))
+    (outcome,settled) <- State.runStateT (Driver.run slave exchange (Driver.configureEdges Chip.BothEdges)) released
+    verified <- liftIO (right outcome)
+    count <- liftIO (readIORef notices)
+    liftIO (check "real I/O driver readback preserves other bits, rolls IFCNT over, and forwards each unrelated response"
+        (Driver.verifiedChopper verified == 0x30000053 && count == 5
+            && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
 
 data Device
+pendingIdentification :: Port.Transport link (Connection.Session link Device ())
+pendingIdentification = do
+    now <- Port.now
+    capacity <- liftIO (right (Reliable.limits 1 128))
+    sequence' <- liftIO (right (W.sequenceNumber 0))
+    rate <- liftIO (right (Transmission.bitRate 250000))
+    timing <- liftIO (right (RT.config RT.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000))))
+    liftIO (right (Connection.startBuffered capacity sequence' rate timing now (C.after (seconds 5) now)))
+
 bufferedOutput :: Port.Transport link (Link.Output link,Link.Session link Device ())
 bufferedOutput = do
     now <- Port.now
@@ -117,6 +249,7 @@ peerMain mode = do
             peer (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout
         "idle" -> forever (threadDelay 1000000)
         "closed" -> hClose stdout >> forever (threadDelay 1000000)
+        "eof-on-request" -> B.hGetSome stdin 4096 >> hClose stdout >> forever (threadDelay 1000000)
         "no-input" -> do
             hClose stdin
             B.hPut stdout (B.singleton 1)
@@ -124,37 +257,10 @@ peerMain mode = do
             forever (threadDelay 1000000)
         _ -> fail "unknown transport peer mode"
 
-drive :: Connection.Session link device () -> Port.Transport link Dictionary.Dictionary
-drive state = do
-    now <- Port.now
-    let (serviced,next) = Connection.run state (Connection.service now Replay.Contiguous)
-    decision <- liftIO (right serviced)
-    case decision of
-        Link.Emit output -> do
-            submitted <- Port.submit output
-            liftIO (right submitted)
-            duplicate <- Port.submit output
-            liftIO (check "one driver write stays owned until its completion is consumed" (duplicate == Left Port.WriteBusy))
-        _ -> pure ()
-    case Connection.dictionary next of
-        Just dictionary | not (Connection.writePending next) && Connection.inFlight next == 0 -> pure dictionary
-        _ -> do
-            (at,event) <- Port.next (Connection.nextWake next)
-            updated <- case event of
-                Port.Input bytes -> do
-                    let (result,received) = Connection.run next (Connection.receive at bytes)
-                    _ <- liftIO (right result)
-                    pure received
-                Port.Submitted token -> do
-                    let (result,completed) = Connection.run next (Connection.complete at token Link.Submitted)
-                    _ <- liftIO (right result)
-                    pure completed
-                Port.Wake -> pure next
-                other -> liftIO (fail ("unexpected transport event: " ++ show other))
-            drive updated
-
 peer :: B.ByteString -> Handle -> Handle -> IO ()
-peer compressed input output = right (W.sequenceNumber 0) >>= loop Stream.empty
+peer compressed input output = do
+    sequence' <- right (W.sequenceNumber 0)
+    loop Stream.empty (sequence',ConfigurationPeer.initial sequence',UARTPeer.initialPeer)
   where
     loop decoder expected = do
         bytes <- B.hGetSome input 4096
@@ -162,20 +268,41 @@ peer compressed input output = right (W.sequenceNumber 0) >>= loop Stream.empty
             let (events,next) = Stream.feed bytes decoder
             frontier <- foldM respond expected [frame | Stream.Received _ frame <- events]
             loop next frontier
-    respond expected frame = do
+    respond state@(expected,configuration,registers) frame = do
         let accepted = W.frameSequence frame == expected
             frontier = if accepted then W.nextSequence expected else expected
             body = W.payloadBytes (W.framePayload frame)
-        reply <- if not accepted || B.null body then pure W.emptyPayload else do
-            (Identify.Request offset count,rest) <- right (Identify.decodeRequest body)
-            check "pipe peer receives exactly one identify command" (B.null rest)
-            encoded <- right (Identify.encodeResponse (Identify.Response offset
-                (B.take (fromIntegral count) (B.drop (fromIntegral offset) compressed))))
-            right (W.payload encoded)
+        (reply,next,extra) <- if not accepted || B.null body then pure (W.emptyPayload,state,False) else do
+            (tag,_) <- right (W.decodeWord32 body)
+            case tag of
+                1 -> do
+                    (Identify.Request offset count,rest) <- right (Identify.decodeRequest body)
+                    check "pipe peer receives exactly one identify command" (B.null rest)
+                    encoded <- right (Identify.encodeResponse (Identify.Response offset
+                        (B.take (fromIntegral count) (B.drop (fromIntegral offset) compressed))))
+                    payload <- right (W.payload encoded)
+                    pure (payload,state,False)
+                7 -> do
+                    check "UART exchange requires a configured object" (ConfigurationPeer.configuredUart 0 configuration)
+                    (raw,changed) <- UARTPeer.interpret (Codec.bus 0) registers body
+                    payload <- right (W.payload (UARTPeer.envelope (Codec.bus 0) raw))
+                    pure (payload,(expected,configuration,changed),True)
+                _ -> do
+                    fields <- integers body
+                    (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
+                    payload <- right (W.payload raw)
+                    pure (payload,(expected,changed,registers),False)
         -- Separate writes exercise the real stream reader without requiring
         -- the OS to preserve write boundaries as read boundaries.
-        let encoded = W.encodeFrame (W.frame frontier reply)
+        unrelated <- right (W.payload (B.pack [10,3,99]))
+        let encoded = (if extra then W.encodeFrame (W.frame frontier unrelated) else B.empty)
+                <> W.encodeFrame (W.frame frontier reply)
         B.hPut output (B.take 2 encoded)
         B.hPut output (B.drop 2 encoded)
         hFlush output
-        pure frontier
+        let (_,changedConfiguration,changedRegisters) = next
+        pure (frontier,changedConfiguration,changedRegisters)
+    integers bytes | B.null bytes = pure []
+                   | otherwise = do
+                        (value,rest) <- right (W.decodeWord32 bytes)
+                        (value :) <$> integers rest

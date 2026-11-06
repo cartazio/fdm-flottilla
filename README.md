@@ -140,8 +140,15 @@ Link replay retains the original command; fresh UART retries,
 failed-exchange recovery and shared-bus arbitration remain work, along with full
 driver initialization, board aliases and other firmware object families.
 `Runtime.Transport.Handle` now performs bounded asynchronous reads and writes on
-owned handles. A subprocess-pipe test drives sequence discovery and dictionary
-acquisition through actual OS I/O. Its buffered link variant reports submission
+owned handles. `Runtime.Klipper.Run` drives identification, configuration and
+single UART exchanges through that transport, returning the protocol state on
+success or failure. Its explicit I/O deadline also bounds waiting for an
+outstanding write callback after a protocol answer arrives. A subprocess-pipe
+test runs discovery, dictionary acquisition, compiled UART-object configuration,
+and the five-exchange driver register program on one connection. Its peer
+interprets emitted bytes; unrelated response frames reach the caller's notice
+handler. This exercises actual OS I/O, not device electronics or mechanics.
+The buffered link variant reports submission
 separately from timed transmission and rejects delivery-window guarantees.
 Scope shutdown requires a backend operation that unblocks pending I/O; generic
 thread cancellation alone failed on the tested Windows handles. Serial-port
