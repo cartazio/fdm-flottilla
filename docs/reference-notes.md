@@ -2719,8 +2719,52 @@ invalid ID domains, incompatible schemas and invalid clock constants. Compiled
 motion is encoded with resolved IDs and decoded using independently specified
 expected IDs. The resulting 80 forward steps are compared with the 1 MHz
 baseline, allowing only the nearest-tick rounding difference after scaling.
-The CLI still uses its explicitly synthetic device profile. Identify exchange,
-enumeration resolution, firmware configuration and live transport remain open.
+The CLI still uses its explicitly synthetic device profile. Enumeration
+resolution, firmware configuration and live transport remain open. The following
+collector supplies the next identify-exchange boundary.
+
+### Identify collection and transport ownership
+
+`Backend.Klipper.Identify` describes the bootstrap messages from the
+[pinned default dictionary](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/msgproto.py#L8):
+request tag 1 with `offset=%u count=%c`, and response tag 0 with
+`offset=%u data=%.*s`. The distinction between the final fields matters:
+request count uses the protocol's variable-length integer encoding, while the
+response buffer has one raw length byte followed by uninterpreted bytes. The
+codecs preserve following messages and reject truncated fields or narrowing
+beyond the count/buffer domains. Frame-size admission remains the wire layer's
+responsibility.
+
+`Runtime.Identify.Transfer` owns a collected prefix and its next offset, or a
+completed dictionary. It requests forty bytes, following the
+[pinned collector](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/serialhdl.py#L70).
+Only a matching offset advances the prefix; stale and out-of-order offsets leave
+it unchanged. A short nonempty response advances by its actual size. A matching
+empty response terminates collection and invokes decompression and dictionary
+validation. Chunks accumulate in a sequence and are concatenated once at the
+end. Oversized matching chunks and wire-offset exhaustion are explicit failures;
+no wraparound silently restarts the transfer. Completion prevents further requests.
+
+Frame acknowledgement and application response are separate observations.
+`Link` retains ownership of an unacknowledged request and its replay. Once an
+ACK releases that ownership, an absent identify response still leaves the
+collector's offset unchanged. A caller may issue a fresh request at that offset.
+This corresponds to the distinction in the
+[pinned response waiter](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/serialhdl.py#L325),
+without embedding its delay/backoff policy in byte collection. The candidate
+collector has no timer or transport effects; it does not silently enqueue work
+when its current request is inspected.
+
+The integration harness begins with an established link and a synthetic peer.
+It loses the first request frame, exercises link replay, then drops a response
+while delivering its ACK. After an explicit fixture delay, a fresh request
+continues the same offset. Frame sequence numbers cross their wrap, fragmented
+responses pass through the stream decoder, and the completed dictionary matches
+the original uncompressed fixture. Separate checks cover every chunk size from
+one through forty, short-chunk progress, duplicates, out-of-order offsets,
+terminal behavior and binary response data. Physical opening/synchronization,
+connection lifetime ownership and the application timeout/backoff controller
+remain unfinished. These codecs and collector APIs are provisional.
 
 ## Remaining review and work
 

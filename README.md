@@ -79,8 +79,12 @@ together; it performs no device I/O and does not implement online queue refill.
 the complete zlib-compressed identify result. It resolves stepper command IDs by
 their full schemas and exposes numeric `CLOCK_FREQ` as a typed nominal tick rate.
 An integration fixture uses different command IDs and a 12 MHz rate to encode
-and reconstruct compiled motion. The identify request/response exchange and
-live session setup remain unfinished; the CLI still uses its synthetic device.
+and reconstruct compiled motion. `Runtime.Identify` collects matching-offset
+responses using the bootstrap codecs, then hands the complete stream to that
+reader. Integration tests connect it to the link with request loss and an
+acknowledged request whose response is lost. Physical connection setup and the
+application response-timeout policy remain unfinished; the CLI still uses its
+synthetic device.
 
 ## Code organization
 

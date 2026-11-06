@@ -79,6 +79,7 @@ library backend
     import: defaults
     hs-source-dirs: src/backend
     exposed-modules: Fleetholm.Backend.Klipper.Dictionary
+                     Fleetholm.Backend.Klipper.Identify
                      Fleetholm.Backend.Klipper.StepperCommand
                      Fleetholm.Backend.Klipper.Wire
     build-depends: functional-print-controller-fleetholm,
@@ -93,6 +94,7 @@ library runtime
     import: defaults
     hs-source-dirs: src/runtime
     exposed-modules: Fleetholm.Runtime.ClockBounds
+                     Fleetholm.Runtime.Identify
                      Fleetholm.Runtime.Delivery
                      Fleetholm.Runtime.Dispatch
                      Fleetholm.Runtime.History
@@ -171,7 +173,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary
+    other-modules: Schedule Rotary Head Firmware Publication Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:reference,
