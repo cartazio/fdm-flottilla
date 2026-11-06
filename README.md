@@ -73,14 +73,17 @@ The configuration library retains located raw options. `Config.Klipper.parse`
 accepts a single source; `parseWithIncludes` expands includes using a caller-supplied
 resolver, preserving override order and detecting active recursion. A disk/glob
 adapter is available as `Host.Configuration.File.load`, with strict UTF-8 input,
-relative includes and filename-pattern matching. File identity is separate from
+relative includes, filename-pattern matching and the main file's autosave layer.
+`loadConfiguration` also retains the surviving saved fields separately.
+File identity is separate from
 the name used for lookup and diagnostics. `Host.Configuration.motion`
 elaborates Cartesian/CoreXY workspace and velocity/acceleration limits. These
 values feed the existing machine model and compiler settings. `linearPitch`
 elaborates rotation distance, microsteps, full steps and compound gearing into
 a typed linear step pitch. Reading these values does
-not establish homing or thermal readiness. DEFAULT inheritance and autosave
-overlays currently report explicit unsupported-layer errors. Pins,
+not establish homing or thermal readiness. Ordinary values take precedence over
+saved values; malformed autosave envelopes produce retained warnings and fall
+back to ordinary parsing. DEFAULT inheritance remains unsupported. Pins,
 rotary scale conversion, extrusion, heaters and connection settings still need their own
 elaborators. The CLI continues to use its explicit simulation profile.
 

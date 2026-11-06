@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Filesystem adapter; source identity is separate from lookup/diagnostic names.
 -- Author: Carter Schonwald
-module Fleetholm.Host.Configuration.File (load, resolve) where
+module Fleetholm.Host.Configuration.File (load, loadConfiguration, resolve) where
 
 import Data.Bifunctor (first)
 import Data.ByteString qualified as B
@@ -18,11 +18,16 @@ import System.Info (os)
 import System.IO.Error (tryIOError)
 
 load :: FilePath -> IO (Report Config.Document)
-load path = do
+load path = fmap Config.effective <$> loadConfiguration path
+
+-- Retain the surviving saved layer for consumers that distinguish saved values
+-- from ordinary configuration (for example configuration/status validation).
+loadConfiguration :: FilePath -> IO (Report Config.Configuration)
+loadConfiguration path = do
     result <- readSource path
     case result of
         Left message -> pure (runValidation (failure (Span (Source path 1) 1 1) "configuration-read" message))
-        Right file -> Config.parseWithIncludes resolve file
+        Right file -> Config.parseMain resolve file
 
 -- The parser sorts by lookup name. Canonical identity does not affect precedence
 -- or the containing directory of nested includes. Only IOExceptions are caught;

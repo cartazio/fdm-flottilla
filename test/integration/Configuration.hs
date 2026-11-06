@@ -41,6 +41,7 @@ run :: IO ()
 run = do
     includes
     files
+    autosave
     document <- File.load (fixtureRoot </> "machine.cfg") >>= report
     motion <- report (HostConfig.motion document)
     let model = HostConfig.machine motion
@@ -79,6 +80,13 @@ run = do
     check "configured scale governs emitted firmware pulses"
         (Steps.stepCount (Steps.index (Host.finalCursor output)) == 80 && length pulses == 80
             && all ((== Steps.Forward) . fst) pulses)
+    calibrated <- File.load (fixtureRoot </> "autosave.cfg") >>= report
+    calibratedPitch <- report (HostConfig.linearPitch "drive" calibrated)
+    calibratedOutput <- right (Host.channel (Sim.lowering profile) Path.MotorA
+        (Steps.grid calibratedPitch (millimetres 0)) (Steps.stepIndex 0) one)
+    calibratedPulses <- Firmware.pulses (Sim.tags profile) (Command.objectId 0) (Host.instructions calibratedOutput)
+    check "saved drive scale participates in the actual command pipeline"
+        (Steps.stepCount (Steps.index (Host.finalCursor calibratedOutput)) == 160 && length calibratedPulses == 160)
     nominal <- report (Config.parse "extruder.cfg" "[extruder]\nrotation_distance: 34.406\nmicrosteps: +1_6\n")
     nominalPitch <- report (HostConfig.linearPitch "extruder" nominal)
     check "decimal distance describes the nominal scale without a binary-float round trip"
@@ -273,3 +281,63 @@ files = do
     check "included decoding failure is attributed to its include directive"
         (map D.diagnosticCode (D.reportDiagnostics includedEncoding) == ["include-resolution"]
             && map (takeFileName . D.sourceName . D.source . D.diagnosticSpan) (D.reportDiagnostics includedEncoding) == ["bad-encoding.cfg"])
+
+autosave :: IO ()
+autosave = do
+    let header = "\n#*# <---------------------- SAVE_CONFIG ---------------------->\n#*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.\n#*#\n"
+        resolver _ _ = pure (Right [file "included.cfg" "[drive]\nmicrosteps: 16\n#*# [ignored]\n#*# value: comment\n"])
+        load input = Config.parseMain resolver (file "saved.cfg" input)
+        value key = fmap D.locatedValue . Config.option "drive" key
+        base = "[include included.cfg]\n[drive]\nrotation_distance: 40\n"
+        body = "#*# [drive]\n#*# rotation_distance: invalid but shadowed\n#*# microsteps: 32\n#*# full_steps_per_rotation: 400\n"
+    loaded <- load (base <> header <> body) >>= report
+    check "regular and included values take precedence over saved fields"
+        (value "rotation_distance" (Config.effective loaded) == Just "40"
+            && value "microsteps" (Config.effective loaded) == Just "16"
+            && value "full_steps_per_rotation" (Config.effective loaded) == Just "400")
+    check "saved layer retains only surviving saved fields"
+        (value "rotation_distance" (Config.saved loaded) == Nothing
+            && value "microsteps" (Config.saved loaded) == Nothing
+            && value "full_steps_per_rotation" (Config.saved loaded) == Just "400")
+    check "saved option points to the physical line and column after its prefix"
+        (fmap D.location (Config.option "drive" "full_steps_per_rotation" (Config.saved loaded))
+            == Just (D.Span (D.Source "saved.cfg" 11) 5 33))
+    check "autosave-looking comments in included files are not another overlay"
+        (Config.section "ignored" (Config.effective loaded) == Nothing)
+    shadowed <- load (base <> header <> "#*# [drive]\n#*# microsteps malformed duplicate\n#*#   ignored continuation\n#*# full_steps_per_rotation: 200\n") >>= report
+    check "shadowed fields and their continuations are suppressed before syntax parsing"
+        (value "microsteps" (Config.effective shadowed) == Just "16")
+    multiline <- load (base <> header <> "#*# [mesh]\n#*# points =\n#*#   1, 2\n#*#   3, 4\n") >>= report
+    check "saved multiline values preserve continuation semantics"
+        (fmap D.locatedValue (Config.option "mesh" "points" (Config.saved multiline)) == Just "\n1, 2\n3, 4")
+    corrupted@(D.Report warnings _) <- load (base <> header <> body <> "[drive]\nrotation_distance: 50\n")
+    fallback <- report corrupted
+    check "malformed envelope warns and falls back to regular configuration"
+        (map D.diagnosticCode warnings == ["autosave-corrupt"]
+            && value "rotation_distance" (Config.effective fallback) == Just "50"
+            && value "full_steps_per_rotation" (Config.saved fallback) == Nothing)
+    orphaned@(D.Report orphanWarnings _) <- load (base <> "#*# [drive]\n#*# microsteps: 32\n")
+    orphan <- report orphaned
+    check "orphaned autosave markers warn without changing regular values"
+        (map D.diagnosticCode orphanWarnings == ["autosave-corrupt"] && value "microsteps" (Config.effective orphan) == Just "16")
+    duplicate@(D.Report duplicateWarnings _) <- load (base <> header <> body <> header <> body)
+    _ <- report duplicate
+    check "multiple autosave headers are corruption" (map D.diagnosticCode duplicateWarnings == ["autosave-corrupt"])
+    malformed <- load (base <> header <> "#*# [drive]\n#*# not an option\n")
+    check "valid envelope with invalid saved syntax fails at the original source"
+        (case malformed of D.Report _ (Left problems) -> map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems) == [9]; _ -> False)
+    failedFallback <- load ("[drive]\nbad option\n" <> header <> "unprefixed text\n")
+    check "autosave warning survives failure while parsing the fallback"
+        (case failedFallback of
+            D.Report notices (Left problems) -> map D.diagnosticCode notices == ["autosave-corrupt"]
+                && any ((== "invalid-option") . D.diagnosticCode) problems
+            _ -> False)
+    badScale <- load (base <> header <> "#*# [drive]\n#*# full_steps_per_rotation: nope\n") >>= report
+    check "saved semantic errors retain their physical source location"
+        (case HostConfig.linearPitch "drive" (Config.effective badScale) of
+            D.Report _ (Left problems) -> map (D.sourceLine . D.source . D.diagnosticSpan) (NE.toList problems) == [9]
+            _ -> False)
+    regular <- load base >>= report
+    plain <- Config.parseWithIncludes resolver (file "saved.cfg" "[drive]\nrotation_distance: 40\n") >>= report
+    check "an absent autosave layer contains no saved values" (Config.section "drive" (Config.saved regular) == Nothing
+        && value "rotation_distance" (Config.effective regular) == value "rotation_distance" plain)

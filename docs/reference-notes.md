@@ -2281,8 +2281,10 @@ The boundary is based on the pinned
 [configuration reader](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/configfile.py).
 It is a supported syntax slice, not a complete replacement for Python's
 `RawConfigParser`: trailing text after an ordinary section header is rejected;
-DEFAULT inheritance and `#*#` autosave content produce explicit unsupported-layer
-diagnostics. The single-source `parse` also rejects includes. The document
+DEFAULT inheritance produces an explicit unsupported-layer diagnostic. The raw
+`parse` and `parseWithIncludes` entry points reject `#*#` autosave content; the
+main-file `parseMain` entry point handles that layer separately. The single-source
+`parse` also rejects includes. The document
 retains other raw options for later consumers; parsing is not whole-config
 semantic validation.
 
@@ -2328,12 +2330,12 @@ and recursive includes, nested resolver context, missing/unreadable files,
 unmatched wildcards, bracket patterns, source locations and both section and
 continuation boundaries. The configured 1 mm motion witness below now reads its
 drive scale from an included file before compiling and reconstructing 80 pulses.
-Autosave precedence remains necessary for general deployed configuration loading.
-This resolver interface remains a candidate for review.
+The main-file layer below supplies autosave precedence. These interfaces remain
+candidates for review.
 
 ### Filesystem boundary
 
-`Host.Configuration.File.load` reads a root file and invokes the include parser
+`Host.Configuration.File.load` reads a root file and invokes `parseMain`
 with the exported filesystem `resolve` callback. It uses strict UTF-8 decoding,
 normalizes CRLF and lone CR line endings, and converts I/O and decoding failures
 to diagnostics. Cancellation is not caught. UTF-8 is an explicit file-format
@@ -2377,6 +2379,49 @@ The configuration-to-firmware witness now starts at `File.load`: workspace limit
 and drive pitch come from actual included files, followed by compilation and
 reconstruction of the expected 80 pulses for 1 mm. The fixture is synthetic and
 does not establish calibration or machine readiness. No device I/O is performed.
+
+### Autosave reading and precedence
+
+The pinned [ConfigAutoSave loader](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/configfile.py)
+does not let the saved block override ordinary configuration. It first loads the
+ordinary text with its includes, suppresses saved fields already defined there,
+then parses and appends the remaining saved text. Suppression happens before
+syntax parsing, including the shadowed field's indented continuation lines.
+This distinction matters even for malformed duplicates: parsing everything and
+then taking a left-biased union would reject text the pinned loader suppresses.
+
+`parseMain` implements that order. Its opaque `Configuration` exposes the
+`effective` document and the surviving `saved` document. In field-map terms,
+the effective value is the ordinary map left-biased over the surviving saved
+map. Keeping the saved document supports later configuration/status consumers
+that need to distinguish saved fields. `File.loadConfiguration` returns both;
+`File.load` projects the effective document without dropping warnings.
+
+The exact main-file SAVE_CONFIG header introduces the prefixed block. Extraction
+retains physical line numbers, and parsing adds the four stripped prefix columns
+back to source spans. A saved value's later numeric error therefore points to
+its actual file location. Saved-looking comments in included files are ordinary
+comments, not additional layers. DEFAULT inheritance and include-like saved
+section headers remain outside the supported saved syntax slice.
+
+A corrupted envelope produces an `autosave-corrupt` warning and falls back to
+ordinary parsing of the whole file, with prefixed lines treated as comments.
+This follows the pinned loader's warning/fallback policy. Unprefixed ordinary
+text below a damaged header can therefore still supply ordinary values. Warnings
+survive even if that fallback encounters a syntax error. The candidate also
+warns on orphan markers at the first line or with leading whitespace; these are
+stricter corruption observations than upstream's specific newline search.
+
+Integration checks cover precedence from both root and included values,
+pre-parse suppression of malformed duplicates, multiline saved values, physical
+line/column attribution, multiple or missing headers, malformed saved syntax,
+fallback warning retention and numeric validation after loading. A disk fixture
+supplies a saved full-step count of 400; the resulting 1 mm command stream
+reconstructs to 160 pulses instead of the ordinary fixture's 80. This is nominal
+configured scaling, not evidence of physical calibration accuracy.
+
+This change reads saved state. Pending SAVE_CONFIG edits, conflict checks during
+writing, backup/replace behavior and restart requests are still unimplemented.
 
 ### Motion limits
 
