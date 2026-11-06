@@ -290,7 +290,7 @@ test-suite gcode
     type: exitcode-stdio-1.0
     hs-source-dirs: test/frontend
     main-is: Main.hs
-    other-modules: Extended Prepared
+    other-modules: Extended Prepared Saved
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    text >=2.1 && <2.2

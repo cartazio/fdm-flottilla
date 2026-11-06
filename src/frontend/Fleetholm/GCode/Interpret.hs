@@ -4,6 +4,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.GCode.Interpret
     ( GCode, Session, Mode (..), Snapshot (..), initial, snapshot, run
+    , SavedState, RestoreMotion (..), capture, restore
     , interpretLine, interpretText, interpretBlock, interpretPrepared, lower
     ) where
 
@@ -32,8 +33,26 @@ data Modal = Modal
     , feedFactor :: !Double, extrusionFactor :: !Double
     , homing :: !(IR.XYZE Double)
     } deriving (Eq, Show)
-data Session = Session { modal :: !Modal, savedStates :: !(Map Text Modal) }
+data Session = Session { modal :: !Modal, savedStates :: !(Map Text SavedState) }
     deriving (Eq, Show)
+
+-- A modal value, not a copy of the session's named-save environment or any
+-- physical reference knowledge. A library owner can retain it without reserving
+-- a name in user G-code. The API remains provisional for Carter's review.
+newtype SavedState = SavedState Modal deriving (Eq, Show)
+data RestoreMotion = KeepPosition | ReturnToSaved !(Maybe IR.FeedRate)
+    deriving (Eq, Show)
+
+capture :: Session -> SavedState
+capture = SavedState . modal
+
+-- ReturnToSaved Nothing uses the saved modal feed. An explicit return speed
+-- affects this return move only. Both variants retain intervening machine-coordinate
+-- E displacement while restoring its logical origin, as the selected dialect does.
+restore :: Span -> RestoreMotion -> SavedState -> GCode (IR.Program Void)
+restore span' policy = restoreSaved span' $ case policy of
+    KeepPosition -> Stay
+    ReturnToSaved speed' -> Reposition (IR.millimetersPerSecond <$> speed')
 
 data Snapshot = Snapshot
     { machinePosition :: !(IR.XYZE Double), logicalPosition :: !(IR.XYZE Double)
@@ -115,11 +134,7 @@ interpretInstruction span' instruction = do
     session <- GCode get
     let s = modal session
         change new = commit span' session {modal = new} >> pure mempty
-        moveTo proposed coords speedValue = do
-            target' <- required span' "numeric-overflow" "position is not finite" (IR.position coords)
-            speed' <- required span' "invalid-feed" "effective feed must be finite and positive" (IR.feedRate speedValue)
-            commit span' session {modal = proposed {current = target'}}
-            pure (one span' (IR.Move (IR.Motion target' speed')))
+        moveTo = moveToModal span' session
     case instruction of
         Linear words' feed -> do
             let IR.XYZE x y z e = words'
@@ -153,19 +168,12 @@ interpretInstruction span' instruction = do
                 logicalE = (e - be) / extrusionFactor s
             in change s {extrusionFactor = factor, base = IR.XYZE bx by bz (e - logicalE * factor)}
         SaveState name -> do
-            GCode (put session {savedStates = Map.insert name s (savedStates session)})
+            GCode (put session {savedStates = Map.insert name (capture session) (savedStates session)})
             pure mempty
         RestoreState name reposition -> do
             saved <- required span' "unknown-state" ("unknown saved G-code state: " <> name)
                 (Map.lookup name (savedStates session))
-            let IR.XYZE _ _ _ nowE = IR.coordinates (current s)
-                IR.XYZE oldX oldY oldZ oldE = IR.coordinates (current saved)
-                IR.XYZE bx by bz be = base saved
-                restored = saved {current = current s, base = IR.XYZE bx by bz (be + (nowE - oldE))}
-            case reposition of
-                Stay -> change restored
-                Reposition speed' -> moveTo restored (IR.XYZE oldX oldY oldZ nowE)
-                    (maybe (modalSpeed restored) id speed')
+            restoreSaved span' reposition saved
         Offset changes reposition -> do
             let applyChange old alteration = case alteration of
                     KeepOffset -> old
@@ -184,6 +192,26 @@ interpretInstruction span' instruction = do
                 (IR.duration (milliseconds / 1000))
             pure (one span' (IR.Dwell delay))
         Synchronize -> pure (one span' IR.Barrier)
+
+restoreSaved :: Span -> Reposition -> SavedState -> GCode (IR.Program Void)
+restoreSaved span' reposition (SavedState saved) = do
+    session <- GCode get
+    let s = modal session
+        IR.XYZE _ _ _ nowE = IR.coordinates (current s)
+        IR.XYZE oldX oldY oldZ oldE = IR.coordinates (current saved)
+        IR.XYZE bx by bz be = base saved
+        restored = saved {current = current s, base = IR.XYZE bx by bz (be + (nowE - oldE))}
+    case reposition of
+        Stay -> commit span' session {modal=restored} >> pure mempty
+        Reposition speed' -> moveToModal span' session restored (IR.XYZE oldX oldY oldZ nowE)
+            (maybe (modalSpeed restored) id speed')
+
+moveToModal :: Span -> Session -> Modal -> IR.XYZE Double -> Double -> GCode (IR.Program Void)
+moveToModal span' session proposed coords speedValue = do
+    target' <- required span' "numeric-overflow" "position is not finite" (IR.position coords)
+    speed' <- required span' "invalid-feed" "effective feed must be finite and positive" (IR.feedRate speedValue)
+    commit span' session {modal=proposed {current=target'}}
+    pure (one span' (IR.Move (IR.Motion target' speed')))
 
 required :: Span -> Text -> Text -> Maybe a -> GCode a
 required span' code message = consume . maybe (failure span' code message) pure

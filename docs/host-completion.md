@@ -214,6 +214,52 @@ prepared blocks remain available for callers who deliberately want them. Macro
 expansion is a separate issue: Klipper's expansion-time status snapshot and later
 command execution must be investigated before selecting block transactions there.
 
+### Saved modal state for a library job owner
+
+The provisional value interface is now executable:
+
+```haskell
+-- Fleetholm.GCode.Klipper
+data SavedState                     -- constructor hidden; modal state only
+data RestoreMotion = KeepPosition | ReturnToSaved (Maybe IR.FeedRate)
+capture :: Session -> SavedState
+restore :: Span -> RestoreMotion -> SavedState -> GCode (IR.Program Void)
+```
+
+`Host.Admission` provides corresponding operations on its joint session. The
+frontend's restored state and the return move are accepted together. A saved
+value from another machine context does not bypass the current machine's bounds
+or reference requirements.
+
+Why a value? Upstream [pause/resume](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/pause_resume.py)
+uses the public name `PAUSE_STATE`. A library owner should be able to hold its
+own saved state while user code freely uses the named-save environment. Copying
+the entire frontend session would introduce another error: restoring it would
+also roll back named saves created during the pause. `SavedState` contains only
+modal fields, and both named and value-based restoration share one implementation.
+
+Extrusion makes restoration more than assignment. Write the saved machine E
+coordinate, origin and extrusion factor as `e_saved`, `b_saved`, and `s_saved`.
+The [selected dialect's restoration](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/extras/gcode_move.py)
+retains the current machine coordinate `e_now` and sets
+`b_new = b_saved + (e_now - e_saved)`. In the real-number semantics this gives
+`(e_now - b_new) / s_saved = (e_saved - b_saved) / s_saved`: the saved logical E
+coordinate returns without generating a reverse extrusion move. The Haskell
+implementation continues to use checked finite modal arithmetic. A return move
+changes XYZ only; its explicit speed does not replace the restored modal feed.
+
+The frontend tests compare both entry points and check extrusion, feed, source
+attribution and independence from later named saves. Independent restoration-law
+checks cover 108 combinations of coordinate/extrusion modes, decimal extrusion
+factors, retraction/no extrusion/forward extrusion, and return policies. They
+check saved logical E, retained machine E, restored modal fields, generated
+motion and observational idempotence. Their coordinate tolerance measures
+floating-point arithmetic, not physical positioning accuracy. Joint-admission tests
+exercise an XYZ return and rejection under a different workspace. None of this
+restores physical reference knowledge, rewinds queued motion, stores a file
+cursor, or supplies the accounting history/reconciliation requested below. The
+job owner's feeding, pause and completion transitions remain to be implemented.
+
 ## Candidate 3: the consumed host language
 
 Thermal, reference and tool operations need meanings in the host program. They

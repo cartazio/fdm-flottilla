@@ -1,9 +1,10 @@
 -- Provisional joint frontend/planner acceptance; no device effects.
 -- Author: Carter Schonwald
 module Fleetholm.Host.Admission
-    ( Session, begin, snapshot, command, program, release ) where
+    ( Session, begin, snapshot, capture, restore, command, program, release ) where
 
 import Data.Bifunctor (first)
+import Data.Void (Void)
 import Fleetholm.Diagnostic qualified as D
 import Fleetholm.GCode.Klipper qualified as G
 import Fleetholm.Host (Report (..), Notice (..), Problem (..))
@@ -23,6 +24,15 @@ begin settings = Session G.initial (C.begin settings IR.origin)
 snapshot :: Session -> G.Snapshot
 snapshot (Session frontend _) = G.snapshot frontend
 
+capture :: Session -> G.SavedState
+capture (Session frontend _) = G.capture frontend
+
+-- Restoring modal state is tentative until the generated return motion also
+-- passes admission. A saved frontend value grants no machine permissions.
+restore :: D.Span -> G.RestoreMotion -> G.SavedState -> Session
+    -> Report ([D.Located C.Event],Session)
+restore span' policy saved = interpret (G.restore span' policy saved)
+
 command :: G.Command -> Session -> Report ([D.Located C.Event],Session)
 command input = program (IR.Program
     [D.Located (G.commandSpan input) (IR.Embedded (G.Block [input]))])
@@ -33,7 +43,12 @@ command input = program (IR.Program
 -- Call command for per-command acceptance, program for deliberate block scope.
 -- Earlier returned events are not rolled back by a later rejection.
 program :: IR.Program G.Block -> Session -> Report ([D.Located C.Event],Session)
-program input (Session frontend planner) = case G.run frontend (G.lower input) of
+program input = interpret (G.lower input)
+
+-- Keep this bridge private: the entry points above own the correspondence
+-- between each frontend state change and all of its emitted motion.
+interpret :: G.GCode (IR.Program Void) -> Session -> Report ([D.Located C.Event],Session)
+interpret action (Session frontend planner) = case G.run frontend action of
     D.Report warnings result -> case result of
         Left errors -> Report (map FrontendNotice warnings) (Left (fmap FrontendProblem errors))
         Right (lowered,nextFrontend) ->

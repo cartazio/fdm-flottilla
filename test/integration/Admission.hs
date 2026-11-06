@@ -100,6 +100,28 @@ run = do
     (tailEvents,_) <- success (A.release W.Drain streamed)
     check "the persistent host adapter emits each accepted move exactly once"
         (length [() | D.Located _ (C.Motion _) <- published ++ tailEvents] == 5)
+
+    (_,savedAtTen) <- accept initial "G1 X10 F600"
+    (_,beforeJog) <- success (A.release W.Drain savedAtTen)
+    let bookmark = A.capture beforeJog
+    (_,jogged) <- accept beforeJog "G1 X20"
+    (_,afterJog) <- success (A.release W.Drain jogged)
+    speed <- maybe (fail "restore speed") pure (IR.feedRate 5)
+    (_,resumed) <- success (A.restore loc (G.ReturnToSaved (Just speed)) bookmark afterJog)
+    (returnEvents,_) <- success (A.release W.Drain resumed)
+    check "value restoration enters both frontend and planner through joint admission"
+        (G.machinePosition (A.snapshot resumed) == IR.XYZE 10 0 0 0
+        && [(IR.coordinates (C.startsFrom move),IR.coordinates (C.endsAtPosition move))
+           | D.Located _ (C.Motion move) <- returnEvents] == [(IR.XYZE 20 0 0 0,IR.XYZE 10 0 0 0)])
+    outsideState <- case G.run G.initial (G.interpretText "foreign-machine" "G1 X300") of
+        D.Report _ (Right (_,frontend)) -> pure (G.capture frontend)
+        _ -> fail "foreign frontend fixture"
+    check "a saved value is not authority to bypass this machine's admission" $
+        case A.restore loc (G.ReturnToSaved Nothing) outsideState afterJog of
+            Host.Report _ (Left _) -> True
+            _ -> False
+    check "rejected return leaves the previous joint session available"
+        (G.machinePosition (A.snapshot afterJog) == IR.XYZE 20 0 0 0)
     putStrLn "host admission: joint state commit, retained rejection, native/G-code interleaving, atomic embedded failure, ordered barriers and lazy release passed"
   where
     pump (earlier,session) input = do

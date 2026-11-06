@@ -2,6 +2,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.GCode.Klipper
     ( GCode, Session, Mode (..), Snapshot (..), initial, snapshot, run
+    , SavedState, RestoreMotion (..), capture, restore
     , interpretLine, interpretText, interpretBlock, lower
     , PreparedBlock, prepareBlock, interpretPrepared
     , Parameter (..), Command (..), Block (..), parseBlock, parseLine

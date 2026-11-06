@@ -414,6 +414,16 @@ released planning events and both updated states together. Rejection retains
 diagnostics without exposing either tentative state. Explicit lazy/draining
 release uses the retained compiler session; this is not yet a live job runner.
 
+`GCode.Klipper.SavedState` is a provisional opaque modal value for library owners.
+`capture` does not reserve a name in user G-code or copy the named-save map.
+`restore` chooses `KeepPosition` or `ReturnToSaved (Maybe FeedRate)`; the latter
+uses the saved feed when no explicit return speed is supplied. Named G-code
+restoration uses the same implementation. Intervening machine-coordinate E
+displacement is retained. `Host.Admission.capture/restore` expose this through
+joint frontend/planner admission, so an invalid return move cannot install the
+restored frontend state. This is a prerequisite for job pause/resume, not an
+implemented job runner or a durable controller checkpoint.
+
 [Reference notes](docs/reference-notes.md) describe the existing experiments and
 their limits. These are working notes, not a finished architecture specification.
 Passing tests is evidence about behavior, not approval of a design.

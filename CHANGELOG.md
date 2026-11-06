@@ -4,6 +4,13 @@ Author: Carter Schonwald
 
 ## 0.1.0.0 -- Unreleased
 
+* Add provisional value-held G-code modal saves for library owners, sharing
+  restoration semantics with named saves without capturing their namespace.
+  Admit return motion and restored frontend state together. Check extrusion
+  continuity, modal restoration and return policy independently of the named
+  entry point. This supplies a pause/resume prerequisite; file feeding and job
+  lifecycle remain unimplemented.
+
 * Connect stock Mainsail to a Haskell development service through HTTP and
   WebSocket JSON-RPC. Project admitted and nominal live positions separately;
   run the existing planner's timed trajectories against a host clock. Retain
