@@ -39,6 +39,7 @@ import TMC2209 qualified
 import ConfigurationImage qualified
 import HandleTransport qualified
 import ReservationReceipt qualified
+import Preload qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -66,6 +67,7 @@ integration = do
     StepperSignal.run
     TMC2209.run
     ConfigurationImage.run
+    Preload.run
     Identify.run
     Connection.run
     HandleTransport.run

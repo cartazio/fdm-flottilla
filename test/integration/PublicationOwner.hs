@@ -23,7 +23,7 @@ run :: C.Instant C.Host -> Connection.Session link device a -> a -> IO ()
 run now connection metadata = do
     body <- right (W.payload (B.singleton 14))
     let queue = foldl' (\q _ -> Outbox.enqueue body [] metadata q) Outbox.empty [1..3 :: Int]
-    owner <- right (Publish.begin now queue connection)
+    owner <- right (Publish.begin Publish.Accepted now queue connection)
     let (first,writing) = Publish.run owner (Publish.service now Replay.Contiguous)
     output <- right first >>= \case Link.Emit value -> pure value; other -> fail (show other)
     check "publication transfers only the emitted head"
@@ -49,10 +49,10 @@ run now connection metadata = do
         (Publish.failure failed == Just Publish.WriteFailed && Publish.inFlight failed == 1
             && length (Outbox.pending (Publish.unissued failed)) == 1
             && case Publish.release failed of Nothing -> True; _ -> False)
-    empty <- right (Publish.begin now Outbox.empty connection)
+    empty <- right (Publish.begin Publish.Accepted now Outbox.empty connection)
     check "empty settled batch releases its original connection" (Publish.result empty == Just ())
     large <- right (W.payload (B.replicate 55 14))
-    delayed <- right (Publish.begin now
+    delayed <- right (Publish.begin Publish.Accepted now
         (Outbox.enqueue large [] metadata (Outbox.enqueue body [] metadata Outbox.empty)) connection)
     let (sent,writingSmall) = Publish.run delayed (Publish.service now Replay.Contiguous)
     smallOutput <- right sent >>= \case Link.Emit value -> pure value; other -> fail (show other)
@@ -75,7 +75,7 @@ run now connection metadata = do
     check "notification releases byte credit and resumes the retained head"
         (case resumed of Right (Link.Emit _) -> null (Outbox.pending (Publish.unissued largeIssued)); _ -> False)
     oversized <- right (W.payload (B.replicate 59 14))
-    impossible <- right (Publish.begin now (Outbox.enqueue oversized [] metadata Outbox.empty) connection)
+    impossible <- right (Publish.begin Publish.Accepted now (Outbox.enqueue oversized [] metadata Outbox.empty) connection)
     let (rejected,preserved) = Publish.run impossible (Publish.service now Replay.Contiguous)
     check "a frame larger than the entire budget fails without losing the head"
         (case rejected of
@@ -83,7 +83,7 @@ run now connection metadata = do
                 Publish.inFlight preserved == 0 && length (Outbox.pending (Publish.unissued preserved)) == 1
                     && Publish.failure preserved /= Nothing
             _ -> False)
-    crowded <- right (Publish.begin now
+    crowded <- right (Publish.begin Publish.Accepted now
         (Outbox.enqueue oversized [] metadata (Outbox.enqueue body [] metadata Outbox.empty)) connection)
     let (crowdedSend,crowdedWriting) = Publish.run crowded (Publish.service now Replay.Contiguous)
     crowdedOutput <- right crowdedSend >>= \case Link.Emit value -> pure value; other -> fail (show other)
@@ -96,7 +96,7 @@ run now connection metadata = do
             Left (Publish.Transport (Connection.Transport (Link.Credit _))) ->
                 Publish.inFlight crowdedFailed == 1 && length (Outbox.pending (Publish.unissued crowdedFailed)) == 1
             _ -> False)
-    single <- right (Publish.begin now (Outbox.enqueue body [] metadata Outbox.empty) connection)
+    single <- right (Publish.begin Publish.Accepted now (Outbox.enqueue body [] metadata Outbox.empty) connection)
     let (singleSend,singleWriting) = Publish.run single (Publish.service now Replay.Contiguous)
     singleOutput <- right singleSend >>= \case Link.Emit value -> pure value; other -> fail (show other)
     (singleFrame,_) <- right (W.decodeFrame (Link.bytes singleOutput))
@@ -122,3 +122,21 @@ run now connection metadata = do
             (Publish.complete later (Link.identifier singleOutput) Link.Submitted)
     _ <- right lateCallback
     check "the final callback releases an already accepted batch" (Publish.result settled == Just ())
+    processed <- right (Publish.begin Publish.Processed now (Outbox.enqueue body [] metadata Outbox.empty) connection)
+    let (processedSend,processedWriting) = Publish.run processed (Publish.service now Replay.Contiguous)
+    processedOutput <- right processedSend >>= \case Link.Emit value -> pure value; other -> fail (show other)
+    (processedFrame,_) <- right (W.decodeFrame (Link.bytes processedOutput))
+    let processedFrontier = W.nextSequence (W.frameSequence processedFrame)
+        (processedCallback,processedSubmitted) = Publish.run processedWriting
+            (Publish.complete later (Link.identifier processedOutput) Link.Submitted)
+    _ <- right processedCallback
+    let (dataAck,dispatching) = Publish.run processedSubmitted
+            (Publish.receive later (W.encodeFrame (W.frame processedFrontier body)))
+    _ <- right dataAck
+    check "processed publication waits past data acceptance of the final frame"
+        (Publish.inFlight dispatching == 0 && Publish.result dispatching == Nothing)
+    let (dispatchAck,dispatched) = Publish.run dispatching
+            (Publish.receive later (W.encodeFrame (W.frame processedFrontier W.emptyPayload)))
+    _ <- right dispatchAck
+    check "empty ACK establishes dispatch completion without claiming pulse completion"
+        (Publish.result dispatched == Just ())

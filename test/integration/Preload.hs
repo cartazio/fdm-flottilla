@@ -1,0 +1,124 @@
+{-# LANGUAGE OverloadedStrings #-}
+-- Author: Carter Schonwald
+module Preload (run) where
+
+import Control.Monad (forM_,unless)
+import Data.ByteString qualified as B
+import Data.Either (isLeft)
+import Data.List (isInfixOf)
+import Data.List.NonEmpty (NonEmpty (..))
+import Fleetholm.Backend.Klipper.Configuration qualified as Config
+import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
+import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
+import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
+import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
+import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
+import Fleetholm.Backend.Klipper.Wire qualified as W
+import Fleetholm.Clock qualified as C
+import Fleetholm.Diagnostic
+import Fleetholm.Host qualified as Host
+import Fleetholm.Host.Klipper.Preload qualified as Preload
+import Fleetholm.Host.Simulation qualified as Sim
+import Fleetholm.Mechanics
+import Fleetholm.Motion.Compression qualified as Compression
+import Fleetholm.Motion.JointPath qualified as J
+import Fleetholm.Motion.Path qualified as Path
+import Fleetholm.Motion.Steps qualified as Steps
+import Fleetholm.Runtime.ClockObservation qualified as Observation
+import Fleetholm.Runtime.ClockTracking qualified as Tracking
+import System.Exit (ExitCode (..))
+import System.Process (readProcessWithExitCode)
+
+data LinearMotor
+data RotaryMotor
+data Device
+check :: String -> Bool -> IO ()
+check label ok = unless ok (fail label)
+right :: Show e => Either e a -> IO a
+right = either (fail . show) pure
+
+run :: IO ()
+run = do
+    dictionary <- B.readFile "test/fixtures/protocol/stepper-dictionary.json" >>= right . Dictionary.parse
+    let loc = Span (Source "preload.cfg" 1) 1 1
+        spec name step direction = Image.Stepper (Located loc name) (Located loc step) (Located loc direction)
+            Signal.ActiveHigh Image.Normal (Located loc (seconds (2/1000000)))
+        build = (,) <$> Image.stepper (spec "linear" "PA0" "PA1") <*> Image.stepper (spec "rotary" "PA2" "PA3")
+        Report _ linked = Image.compile loc dictionary Stepper.RoundUpNominal (Config.identity 42) build
+    image <- right linked
+    let (linear,rotary) = Image.bindings image :: (Image.Binding LinearMotor Device,Image.Binding RotaryMotor Device)
+    profile <- right Sim.cartesian
+    rate <- right (C.rate 1000000)
+    tolerance <- right (Compression.maxEarlyTicks 0)
+    let prototype = Sim.lowering profile
+        lowering = Host.Lowering (Host.printOrigin prototype)
+            (C.clock (C.printTime (seconds 1)) (C.tickPosition 2000000) rate) (C.tick 2000000)
+            (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
+        curve units = Steps.polynomialPhase (seconds 2) (units <$> (0 :| [0,3/5,-2/5]))
+    linearPhase <- right (curve millimetres)
+    rotaryPhase <- right (curve radians)
+    linearPath <- right (J.admit J.Linear
+        (J.Limits (millimetres 0) (millimetres (1/5)) (millimetresPerSecond 1) (millimetresPerSecondSquared 1))
+        (J.Boundaries (millimetresPerSecond 0) (millimetresPerSecond 0)) (linearPhase :| []))
+    rotaryPath <- right (J.admit J.Rotary
+        (J.Limits (radians 0) (radians (1/5)) (radiansPerSecond 1) (radiansPerSecondSquared 1))
+        (J.Boundaries (radiansPerSecond 0) (radiansPerSecond 0)) (rotaryPhase :| []))
+    linearPitch <- right (Steps.pitch (millimetres (1/100)))
+    rotaryPitch <- right (Steps.pitch (radians (1/100)))
+    linearOutput <- right (Host.jointChannel lowering () (Steps.grid linearPitch (millimetres 0)) (Steps.stepIndex 0) linearPath)
+    rotaryOutput <- right (Host.jointChannel lowering () (Steps.grid rotaryPitch (radians 0)) (Steps.stepIndex 0) rotaryPath)
+    let channels = Preload.channel linear linearOutput :| [Preload.channel rotary rotaryOutput]
+        moves = length [() | Host.Run _ <- Host.events linearOutput] + length [() | Host.Run _ <- Host.events rotaryOutput]
+        bytes = [Image.encode linear command | Host.Device command <- Host.instructions linearOutput]
+            ++ [Image.encode rotary command | Host.Device command <- Host.instructions rotaryOutput]
+    batch <- right (Preload.assemble (fromIntegral moves) channels)
+    check "heterogeneous preload preserves each channel's complete command stream"
+        (map W.payloadBytes (Preload.frames batch) == bytes && Preload.moveCount batch == moves
+            && Preload.earliestStart batch == C.tick 2000000 && moves > 0)
+    check "the shared pool admits equality and rejects one slot less"
+        (isLeft (Preload.assemble (fromIntegral (moves-1)) channels))
+    check "two independently typed channels cannot claim the same firmware object"
+        (case Preload.assemble 64 (Preload.channel linear linearOutput :| [Preload.channel linear linearOutput]) of
+            Left faults -> Preload.DuplicateObject (Command.objectIdValue (Image.objectId linear)) `elem` faults
+            Right _ -> False)
+    let Host.Report _ source = Host.gcode (Sim.planner profile) Path.EndpointKnots "barrier.gcode" "G1 X0.2 F60\nM400\n"
+    (plan,_) <- right source
+    barrierOutput <- right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) plan)
+    check "barriers and resource faults accumulate instead of dropping the barrier"
+        (case Preload.assemble 0 (Preload.channel linear barrierOutput :| []) of
+            Left faults -> any (\case Preload.SourceBarrier _ _ -> True; _ -> False) faults
+                && any (\case Preload.InsufficientMoves _ _ -> True; _ -> False) faults
+            Right _ -> False)
+    band <- right (Observation.rateBand rate rate)
+    observed <- right (Observation.observation (C.hostTime (seconds 0)) (C.hostTime (seconds 0))
+        (C.tickPosition 0) (C.tickPosition 0))
+    let tracked = Tracking.begin band observed
+        now = C.hostTime (seconds 0)
+        deadline = C.hostTime (seconds 1)
+    _ <- right (Preload.admit now deadline tracked batch)
+    start <- right (Preload.startAfter tracked deadline)
+    check "placement is strictly after an integral upper clock bound" (start == C.tick 1000001)
+    check "preload deadline must precede every reset anchor"
+        (isLeft (Preload.admit now (C.hostTime (seconds 2)) tracked batch))
+    check "expired publication budgets cannot start" (isLeft (Preload.admit now now tracked batch))
+    -- Firmware compares 32-bit clocks by signed subtraction. Even a future
+    -- unwrapped time is unusable if the first scheduled step aliases the past.
+    let farLowering = lowering {Host.initialTick=C.tick 2147483648,
+            Host.deviceClock=C.clock (C.printTime (seconds 1)) (C.tickPosition 2147483648) rate}
+    farOutput <- right (Host.jointChannel farLowering () (Steps.grid linearPitch (millimetres 0)) (Steps.stepIndex 0) linearPath)
+    farBatch <- right (Preload.assemble 64 (Preload.channel linear farOutput :| []))
+    check "a first timer beyond the signed firmware horizon is rejected"
+        (case Preload.admit now deadline tracked farBatch of
+            Left faults -> any (\case Preload.TimerHorizon _ _ _ -> True; _ -> False) faults
+            Right _ -> False)
+    let runs = [chunk | Host.Run chunk <- Host.events linearOutput]
+    check "preload resource demand counts run allocations, not pulses"
+        (sum (map (Compression.pulseCount . Compression.command) runs) == 20)
+    forM_ [0..4 :: Int] $ \variant -> do
+        (status,_,errors) <- readProcessWithExitCode "cabal"
+            ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024",
+             "-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-isrc/host",
+             "-DPROBE=" ++ show variant,"test/compile-fail/PreloadIdentityProbe.hs"] ""
+        check ("preload identity probe " ++ show variant ++ ": " ++ errors)
+            (if variant == 0 then status == ExitSuccess else status /= ExitSuccess && "Couldn't match" `isInfixOf` errors)
+    putStrLn "preload: heterogeneous channels, shared move admission, barriers, duplicate objects, strict clock placement and timer horizon passed"

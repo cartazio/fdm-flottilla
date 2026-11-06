@@ -3588,8 +3588,10 @@ bytes from the requested total gives this head's encoded size. If that size
 exceeds the entire budget, waiting cannot help: publication fails with the head
 retained. Simultaneous frame pressure must not hide this permanent rejection.
 The pure tests exercise both cases and acknowledgement before the final write
-callback. Completion requires an empty outbox, no unaccepted frames, no pending
-write and no latched failure; it says nothing about device execution.
+callback. Both completion choices require an empty outbox, no unaccepted frames,
+no pending write and no latched failure. `Processed` additionally requires the
+notification frontier to cover the last frame; `Accepted` can finish earlier.
+Neither choice establishes completion of scheduled device motion.
 
 The subprocess witness composes dictionary acquisition, image configuration
 (UART object zero and stepper object one), driver mode/readback, clock sampling,
@@ -3654,6 +3656,81 @@ instead of answering an uptime query. The I/O runner returns the firmware failur
 and forwards the report. These tests establish host protocol behavior; they do
 not implement recovery, clear-shutdown, reconnect, or physical machine stopping.
 The design remains subject to Carter's approval.
+
+## Library-owned finite preloads
+
+`Host.Klipper.Preload` connects compiled actuator output to the existing runtime.
+Its boundary is deliberately after geometric admission and pulse lowering:
+`channel` pairs an `Image.Binding actuator device` with
+`Host.Output dimension source actuator device`. Only after this pairing does it
+hide the actuator, dimension and source types, allowing one batch to contain both
+linear and rotary coordinates. The device parameter retains a nominal role.
+`assemble` accumulates duplicate-object, source-barrier, payload and move-capacity
+faults. A source barrier cannot silently disappear into an all-at-once preload.
+`publish` performs clock admission and invokes the normal I/O runner; there is no
+second transport owner or independent replay mechanism.
+
+For a finite preload, concatenating the channel streams is sufficient. Each
+stream preserves its own reset/direction/step-command order, and the successful
+publication contract places every handler's dispatch before the earliest reset
+anchor. Device timers, rather than host frame interleaving, then determine the
+intended step times. The producer remains responsible for generating the channels
+on the intended common time coordinate. No new geometric representation is implied.
+
+The resource argument is conservative and independent of nominal execution time.
+Let `n_i` be the number of `QueueSteps` commands in channel `i`. The pinned
+[`command_queue_step`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c#L259)
+allocates one move node per command. At every dispatch prefix, the number of nodes
+this batch can hold is at most `sum n_i`. Consequently that many currently free,
+exclusively reserved slots suffice even if no node is reclaimed during loading.
+This includes the allocation that occurs before an idle stepper immediately
+loads and frees its first node. Admission therefore uses run counts, not pulse
+counts, and takes no credit for that early release. It does not infer current
+availability from the firmware's total pool size or a commanded position sample.
+
+The time argument depends on processing evidence. `Publish.begin` now selects
+`Accepted` or `Processed`. Under the latter, the final result also requires the
+connection's reserved-byte ledger to be empty. That ledger retains every frame
+until its notification frontier is crossed; a data response accepting the last
+frame leaves it reserved. An empty acknowledgement can discharge it after the
+handler returns. This reuses the [dispatch evidence](resource-reservations.md)
+already represented by the link, without introducing a duplicate progress counter.
+If the final processing evidence is lost, the runner may time out; acceptance is
+never silently promoted to dispatch completion.
+
+Let `D` be the exclusive host publication deadline, `U(D)` the tracker's upper
+reachable device coordinate, and `a` the earliest reset anchor. Admission requires
+`U(D) < a`. Success requires dispatch evidence and the local write callbacks before
+`D`. Causality and the clock assumptions then place every dispatch before `a`.
+`startAfter` supplies `floor(U(D))+1`, including when `U(D)` is integral. This is
+placement of a program whose duration has already been lowered; it does not turn
+the nominal frequency used for duration into a measured oscillator rate.
+
+The wrapped timer needs a second check. The first move on an idle stepper is
+scheduled immediately by its command handler, and
+[`sched_add_timer`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/sched.c#L85)
+orders raw clocks using signed modular comparisons. For each first step `f_i`,
+admission requires `f_i - L(now) < 2^31`, where `L(now)` is the current lower
+reachable coordinate. Together with dispatch-before-anchor and positive clock
+rates, this puts the first timer strictly in the future and inside the signed
+half-range at dispatch. It avoids interpreting a far-future unwrapped integer as
+a usable low-word timer. Subsequent runs use the compression layer's admitted
+positive interval domain; physical pulse spacing and tracking remain distinct.
+
+The integration fixture now calls this library path with the move capacity
+returned by configuration and the clock tracker acquired on the same connection.
+Its independent peer still checks bytes and reconstructs pulses, including the
+lost-ACK replay. Separate tests cover heterogeneous channels, capacity equality,
+simultaneous barrier/resource errors, duplicate objects, strict deadline equality,
+and timer-horizon rejection. Compiler probes reject actuator/device mismatches
+and cross-device coercions of channels and batches.
+
+This contract assumes configured idle steppers, appropriate enable/reference
+state, one continuing MCU epoch, exclusive resource ownership, and valid clock
+bounds. A failed publication may have dispatched a prefix; it returns the actual
+publication owner and does not roll back device effects. Continuous refill,
+barrier execution, hardware readiness acquisition and physical completion are
+still separate unfinished work. The representations and APIs remain provisional.
 
 ## Remaining review and work
 

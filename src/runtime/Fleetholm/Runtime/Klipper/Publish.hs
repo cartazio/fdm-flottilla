@@ -2,7 +2,7 @@
 -- A finite FIFO publication on the connection established during startup.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Publish
-    ( Session, Control, run, begin, StartProblem (..), Problem (..)
+    ( Session, Control, run, begin, Completion (..), StartProblem (..), Problem (..)
     , unissued, inFlight, failure, result, release, nextWake, service, receive, complete ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
@@ -18,21 +18,24 @@ import Fleetholm.Runtime.Reliable qualified as Reliable
 data StartProblem link = NotIdentified | OutstandingCommands !Int | OutstandingWrite
     | StartTransport !(Connection.Problem link) deriving (Eq,Show)
 data Problem link = Transport !(Connection.Problem link) | WriteFailed deriving (Eq,Show)
+-- Acceptance may precede the last command handler's return. Processing waits
+-- for the firmware notification frontier; neither means scheduled motion ended.
+data Completion = Accepted | Processed deriving (Eq,Show)
 data Session link device a = Session
     { connection :: !(Connection.Session link device a), queue :: !(Outbox.Outbox device a)
-    , failed :: !(Maybe (Problem link)) } deriving (Eq,Show)
+    , completion :: !Completion, failed :: !(Maybe (Problem link)) } deriving (Eq,Show)
 
 -- Takes exclusive ownership of a settled connection. The caller has already
 -- admitted device resources and selected publication order and timing windows.
 -- This owner does not reinterpret source barriers or infer motion permission.
-begin :: C.Instant C.Host -> Outbox.Outbox device a -> Connection.Session link device a
+begin :: Completion -> C.Instant C.Host -> Outbox.Outbox device a -> Connection.Session link device a
     -> Either (StartProblem link) (Session link device a)
-begin now outbox transport = do
+begin criterion now outbox transport = do
     maybe (Left NotIdentified) (const (Right ())) (Connection.dictionary transport)
     if Connection.inFlight transport /= 0 then Left (OutstandingCommands (Connection.inFlight transport)) else pure ()
     if Connection.writePending transport then Left OutstandingWrite else pure ()
     let (observed,next) = Connection.run transport (Connection.advance now)
-    either (Left . StartTransport) (const (Right (Session next outbox Nothing))) observed
+    either (Left . StartTransport) (const (Right (Session next outbox criterion Nothing))) observed
 
 newtype Control link device a value = Control (State.State (Session link device a) value)
     deriving newtype (Functor,Applicative,Monad)
@@ -45,11 +48,14 @@ inFlight = Connection.inFlight . connection
 failure :: Session link device a -> Maybe (Problem link)
 failure = failed
 
--- Acceptance of the batch, not execution of its device commands.
+-- Every reserved ledger entry awaits acceptance or processing notification.
+-- Thus zero reserved bytes certifies the stronger frontier without maintaining
+-- another counter that could disagree with Link. Local callbacks must also settle.
 result :: Session link device a -> Maybe ()
 result state
     | isJust (failure state) || isJust (Connection.failure (connection state)) || not (null (Outbox.pending (queue state)))
         || inFlight state /= 0 || Connection.writePending (connection state) = Nothing
+    | completion state == Processed && Connection.reservedBytes (connection state) /= 0 = Nothing
     | otherwise = Just ()
 release :: Session link device a -> Maybe (Connection.Session link device a)
 release state = connection state <$ result state

@@ -157,12 +157,20 @@ motion on one connection. Its peer interprets emitted bytes; unrelated response
 frames reach the caller's notice
 handler. This exercises actual OS I/O, not device electronics or mechanics.
 `Runtime.Klipper.Publish` transfers a finite FIFO into that connection's replay
-ledger, waits for credit, and retains the unissued suffix on failure. Completion
-means command acceptance and settled write callbacks, not device execution.
+ledger, waits for credit, and retains the unissued suffix on failure. Its explicit
+completion choice is `Accepted` or `Processed`: the latter also waits for the
+firmware dispatch-notification frontier. Both require settled write callbacks;
+neither means scheduled motion has finished.
 The pipe peer reconstructs 128 steps from four 0.2 mm out-and-back moves,
 including a lost acknowledgement and frame-sequence wrap. The host selects a
 future origin from acquired clock bounds; the peer's independently known timer
-checks that the batch arrives before it. Live motion scheduling remains work.
+checks that the batch arrives before it. The fixture now uses
+`Host.Klipper.Preload`: a library adapter that binds heterogeneous actuator outputs,
+accumulates duplicate-object/barrier/resource faults, checks a conservative shared
+move-slot budget, and runs dispatch to a deadline before the earliest start.
+It checks the first scheduled timer against firmware's signed 32-bit horizon.
+The caller supplies idle configured steppers, current exclusive resource capacity,
+and clock evidence. Continuous refill and source-barrier execution remain work.
 The buffered link variant reports submission
 separately from timed transmission and rejects delivery-window guarantees.
 Scope shutdown requires a backend operation that unblocks pending I/O; generic

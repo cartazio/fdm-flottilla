@@ -8,26 +8,26 @@ import Control.Monad.IO.Class (liftIO)
 import Data.ByteString qualified as B
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Int (Int32)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
+import Data.Word (Word16)
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
-import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Host qualified as Host
+import Fleetholm.Host.Klipper.Preload qualified as Preload
 import Fleetholm.Host.Simulation qualified as Sim
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Compression qualified as Compression
 import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
-import Fleetholm.Runtime.ClockObservation qualified as Observation
 import Fleetholm.Runtime.ClockTracking qualified as Tracking
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.Publish qualified as Publish
 import Fleetholm.Runtime.Klipper.Run qualified as Run
 import Fleetholm.Runtime.Link qualified as Link
-import Fleetholm.Runtime.Outbox qualified as Outbox
 import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Runtime.Transport.Handle qualified as Port
 import Firmware qualified
@@ -39,10 +39,10 @@ check label ok = unless ok (fail label)
 right :: Show e => Either e a -> IO a
 right = either (fail . show) pure
 
-publish :: Image.Binding Motor device -> Tracking.Tracker device
+publish :: Image.Binding Motor device -> Word16 -> Tracking.Tracker device
     -> Connection.Session link device (Either Configure.Attempt ())
     -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),C.Instant C.Host,C.Tick device)
-publish binding tracked connection = do
+publish binding available tracked connection = do
     profile <- liftIO (right Sim.cartesian)
     let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
             (Text.concat (replicate 4 "G1 X0.2 F60\nG1 X0\n"))
@@ -51,34 +51,26 @@ publish binding tracked connection = do
     rate <- liftIO (right (Dictionary.clockRate dictionary))
     plannedAt <- Port.now
     let deadline = C.after (seconds 5) plannedAt
-    reachable <- liftIO (right (Tracking.predict tracked deadline))
+    firstTick <- liftIO (right (Preload.startAfter tracked deadline))
     tolerance <- liftIO (right (Compression.maxEarlyTicks 0))
-    -- Every admitted clock is still below this integer tick at the deadline.
-    -- Strictness matters when the upper bound itself is integral: ceiling alone
-    -- would permit the start at the deadline. No sample midpoint is selected.
-    let firstTick = C.tick (C.tickCount (C.floorTick (Observation.upper reachable)) + 1)
-        prototype = Sim.lowering profile
+    let prototype = Sim.lowering profile
         lowering = Host.Lowering (C.printTime (seconds 0))
             (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
             firstTick (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
     output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) plan))
-    commands <- liftIO (traverse (\case Host.Device command -> pure command; Host.WaitUntil _ -> fail "finite preload cannot consume barriers") (Host.instructions output))
-    let moves = length [() | Command.QueueSteps _ <- commands]
-    liftIO (check "compiled preload fits the previously verified 64 move slots and crosses frame sequence wrap"
-        (moves <= 64 && length commands > 16))
-    bodies <- liftIO (traverse (right . W.payload . Image.encode binding) commands)
-    let outbox = foldl' (\q body -> Outbox.enqueue body [] (Right ()) q) Outbox.empty bodies
+    batch <- liftIO (right (Preload.assemble available (Preload.channel binding output :| [])))
+    liftIO (check "compiled preload fits verified move capacity and crosses frame sequence wrap"
+        (Preload.moveCount batch <= fromIntegral available && length (Preload.frames batch) > 16))
     count <- liftIO (newIORef (0 :: Int))
     let observe (Connection.LinkNotice (Link.Accepted _ _)) = liftIO (modifyIORef' count (+1))
         observe _ = pure ()
-    now <- Port.now
-    owner <- liftIO (right (Publish.begin now outbox connection))
-    outcome <- Run.publish (Run.Options deadline Replay.Contiguous) observe owner
+    started <- Preload.publish deadline Replay.Contiguous tracked observe (Right ()) batch connection
+    outcome <- liftIO (right started)
     case outcome of
         Run.Stopped problem _ -> liftIO (fail (show problem))
         Run.Completed () finished -> do
             accepted <- liftIO (readIORef count)
-            liftIO (check "each compiled frame is acknowledged once despite lost ACK" (accepted == length commands))
+            liftIO (check "each compiled frame is acknowledged once despite lost ACK" (accepted == length (Preload.frames batch)))
             released <- liftIO (maybe (fail "accepted batch did not release") pure (Publish.release finished))
             pure (released,deadline,firstTick)
 

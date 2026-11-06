@@ -3,7 +3,7 @@
 module Fleetholm.Host
     ( Report (..), Notice (..), Problem (..), Plan, path, fromIR, gcode
     , Lowering (..), ChannelProblem (..), channel, schedule, scheduledChannel, jointChannel, Attribution (..)
-    , Output, events, finalCursor, Event (..), Instruction (..), instructions
+    , Output, anchorTick, events, finalCursor, Event (..), Instruction (..), instructions
     ) where
 
 import Data.Bifunctor (first)
@@ -85,6 +85,8 @@ data Output dimension source actuator device = Output !(Clock.Tick device) [Even
 
 events :: Output dimension source actuator device -> [Event dimension source actuator device]
 events (Output _ output _) = output
+anchorTick :: Output dimension source actuator device -> Clock.Tick device
+anchorTick (Output initial _ _) = initial
 finalCursor :: Output dimension source actuator device -> Steps.Cursor dimension actuator
 finalCursor (Output _ _ cursor) = cursor
 

@@ -22,6 +22,7 @@ import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (isLeft)
 import Data.IORef (newIORef, modifyIORef', readIORef)
+import Data.Word (Word16)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Query qualified as QueryCodec
 import Fleetholm.Backend.Klipper.Shutdown qualified as ShutdownCodec
@@ -90,13 +91,13 @@ run = do
                         liftIO (PositionQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (Shutdown.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PublicationOwner.run (C.after (seconds 1) at) settled (Right ()))
-                        (configured,binding) <- configureDriver dictionary settled
+                        (configured,binding,available) <- configureDriver dictionary settled
                         let position = QueryCodec.StepperPosition (Image.objectId binding)
                         (before,positioned) <- sampleQuery position configured
                         liftIO (check "configured stepper reports its initial pulse count"
                             (QueryCodec.positionCount (QueryOwner.reading before) == 0))
                         (sampled,tracked) <- queryClock positioned
-                        (published,horizon,firstTick) <- BufferedMotion.publish binding tracked sampled
+                        (published,horizon,firstTick) <- BufferedMotion.publish binding available tracked sampled
                         liftIO (check "sample-derived start is after the deadline on the nonnominal peer clock"
                             (FixtureClock.coordinate horizon < C.tickPosition (fromInteger (C.tickCount firstTick))))
                         (queued,positionRead) <- sampleQuery position published
@@ -214,7 +215,7 @@ run = do
 -- one connection. Only the fixture peer knows how to answer emitted bytes.
 configureDriver :: forall link device. Dictionary.Dictionary
     -> Connection.Session link device (Either Configure.Attempt ())
-    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),Image.Binding BufferedMotion.Motor device)
+    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),Image.Binding BufferedMotion.Motor device,Word16)
 configureDriver dictionary connection = do
     let Report _ parsed = SourceConfig.parse "pipe-startup.cfg" "[mcu]\n"
     document <- liftIO (right parsed)
@@ -231,12 +232,13 @@ configureDriver dictionary connection = do
     let deadline = C.after (seconds 5) now
     owner <- liftIO (right (Configure.begin (Configure.fromImage 0 image) Configure.RequireUnconfigured now deadline connection))
     configured <- Run.configure (Run.Options deadline Replay.Contiguous) (const (pure ())) owner
-    released <- case configured of
+    (released,available) <- case configured of
         Run.Stopped problem _ -> liftIO (fail (show problem))
-        Run.Completed established finished -> do
+        Run.Completed established@(Configure.Established _ _ freeMoves) finished -> do
             liftIO (check "pipe startup verifies the configured identity and move capacity"
                 (established == Configure.Established Configure.Created (Config.Status True token False 64) 64))
-            liftIO (maybe (fail "configured owner did not release") pure (Configure.release finished))
+            next <- liftIO (maybe (fail "configured owner did not release") pure (Configure.release finished))
+            pure (next,freeMoves)
     notices <- liftIO (newIORef (0 :: Int))
     let observe notice = case notice of
             Connection.Unparsed bytes | bytes == B.pack [10,3,99] -> liftIO (modifyIORef' notices (+1))
@@ -264,7 +266,7 @@ configureDriver dictionary connection = do
     liftIO (check "real I/O driver readback preserves other bits, rolls IFCNT over, and forwards each unrelated response"
         (Driver.verifiedChopper verified == 0x10000053 && count == 5
             && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
-    pure (settled,binding)
+    pure (settled,binding,available)
 
 sampleQuery :: QueryCodec.Query device value -> Connection.Session link device (Either Configure.Attempt ())
     -> Port.Transport link (QueryOwner.Sample value,Connection.Session link device (Either Configure.Attempt ()))
