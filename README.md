@@ -184,6 +184,12 @@ types with the constant-rate model. The pipe test now feeds acquired samples
 through this path. [The derivation and model comparison](docs/clock-tracking.md)
 include the checked update rule and its limits; no estimator default is selected.
 
+`Runtime.Reservation` is a provisional device-resource ledger, separate from
+transport byte credit. Reservations survive delayed delivery and retire only
+after processing confirmation and sufficient device-time evidence. Its
+[contract and checked traces](docs/resource-reservations.md) distinguish this
+accounting from the firmware-specific release bounds still needed for live refill.
+
 ## Code organization
 
 One Cabal package contains a common library and internal sublibraries:

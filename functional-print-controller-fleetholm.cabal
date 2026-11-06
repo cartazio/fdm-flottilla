@@ -105,6 +105,7 @@ library runtime
     exposed-modules: Fleetholm.Runtime.ClockBounds
                      Fleetholm.Runtime.ClockObservation
                      Fleetholm.Runtime.ClockTracking
+                     Fleetholm.Runtime.Reservation
                      Fleetholm.Runtime.Driver.TMC2209
                      Fleetholm.Runtime.Identify
                      Fleetholm.Runtime.Identify.Exchange
@@ -227,7 +228,7 @@ test-suite laws
     type: exitcode-stdio-1.0
     hs-source-dirs: test/unit
     main-is: Main.hs
-    other-modules: ClockTrackingLaws ClockBoundsLaws ClockLaws CompileLaws CompositionLaws CompressionLaws DeliveryLaws DiagnosticLaws DispatchLaws EnvelopeLaws ExtrusionLaws HistoryLaws JunctionLaws LinkLaws MachineLaws MechanicsLaws MotionAuditLaws MotionLaws OpacityLaws OutboxLaws PathLaws PolynomialLaws PolynomialStepsLaws PressureAuditLaws PressureLaws PressurePathLaws PressurePolynomialLaws PulseLaws ReliableLaws ReplayLaws RetryLaws RoundTripLaws ShapedPathLaws ShaperLaws StepsLaws StreamLaws ThermalLaws TrajectoryLaws TransmissionLaws WindowLaws WireLaws
+    other-modules: ReservationLaws ClockTrackingLaws ClockBoundsLaws ClockLaws CompileLaws CompositionLaws CompressionLaws DeliveryLaws DiagnosticLaws DispatchLaws EnvelopeLaws ExtrusionLaws HistoryLaws JunctionLaws LinkLaws MachineLaws MechanicsLaws MotionAuditLaws MotionLaws OpacityLaws OutboxLaws PathLaws PolynomialLaws PolynomialStepsLaws PressureAuditLaws PressureLaws PressurePathLaws PressurePolynomialLaws PulseLaws ReliableLaws ReplayLaws RetryLaws RoundTripLaws ShapedPathLaws ShaperLaws StepsLaws StreamLaws ThermalLaws TrajectoryLaws TransmissionLaws WindowLaws WireLaws
     build-depends: functional-print-controller-fleetholm,
                    functional-print-controller-fleetholm:frontend,
                    functional-print-controller-fleetholm:motion,
