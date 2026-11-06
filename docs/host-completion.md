@@ -76,7 +76,8 @@ planning another and observing a third simultaneously.
 
 The existing `Compile` is already a named newtype. Keep its programming model;
 make its retained session available instead of adding another runtime language.
-The following signatures are proposals, not existing exports:
+The following signatures now have a provisional executable implementation; the
+API choice remains open for Carter's review:
 
 ```haskell
 data Session                       -- constructor hidden
@@ -100,9 +101,17 @@ separate host operation: an at-rest planner can accept later work.
 
 The private session needs settings, admitted endpoint, unresolved moves, print
 time and the actual released boundary. It must retain the joining context needed
-by the next move. Merely exporting today's private `State` is insufficient:
-today's `flush` always uses zero entry/exit anchors, empties the queue, and the
-finite `run` drains on return.
+by the next move. Merely exporting the old private `State` was insufficient:
+at `c67d7fc`, `flush` always used zero entry/exit anchors and emptied the queue.
+The finite `run` adapter continues to drain on return.
+
+The candidate carries the resolved squared exit speed into the next release's
+fixed entry anchor. Existing mixed-program tests now compare every split across
+separate sessions; a ten-move straight path exercises lazy releases with input
+batches of one through five moves, nonzero joining speed, final draining and
+failure retention. These checks do not establish behaviour for every mixed
+geometry or floating-point reconciliation boundary. Online transformation,
+joint frontend admission and device execution remain unfinished.
 
 ### Why release is explicit
 
@@ -253,6 +262,84 @@ submitted. After a device stop, retain counters and failures and establish the
 next planning origin using the selected machine/reference policy. Restoring the
 old pure session is not a physical rollback.
 
+## Durable state: reconciliation as of a revision, at an effective time
+
+Carter requested versioned SQLite tables and reconciliation-based state with
+"as of / at" queries, including recovery from undoing an undo. His definition is
+the accounting notion: **at time A we believed that time B had state Y**.
+`asOf` selects the recorded belief history available at A; `at` selects the
+subject time B that the belief concerns. This does not assert that Y was the
+physical truth at B. A correction recorded at C can change the present view of B
+while leaving the as-of-A view unchanged. SQLite is a storage candidate; the
+application must define reconciliation and historical-query semantics.
+
+```haskell
+newtype Revision = Revision Int64
+newtype ChangeId = ChangeId Int64
+
+data View recorded subject = View { asOf :: recorded, at :: subject }
+data Change a = Assert a | Retract ChangeId
+```
+
+The constructor names are sketches, not approved APIs. Each stored change also
+has its recorded revision/time, provenance, and an interval of subject times to
+which it applies. An as-of timestamp must resolve to a definite committed
+history; revision order provides an unambiguous cut, including timestamp ties.
+The stored revision is an implementation coordinate, not a replacement for
+Carter's accounting meaning. The subject-time coordinate must belong to the
+domain being queried. It is not silently interchangeable with host-monotonic,
+print or MCU time.
+
+State is reconciled from visible contributions. At a fixed view, consider only
+changes recorded by `asOf` whose subject-time intervals contain `at`. A proposed
+retraction refers to an earlier change, and may itself be retracted. A candidate
+activation rule is:
+
+```text
+active(e) = eligible(e) and
+            no active retraction targets e
+```
+
+Requiring targets to precede their retractors makes this finite and acyclic; it
+can be evaluated from newest to oldest. This is a proposal for selective undo,
+not a claim that bitemporal SQL automatically provides it.
+
+For changes whose effective intervals all contain the queried time:
+
+| Recorded revision | Added contribution | Reconciled effect |
+|---|---|---|
+| r1 | A: assert a calibration | A contributes |
+| r2 | B: retract A | A does not contribute |
+| r3 | C: retract B | A contributes again |
+
+All three remain available for historical queries. Querying as of r2 continues
+to show the retraction after r3 exists. If another active retraction D also
+targets A, retracting B alone does not restore A. Undo is therefore not a global
+boolean toggle and does not overwrite an old snapshot.
+
+Reconciliation still needs domain rules for conflicting assertions. Restoring
+one contribution need not restore the entire old state: other independent
+changes remain in effect. Preserve conflicts and their provenance instead of
+silently treating the newest value as universally authoritative. Related changes
+across tables must become visible atomically at one revision.
+
+Candidate storage responsibilities: immutable recorded changes, references and
+effective intervals; transactionally maintained materialized views/indexes;
+schema migration history distinct from content revisions. A cached current view
+must be rebuildable from the retained history. No schema or database dependency
+has been selected yet, and the scope (controller state, design inventory, or
+both) still needs Carter's clarification.
+
+Recorded retractions change the model's interpretation. They do not erase raw
+observations or physically reverse executed motion. Recovery of a live controller
+still requires device/epoch reconciliation before reusing execution state.
+
+Background: [SQLite transactions](https://www.sqlite.org/lang_transaction.html),
+[SQLite changesets](https://www.sqlite.org/sessionintro.html), and
+[XTDB's valid/system-time account](https://docs.xtdb.com/tutorials/immutability-walkthrough/part-4.html).
+These describe storage/time mechanisms; the selective-retraction rule above is
+our candidate semantics, not a mechanism attributed to those systems.
+
 ## Concrete implementation sequence for review
 
 1. Exercise persistent nominal planning: session retention, explicit release,
@@ -272,5 +359,6 @@ old pure session is not a physical rollback.
    machine planning visible as separate unfinished work.
 
 The first review decisions are the explicit-release kernel, command-level joint
-admission, and the host-language representation. The signatures above are
-discussion material; no implementation or finalization is implied by this file.
+admission, and the host-language representation. The remaining signatures are
+discussion material. The persistent compiler has the limited candidate
+implementation described above; no design is finalized.
