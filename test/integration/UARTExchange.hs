@@ -1,7 +1,7 @@
 -- Author: Carter Schonwald
 module UARTExchange (run) where
 
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.State.Strict qualified as State
 import Data.Bits
@@ -68,10 +68,24 @@ run bus now connection metadata = do
             (W.encodeFrame (W.frame (W.nextSequence (W.frameSequence writeFrame)) writeBody)))
     _ <- right writeReceived
     check "empty UART completion is a write result" (UART.result writeFinished == Just B.empty)
-    -- The firmware can batch a different bus's response before ours.
+    -- The firmware frames each response separately; a transport read can
+    -- contain several frames, or end anywhere inside one.
     settled <- complete (Link.finishes output) output Link.Written writing
-    multiplexed <- receive (W.nextSequence (W.frameSequence frame)) (envelope (Codec.bus 200) raw <> reply) settled
-    check "unrelated bus response does not hide a later matching response" (UART.result multiplexed == Just raw)
+    let responseBodies = [B.pack [10,3,99],envelope (Codec.bus 200) raw,reply,B.pack [11,0]]
+    framed <- traverse (\body -> W.encodeFrame . W.frame (W.nextSequence (W.frameSequence frame)) <$> right (W.payload body)) responseBodies
+    let input = B.concat framed
+    forM_ [0..B.length input] $ \split -> do
+        let (firstResult,partial) = UART.run settled (UART.receive at (B.take split input))
+            (secondResult,allReceived) = UART.run partial (UART.receive at (B.drop split input))
+        firstNotices <- right firstResult
+        secondNotices <- right secondResult
+        check "interleaved response frames survive every transport read split"
+            (UART.result allReceived == Just raw && UART.failure allReceived == Nothing
+                && [body | Connection.Unparsed body <- firstNotices ++ secondNotices] == responseBodies)
+    trailing <- receive (W.nextSequence (W.frameSequence frame)) (reply <> B.singleton 10) settled
+    check "trailing bytes inside a UART response frame cannot publish success"
+        (UART.failure trailing /= Nothing && UART.result trailing == Nothing
+            && case UART.release trailing of Nothing -> True; _ -> False)
     -- An ACK alone retires the host command but does not finish the UART.
     acknowledged <- receive (W.nextSequence (W.frameSequence frame)) B.empty settled
     let (waiting,waitingOwner) = UART.run acknowledged (UART.service (C.after (seconds 1) now) Replay.Contiguous)

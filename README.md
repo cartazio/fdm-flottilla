@@ -134,7 +134,9 @@ Startup tests execute both object configurations on the same connection.
 `Runtime.Klipper.UART` owns one exchange on that established connection, separating
 host-frame acceptance, UART completion and the physical-write callback. Tests
 run the full register operation through this owner and a peer that interprets
-the emitted bytes. Link replay retains the original command; fresh UART retries,
+the emitted bytes. Identification, status and UART owners require one complete
+response per frame while preserving adjacent frames across fragmented reads.
+Link replay retains the original command; fresh UART retries,
 failed-exchange recovery and shared-bus arbitration remain work, along with full
 driver initialization, board aliases and other firmware object families.
 Physical opening and device configuration remain unfinished; the CLI still uses its

@@ -195,7 +195,7 @@ connected address = do
     check "wrong UART object cannot satisfy this exchange"
         (isLeft (UART.decodeResponse tags bus request (B.pack [8,4,10] <> packet)))
     check "UART response rejects an object number before narrowing to a byte"
-        (UART.decodeEnvelope tags (B.singleton 8 <> Wire.encodeWord32 Wire.NativeBits 257 <> B.singleton 0)
+        (UART.decodeResponse tags bus request (B.singleton 8 <> Wire.encodeWord32 Wire.NativeBits 257 <> B.singleton 0)
             == Left (UART.InvalidBus 257))
     forM_ [0..79] $ \index -> do
         let (byte,offset) = index `divMod` 8

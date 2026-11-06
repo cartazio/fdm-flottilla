@@ -21,7 +21,8 @@ import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Replay qualified as Replay
 
-data Failure = Expired !(C.Instant C.Host) | Malformed !Codec.Problem | WriteFailed deriving (Eq,Show)
+data Failure = Expired !(C.Instant C.Host) | Malformed !Codec.Problem
+    | TrailingResponse !ByteString | WriteFailed deriving (Eq,Show)
 data StartProblem link = NotIdentified | InvalidDeadline | OutstandingCommands !Int | OutstandingWrite
     | Dictionary !D.Problem | Payload !W.FrameProblem | StartTransport !(Connection.Problem link) deriving (Eq,Show)
 data Problem link = Transport !(Connection.Problem link) | Exchange !Failure deriving (Eq,Show)
@@ -133,18 +134,15 @@ receive now bytes = do
     observe notice = case notice of
         Connection.LinkNotice (Link.Accepted _ _) -> Control (State.modify' (\state ->
             if phase state == AwaitAck then state {phase=AwaitReply} else state))
-        Connection.Unparsed body -> consume body
+        Connection.Unparsed body -> do
+            state <- Control State.get
+            if isJust (failure state) then pure () else
+                case Codec.decodeResponse (tags state) (target state) (request state) body of
+                    Left (Codec.UnexpectedTag _) -> pure ()
+                    Left (Codec.UnexpectedBus _) -> pure ()
+                    Left problem -> stop (Malformed problem)
+                    Right (raw,rest)
+                        | not (B.null rest) -> stop (TrailingResponse rest)
+                        | phase state == AwaitReply -> Control (State.modify' (\s -> s {phase=Answered raw}))
+                        | otherwise -> pure ()
         _ -> pure ()
-    consume body | B.null body = pure ()
-                 | otherwise = do
-                    state <- Control State.get
-                    if isJust (failure state) then pure () else case Codec.decodeEnvelope (tags state) body of
-                        Left (Codec.UnexpectedTag _) -> pure ()
-                        Left problem -> stop (Malformed problem)
-                        Right (response@(Codec.Response bus _),rest) -> do
-                            if bus == target state && phase state == AwaitReply then
-                                case Codec.decodeData (request state) response of
-                                    Left problem -> stop (Malformed problem)
-                                    Right raw -> Control (State.modify' (\s -> s {phase=Answered raw}))
-                                else pure ()
-                            consume rest

@@ -157,12 +157,20 @@ exchange compressed initialSequence dropped count now session = case Connection.
         encoded <- right (Codec.encodeResponse reply)
         let terminal = fromIntegral offset >= B.length compressed
             responseBytes | loseResponse = B.empty
-                          | terminal = encoded <> "tail"
                           | otherwise = encoded
         responseBody <- right (Wire.payload responseBytes)
+        tailBody <- right (Wire.payload "tail")
         let responseFrame = Wire.encodeFrame (Wire.frame sequence' responseBody)
+                <> if terminal then Wire.encodeFrame (Wire.frame sequence' tailBody) else B.empty
             (headResult,partial) = Connection.run ready (Connection.receive at (B.take 2 responseFrame))
         if terminal then do
+            malformedBody <- right (Wire.payload (encoded <> "tail"))
+            let (malformedResult,malformed) = Connection.run ready (Connection.receive at
+                    (Wire.encodeFrame (Wire.frame sequence' malformedBody)))
+            malformedNotices <- right malformedResult
+            check "trailing bytes cannot publish the completed dictionary"
+                (Connection.dictionary malformed == Nothing && Connection.failure malformed /= Nothing
+                    && null [() | Connection.Identified _ <- malformedNotices])
             let (beforeResult,before) = Connection.run ready (Connection.receive (host (4999/1000)) responseFrame)
             beforeNotices <- right beforeResult
             check "complete dictionary is admitted strictly before startup deadline"
@@ -181,7 +189,7 @@ exchange compressed initialSequence dropped count now session = case Connection.
         check "split response frame does not publish a partial response" (null headNotices)
         let (received,acknowledged) = Connection.run partial (Connection.receive at (B.drop 2 responseFrame))
         notices <- right received
-        check "dictionary handoff is emitted once and preserves the trailing payload"
+        check "dictionary handoff is emitted once and preserves the following frame"
             (if terminal then length [() | Connection.Identified _ <- notices] == 1
                 && Connection.Unparsed "tail" `elem` notices
              else null [() | Connection.Identified _ <- notices])

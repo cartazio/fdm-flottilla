@@ -45,6 +45,15 @@ run dictionary now connection = do
         (failed,end) <- answer tags (Just status) at verifying
         failedWith expected end failed
     owner <- begin Configure.AttachMatching
+    (verifying,verifiedAt) <- answer tags (Just ready) now owner
+    forM_ [(now,owner),(verifiedAt,verifying)] $ \(queryAt,queryOwner) -> do
+        (queryOutput,queryWriting) <- issue queryAt queryOwner
+        queryDone <- complete (Link.finishes queryOutput) queryOutput queryWriting
+        malformedBody <- right (W.payload (Config.encodeStatus tags ready <> B.singleton 10))
+        rejected <- deliver (Link.finishes queryOutput) malformedBody queryOutput queryDone
+        check "trailing status bytes cannot advance inspection or publish final configuration"
+            (Configure.failure rejected /= Nothing && Configure.result rejected == Nothing
+                && case Configure.release rejected of Nothing -> True; _ -> False)
     (exhausted,at) <- attempts tags Nothing 6 now owner
     failedWithAfterService Configure.ResponseTimeout at exhausted
     (lastResponse,end) <- attempts tags (Just ready) 6 now owner

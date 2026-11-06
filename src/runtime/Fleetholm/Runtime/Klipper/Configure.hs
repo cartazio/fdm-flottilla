@@ -53,6 +53,7 @@ data Waiting = Unsent | AwaitAck !Attempt !QueryEvidence | AwaitResponse !(C.Ins
 data Phase = Query !Purpose !Waiting ![Quantity Time Rational]
     | Mutating !Disposition !(NonEmpty W.Payload) !(Maybe Attempt) | Finished !Established deriving (Eq,Show)
 data Failure = Expired !(C.Instant C.Host) | ResponseTimeout | MalformedStatus !Config.Problem
+    | TrailingResponse !ByteString
     | AlreadyConfigured !Config.Status | NotConfigured | Shutdown
     | IdentityMismatch !Config.Identity !Config.Identity | InsufficientMoves !Word16 !Word16
     deriving (Eq,Show)
@@ -211,11 +212,11 @@ receive now bytes = do
                             case Config.decodeStatus (tags state) body of
                                 Left (Config.UnexpectedResponse _) -> pure ()
                                 Left problem -> stop (MalformedStatus problem)
-                                Right (status,rest) -> do
-                                    case transition state purpose status of
+                                Right (status,rest)
+                                    | not (B.null rest) -> stop (TrailingResponse rest)
+                                    | otherwise -> case transition state purpose status of
                                         Left problem -> stop problem
                                         Right next -> Control (State.modify' (\s -> s {phase=next}))
-                                    consume rest
                         _ -> pure ()
 
 -- Sending the first query is insufficient: a queued status at the previous

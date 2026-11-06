@@ -4,7 +4,6 @@
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.TMCUART
     ( Tags, resolve, Bus, bus, busNumber, encodeRequest, decodeResponse, Problem (..)
-    , Response (..), decodeEnvelope, decodeData
     , SetupTag, resolveSetup, Setup (..), encodeSetup, BitTime, bitTime, bitTicks, TimingProblem (..)
     ) where
 
@@ -88,33 +87,19 @@ serial bytes = B.pack [fromInteger (packed `shiftR` n) | n <- [0,8..10*B.length 
   where packed = B.foldr (\byte rest -> (rest `shiftL` 10) .|. (fromIntegral byte `shiftL` 1) .|. 0x200) (0 :: Integer) bytes
 
 decodeResponse :: Tags device -> Bus device -> Chip.Request -> ByteString -> Either Problem (ByteString,ByteString)
-decodeResponse tags target request bytes = do
-    (response@(Response actual _),rest) <- decodeEnvelope tags bytes
-    if actual /= target then Left (UnexpectedBus (fromIntegral (busNumber actual))) else pure ()
-    raw <- decodeData request response
-    pure (raw,rest)
-
--- The envelope can be decoded without a pending request, so an owner can skip
--- another bus's response and continue through the same firmware payload.
-data Response device = Response !(Bus device) !ByteString deriving (Eq,Show)
-decodeEnvelope :: Tags device -> ByteString -> Either Problem (Response device,ByteString)
-decodeEnvelope (Tags _ expected) bytes = do
+decodeResponse (Tags _ expected) target request bytes = do
     (tag,afterTag) <- first IntegerFailure (W.decodeInt32 bytes)
     if tag /= expected then Left (UnexpectedTag tag) else pure ()
     (oid,afterObject) <- first IntegerFailure (W.decodeWord32 afterTag)
     if oid > 255 then Left (InvalidBus oid) else pure ()
+    if oid /= fromIntegral (busNumber target) then Left (UnexpectedBus oid) else pure ()
     (size,body) <- maybe (Left MissingLength) Right (B.uncons afterObject)
     let count = fromIntegral size
     if B.length body < count then Left (TruncatedData count (B.length body)) else pure ()
+    if count /= responseSize request then Left (ResponseLength (responseSize request) count) else pure ()
     let (packed,rest) = B.splitAt count body
-    pure (Response (bus (fromIntegral oid)) packed,rest)
-
-decodeData :: Chip.Request -> Response device -> Either Problem ByteString
-decodeData request (Response _ packed)
-    | count /= responseSize request = Left (ResponseLength (responseSize request) count)
-    | count == 0 = Right B.empty
-    | otherwise = deserialize packed
-  where count = B.length packed
+    raw <- if count == 0 then Right B.empty else deserialize packed
+    pure (raw,rest)
 
 -- The full response occupies exactly eight 8N1 characters, with no padding.
 -- Validate start/stop bits before the driver validates header/register/CRC.

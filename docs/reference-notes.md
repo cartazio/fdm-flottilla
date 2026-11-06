@@ -3332,13 +3332,27 @@ operation, require all three. Responses received before acknowledgement do
 not answer the pending request; acknowledgement and response in one frame
 work because the connection reports acceptance before its payload.
 
-The envelope decoder separates the bus identity and packed buffer from the
-request-specific length and character checks. This permits skipping another
-bus's response before a matching response in the same payload. Object numbers
-are checked before narrowing to a byte. The owner returns every connection
-notice to its caller. It does not implement general message dispatch: an
-unknown response tag stops its scan of that payload, so a matching response
-after an unknown message still requires a dictionary-driven dispatcher.
+The MCU response boundary differs from the host command boundary. The pinned
+firmware's [`command_encode_and_frame`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/command.c#L215)
+frames one response, and the host's
+[`MessageParser.parse`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/msgproto.py#L285)
+rejects trailing data after that response. Several response frames may arrive
+in one transport read; this does not put several responses in one frame.
+The UART owner interprets only its tag and bus, rejects trailing bytes on a
+matching response, and returns all connection notices to its caller. The
+existing stream decoder already handles unrelated frames and fragmented reads.
+Object numbers are checked before narrowing to a byte. The earlier synthetic
+same-payload batching example was not evidence of firmware behavior; its
+recursive scanner and extra envelope API have been removed. A generic schema
+decoder is not a prerequisite for this exchange.
+
+Identification and configuration status handling enforce the same frame
+boundary before updating their semantic state. In particular, an otherwise
+complete final identify reply with trailing bytes cannot publish a dictionary,
+and a status reply with trailing bytes cannot advance inspection or establish
+configuration. A separate response frame after dictionary completion remains
+available as an uninterpreted notice. Low-level codecs still return a suffix;
+the frame-owning caller is responsible for requiring it to be empty.
 
 Link replay resends the original command under the original sequence. This
 candidate does not issue fresh UART requests after an acknowledged command.
@@ -3364,7 +3378,7 @@ successive exchanges on that same connection. An independent bit-list peer
 interprets each emitted request; starting with CHOPCONF `0x10000053` and IFCNT
 255, it observes the write to `0x30000053`, counter rollover to zero, and the
 final readback. Other cases cover reply-before-write-callback, old-frontier
-responses, another bus's response in the same payload, link replay, an ACK
+responses, interleaved response frames at every transport-read split, link replay, an ACK
 without UART completion, malformed data, write failure and late completion
 after expiry. These are protocol execution witnesses with a synthetic peer,
 not hardware timing measurements. The owner and its contracts remain

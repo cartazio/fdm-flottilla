@@ -25,7 +25,7 @@ import Fleetholm.Runtime.Transmission qualified as X
 
 data Traffic a = Bootstrap !E.Attempt | Application a deriving (Eq, Show)
 data Failure = Exchange !E.Problem | Malformed !Codec.Problem | BootstrapPayload !W.FrameProblem
-    | StartupExpired !(C.Instant C.Host)
+    | TrailingResponse !ByteString | StartupExpired !(C.Instant C.Host)
     deriving (Eq, Show)
 data StartProblem = DeadlineNotAfterStart !(C.Instant C.Host) !(C.Instant C.Host) deriving (Eq, Show)
 data Problem link = Transport !(L.Problem link) | Identification !Failure | NotIdentified
@@ -214,12 +214,13 @@ receive now bytes = do
                 case Codec.decodeResponse bytes' of
                     Left (Codec.UnexpectedTag _) -> pure [Unparsed bytes']
                     Left problem -> reject (Malformed problem)
-                    Right (response,rest) -> case E.receive response (exchange state) of
-                        Left problem -> reject (Exchange problem)
-                        Right next -> do
-                            Control (State.modify' (\s -> s {exchange=next}))
-                            remaining <- consume rest
-                            pure (maybe [] (pure . Identified) (E.result next) ++ remaining)
+                    Right (response,rest)
+                        | not (B.null rest) -> reject (TrailingResponse rest)
+                        | otherwise -> case E.receive response (exchange state) of
+                            Left problem -> reject (Exchange problem)
+                            Right next -> do
+                                Control (State.modify' (\s -> s {exchange=next}))
+                                pure (maybe [] (pure . Identified) (E.result next))
     reject problem = do
         stop problem
         pure [IdentificationFailed problem]
