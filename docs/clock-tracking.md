@@ -112,6 +112,35 @@ more uncertainty. Arithmetic exactness cannot remove either uncertainty. Whether
 those bounds are useful for a machine's motion requirements is an engineering
 question about its oscillator, transport observations and scheduling policy.
 
+## Placing a future start
+
+Choose a host deadline `d` after the tracker's anchor and predict `[L(d),U(d)]`.
+The smallest integer tick strictly beyond every admitted coordinate at `d` is
+
+```
+k = floor(U(d)) + 1.
+```
+
+For every admitted clock, `c(d) ≤ U(d) < k`. Strict increase therefore puts its
+crossing of `k` after `d`. A plain ceiling would lose strictness when `U(d)` is
+integral. The extra tick expresses this ordering; it does not improve knowledge
+of the physical clock. The uncertainty in the sample brackets and rate band
+remains in `U(d)`.
+
+The [connected publication test](../test/integration/BufferedMotion.hs) uses
+this rule and requires command acceptance before the same host deadline. The
+peer's timer is used only for independent assertions, including checking that
+the entire preload arrived before its start. Completion of a buffered OS write
+alone would not establish arrival. A missed deadline also does not undo commands
+already accepted; this finite fixture's failure behavior is not a live machine's
+recovery policy.
+
+Start placement and duration calibration remain separate. The current test uses
+the dictionary's nominal rate to lower print-time differences to tick differences.
+Its peer runs 25 ppm faster, so those nominal durations are correspondingly short
+in host time. Correct placement of the start does not correct that scale error
+or synchronize multiple devices. No production rate estimator is selected here.
+
 ## Executable comparison
 
 [The law tests](../test/unit/ClockTrackingLaws.hs) compare 972 normalized cases

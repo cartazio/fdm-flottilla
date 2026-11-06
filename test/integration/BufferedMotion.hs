@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, publish, Peer, initial, accept, verify, timer) where
+module BufferedMotion (Motor, publish, Peer, initial, accept, verify) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -20,6 +20,8 @@ import Fleetholm.Motion.Compression qualified as Compression
 import Fleetholm.Motion.Path qualified as Path
 import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.ClockObservation qualified as Observation
+import Fleetholm.Runtime.ClockTracking qualified as Tracking
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Klipper.Publish qualified as Publish
 import Fleetholm.Runtime.Klipper.Run qualified as Run
@@ -28,7 +30,7 @@ import Fleetholm.Runtime.Outbox qualified as Outbox
 import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Runtime.Transport.Handle qualified as Port
 import Firmware qualified
-import GHC.Clock (getMonotonicTimeNSec)
+import FixtureClock qualified
 
 data Motor
 check :: String -> Bool -> IO ()
@@ -36,22 +38,24 @@ check label ok = unless ok (fail label)
 right :: Show e => Either e a -> IO a
 right = either (fail . show) pure
 
--- Explicit synthetic device timer, shared only by the test's independent sides.
-timer :: IO Integer
-timer = (\ns -> 4294967296 + (toInteger ns * 12000000) `div` 1000000000) <$> getMonotonicTimeNSec
-
-publish :: Image.Binding Motor device -> Connection.Session link device (Either Configure.Attempt ())
-    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()))
-publish binding connection = do
+publish :: Image.Binding Motor device -> Tracking.Tracker device
+    -> Connection.Session link device (Either Configure.Attempt ())
+    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),C.Instant C.Host,C.Tick device)
+publish binding tracked connection = do
     profile <- liftIO (right Sim.cartesian)
     let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
             (Text.concat (replicate 4 "G1 X0.2 F60\nG1 X0\n"))
     (plan,_) <- liftIO (right compiled)
     dictionary <- liftIO (maybe (fail "motion needs the acquired dictionary") pure (Connection.dictionary connection))
     rate <- liftIO (right (Dictionary.clockRate dictionary))
-    current <- liftIO timer
+    plannedAt <- Port.now
+    let deadline = C.after (seconds 5) plannedAt
+    reachable <- liftIO (right (Tracking.predict tracked deadline))
     tolerance <- liftIO (right (Compression.maxEarlyTicks 0))
-    let firstTick = C.tick (current + 60000000) -- Five-second fixture lead, not an OS latency bound.
+    -- Every admitted clock is still below this integer tick at the deadline.
+    -- Strictness matters when the upper bound itself is integral: ceiling alone
+    -- would permit the start at the deadline. No sample midpoint is selected.
+    let firstTick = C.tick (C.tickCount (C.floorTick (Observation.upper reachable)) + 1)
         prototype = Sim.lowering profile
         lowering = Host.Lowering (C.printTime (seconds 0))
             (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
@@ -68,13 +72,14 @@ publish binding connection = do
         observe _ = pure ()
     now <- Port.now
     owner <- liftIO (right (Publish.begin now outbox connection))
-    outcome <- Run.publish (Run.Options (C.after (seconds 5) now) Replay.Contiguous) observe owner
+    outcome <- Run.publish (Run.Options deadline Replay.Contiguous) observe owner
     case outcome of
         Run.Stopped problem _ -> liftIO (fail (show problem))
         Run.Completed () finished -> do
             accepted <- liftIO (readIORef count)
             liftIO (check "each compiled frame is acknowledged once despite lost ACK" (accepted == length commands))
-            liftIO (maybe (fail "accepted batch did not release") pure (Publish.release finished))
+            released <- liftIO (maybe (fail "accepted batch did not release") pure (Publish.release finished))
+            pure (released,deadline,firstTick)
 
 data Peer device = Peer !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
 initial :: Peer device
@@ -90,7 +95,7 @@ accept body (Peer epoch commands lost) = do
     anchor <- case command of
         Command.ResetClock low -> do
             check "preload resets the initially idle stepper exactly once" (case epoch of Nothing -> True; _ -> False)
-            now <- C.tick <$> timer
+            now <- FixtureClock.sample
             let lifted = C.nearestRepresentative now low
             check "fixture receives its initialization before the declared start" (lifted > now)
             pure (Just lifted)
@@ -103,6 +108,8 @@ accept body (Peer epoch commands lost) = do
 verify :: Peer device -> IO ()
 verify (Peer Nothing _ _) = pure ()
 verify (Peer (Just epoch) reversed lost) = do
+    receivedAt <- FixtureClock.sample
+    check "peer received the complete preload before its sample-derived start" (receivedAt < epoch)
     pulses <- Firmware.executeFrom epoch (reverse reversed)
     let positions = scanl (\p (direction,_) -> p + case direction of Steps.Forward -> 1; Steps.Backward -> -1) (0 :: Int) pulses
         ticks = map snd pulses

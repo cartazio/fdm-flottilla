@@ -3518,10 +3518,11 @@ outstanding query of the same response kind and continuity of the MCU epoch
 are explicit caller obligations, not properties inferred from an ACK alone.
 
 The subprocess witness samples a synthetic timer at request execution:
-`ticks(ns) = 2^32 + floor(12,000,000 * ns / 10^9)`, using the same machine's
+`ticks(ns) = 2^32 + floor(12,000,300 * ns / 10^9)`, using the same machine's
 monotonic clock source as the host runner. It verifies that full uptime lies
 between the bracket's endpoint readings and that the subsequent wrapped word
-has one representative in its bracket. This checks the acquisition path with
+has one representative in its bracket. The fixture runs 25 ppm above its
+advertised nominal frequency. This checks the acquisition path with
 a coherent timer model; it does not measure a physical MCU oscillator.
 Pure tests separately exercise reply-before-callback ordering, a pre-ACK reply,
 replay framing and timestamp retention, malformed responses, deadline equality,
@@ -3576,9 +3577,16 @@ reconstructs 128 pulses from received bytes. It checks increasing ticks, positio
 range 0 through 16 and return to zero; it does not receive compiler chunks or
 expected step times.
 
-The fixture's known synthetic 12 MHz timer supplies a start five seconds in the
-future. This is an explicit test origin, not an estimate derived from the clock
-queries or a bound on OS latency. The publisher assumes the caller has admitted
+The host projects the acquired tracker to a publication deadline five seconds
+ahead. If `U` is the upper reachable tick coordinate there, it chooses the start
+`floor(U)+1`. Every admitted clock remains below that tick at the deadline;
+the runner must finish publication before the same deadline. The host placement
+does not read the peer's timer. Independent assertions use the known +25 ppm
+fixture clock to check the start bound and that the whole preload arrived
+before its epoch. The [clock note](clock-tracking.md#placing-a-future-start)
+derives this choice and distinguishes it from duration calibration.
+This is conditional on the supplied rate band and causal sample brackets,
+not a bound on OS latency. The publisher assumes the caller has admitted
 device resources and chosen command order and timing requirements. Continuous
 queue refill, source barriers, homing/enable permission, execution completion
 and a physical serial backend remain separate work. This witness establishes

@@ -14,6 +14,7 @@ import ConfigurationStartup qualified as ConfigurationPeer
 import ClockQuery qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
+import FixtureClock qualified
 import UARTExchange qualified as UARTPeer
 import Data.ByteString qualified as B
 import Data.ByteString.Lazy qualified as BL
@@ -85,8 +86,10 @@ run = do
                         liftIO (ClockQuery.run dictionary (C.after (seconds 1) at) settled (Right ()))
                         liftIO (PublicationOwner.run (C.after (seconds 1) at) settled (Right ()))
                         (configured,binding) <- configureDriver dictionary settled
-                        sampled <- queryClock configured
-                        published <- BufferedMotion.publish binding sampled
+                        (sampled,tracked) <- queryClock configured
+                        (published,horizon,firstTick) <- BufferedMotion.publish binding tracked sampled
+                        liftIO (check "sample-derived start is after the deadline on the nonnominal peer clock"
+                            (FixtureClock.coordinate horizon < C.tickPosition (fromInteger (C.tickCount firstTick))))
                         _ <- queryClock published
                         pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
@@ -231,7 +234,7 @@ configureDriver dictionary connection = do
     pure (settled,binding)
 
 queryClock :: forall link device. Connection.Session link device (Either Configure.Attempt ())
-    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()))
+    -> Port.Transport link (Connection.Session link device (Either Configure.Attempt ()),Tracking.Tracker device)
 queryClock connection = do
     let sample :: ClockCodec.Query device value -> Connection.Session link device (Either Configure.Attempt ())
             -> Port.Transport link (ClockQueryOwner.Sample value,Connection.Session link device (Either Configure.Attempt ()))
@@ -247,7 +250,7 @@ queryClock connection = do
                     pure (observed,next)
     (uptime,next) <- sample ClockCodec.Uptime connection
     (counter,settled) <- sample ClockCodec.Counter next
-    let fixtureTick at = C.tick (4294967296 + floor (12000000 * inSeconds (C.timeCoordinate at)))
+    let fixtureTick = C.floorTick . FixtureClock.coordinate
         lower observed = fixtureTick (ClockQueryOwner.issuedAt observed)
         upper observed = fixtureTick (ClockQueryOwner.receivedAt observed)
     range <- liftIO (right (C.tickRange (lower counter) (upper counter)))
@@ -260,17 +263,17 @@ queryClock connection = do
     tracked <- liftIO (right (Tracking.counter (ClockQueryOwner.issuedAt counter) (ClockQueryOwner.receivedAt counter)
         (ClockQueryOwner.reading counter) (Tracking.begin band first)))
     atReceipt <- liftIO (right (Tracking.predict tracked (ClockQueryOwner.receivedAt counter)))
-    let trueCoordinate = C.tickPosition (4294967296 + 12000000 * inSeconds (C.timeCoordinate (ClockQueryOwner.receivedAt counter)))
+    let trueCoordinate = FixtureClock.coordinate (ClockQueryOwner.receivedAt counter)
     liftIO (check "actual I/O samples feed the varying-rate tracker without losing the synthetic clock"
         (Observation.lower atReceipt <= trueCoordinate && trueCoordinate <= Observation.upper atReceipt))
-    liftIO (check "pipe clock observations enclose the peer's synthetic 12 MHz timer sampling"
+    liftIO (check "pipe clock observations enclose the peer's synthetic 12 MHz +25 ppm timer sampling"
         (lower uptime <= ClockQueryOwner.reading uptime && ClockQueryOwner.reading uptime <= upper uptime
             && (case C.resolve range (ClockQueryOwner.reading counter) of C.Unique _ -> True; _ -> False)
             && ClockQueryOwner.issuedAt uptime <= ClockQueryOwner.receivedAt uptime
             && ClockQueryOwner.receivedAt uptime <= ClockQueryOwner.issuedAt counter
             && ClockQueryOwner.issuedAt counter <= ClockQueryOwner.receivedAt counter
             && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
-    pure settled
+    pure (settled,tracked)
 
 data Device
 pendingIdentification :: Port.Transport link (Connection.Session link Device ())
@@ -378,9 +381,8 @@ peer compressed input output = do
     clockReply full state body = do
         (_,rest) <- right (W.decodeWord32 body)
         check "clock query contains no trailing arguments" (B.null rest)
-        -- Explicit synthetic timer: same machine monotonic source, 12 MHz,
-        -- with a one-period epoch offset. Sample while executing the request.
-        ticks <- BufferedMotion.timer
+        -- Sample the explicitly nonnominal fixture clock during request execution.
+        ticks <- C.tickCount <$> FixtureClock.sample
         let fields = if full then [13,fromInteger (ticks `div` 4294967296),fromInteger ticks]
                 else [15,fromInteger ticks]
         payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits) fields)))

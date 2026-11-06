@@ -153,8 +153,9 @@ handler. This exercises actual OS I/O, not device electronics or mechanics.
 ledger, waits for credit, and retains the unissued suffix on failure. Completion
 means command acceptance and settled write callbacks, not device execution.
 The pipe peer reconstructs 128 steps from four 0.2 mm out-and-back moves,
-including a lost acknowledgement and frame-sequence wrap. Its synthetic timer
-provides an explicit future origin; live motion scheduling remains work.
+including a lost acknowledgement and frame-sequence wrap. The host selects a
+future origin from acquired clock bounds; the peer's independently known timer
+checks that the batch arrives before it. Live motion scheduling remains work.
 The buffered link variant reports submission
 separately from timed transmission and rejects delivery-window guarantees.
 Scope shutdown requires a backend operation that unblocks pending I/O; generic
@@ -170,7 +171,8 @@ queries in their result types. `Runtime.Klipper.Clock` owns one such exchange;
 before the first submission and the time the response was delivered. Link replay
 does not move that lower bound forward. Their interpretation requires a fresh,
 exclusively owned query on an ordered connection within one MCU epoch. The pipe
-test checks these brackets against its explicitly synthetic 12 MHz timer.
+test checks these brackets against its synthetic timer running 25 ppm above
+the advertised 12 MHz nominal frequency.
 This is sample acquisition, not a selected clock estimator: regression, drift
 policy, periodic querying and multi-MCU synchronization remain unfinished.
 

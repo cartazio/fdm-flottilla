@@ -194,7 +194,7 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary Head Firmware Publication PublicationOwner BufferedMotion Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery
+    other-modules: Schedule Rotary Head Firmware FixtureClock Publication PublicationOwner BufferedMotion Configuration ConfigurationCLI ShaperConfiguration Dictionary Identify IdentifyExchange Connection FirmwareConfiguration StepperConfiguration StepperSignal TMC2209 UARTExchange ConfigurationStartup ConfigureChecks ConfigurationImage HandleTransport ClockQuery
     ghc-options: -threaded -rtsopts
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
