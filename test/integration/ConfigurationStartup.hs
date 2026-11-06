@@ -2,12 +2,13 @@
 -- Connected configuration witness; the peer implements only the fixture's
 -- control commands. It is not a physical device model or a host startup API.
 -- Author: Carter Schonwald
-module ConfigurationStartup (run, Peer, receive, stepClock) where
+module ConfigurationStartup (run, Peer, receive, stepClock, expectedSequence) where
 
 import Control.Monad (unless)
 import Data.Bifunctor (first)
 import Data.ByteString qualified as B
 import Data.Map.Strict qualified as Map
+import Data.Either (isLeft)
 import Data.Word (Word32)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
@@ -17,9 +18,11 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Replay qualified as Replay
 import Fleetholm.Runtime.Stream qualified as Stream
+import ConfigureChecks qualified
 
 -- Object allocation/finalization rules come from src/basecmd.c; stepper
 -- fields and clock initialization come from src/stepper.c at the pinned revision.
@@ -28,6 +31,9 @@ data Peer = Peer
     { expected :: W.Sequence, capacity :: Maybe Word32
     , motors :: Map.Map Word32 Motor, identity :: Maybe Word32, executions :: Int
     } deriving (Eq,Show)
+
+expectedSequence :: Peer -> W.Sequence
+expectedSequence = expected
 
 stepClock :: Word32 -> Peer -> Maybe Word32
 stepClock oid peer = case Map.lookup oid (motors peer) of
@@ -76,11 +82,12 @@ check label condition = unless condition (fail label)
 right :: Show e => Either e a -> IO a
 right = either (fail . show) pure
 
-type State connection device = (Connection.Session connection device String,Peer,Clock.Instant Clock.Host)
+type State connection device = (Connection.Session connection device (Either Configure.Attempt String),Peer,Clock.Instant Clock.Host)
 
 run :: Dictionary.Dictionary -> W.Sequence -> Clock.Instant Clock.Host
-    -> Connection.Session connection device String -> IO (State connection device)
+    -> Connection.Session connection device (Either Configure.Attempt String) -> IO (State connection device)
 run dictionary sequence' now session = do
+    ConfigureChecks.run dictionary now session
     tags <- right (Config.resolve dictionary)
     stepperTag <- right (Stepper.resolve dictionary)
     rate <- right (Dictionary.clockRate dictionary)
@@ -90,64 +97,83 @@ run dictionary sequence' now session = do
     let setup = Stepper.Setup (Command.objectId 3) step direction Stepper.Rising width
         control = Config.encodeCommand tags
         token = Config.identity 0x12345678 -- Fixture token; no identity policy selected.
-        initial = (session,Peer sequence' Nothing Map.empty Nothing 0,now)
-    (queried,before) <- transact False "initial-config-query" (control Config.GetConfig) initial
-    status tags before (Config.Status False (Config.identity 0) False 0)
-    (allocated,_) <- transact False "allocate-objects" (control (Config.AllocateOids 4)) queried
-    (configured,_) <- transact True "configure-stepper" (Stepper.encode stepperTag setup) allocated
-    (finalized,_) <- transact False "finalize-configuration" (control (Config.FinalizeConfig token)) configured
-    (result@(_,peer,_),after) <- transact False "verify-configuration" (control Config.GetConfig) finalized
-    status tags after (Config.Status True token False 64)
+        peer0 = Peer sequence' Nothing Map.empty Nothing 0
+    commands <- traverse (right . W.payload)
+        [control (Config.AllocateOids 4),Stepper.encode stepperTag setup,control (Config.FinalizeConfig token)]
+    commandTags <- right (Dictionary.stepperTags dictionary)
+    reset <- right (W.payload (Command.encode W.NativeBits commandTags (Command.objectId 3)
+        (Command.ResetClock (Clock.wireTick 0))))
+    let plan = Configure.Plan token commands [reset] [reset] 4
+        deadline = Clock.after (seconds 5) now
+    check "configuration deadline must follow start"
+        (isLeft (Configure.begin plan Configure.RequireUnconfigured now now session))
+    owner <- right (Configure.begin plan Configure.RequireUnconfigured now deadline session)
+    check "configuration does not expose a connection before establishment" (case Configure.release owner of Nothing -> True; _ -> False)
+    earlyStatus tags now owner
+    (finished,peer,at) <- drive True now owner peer0 0 False
+    result <- maybe (fail "configuration owner completed without a result") pure (Configure.result finished)
+    check "runtime owner verifies identity and reserves move capacity"
+        (result == Configure.Established Configure.Created (Config.Status True token False 64) 60)
     check "configuration establishes exactly the requested object image"
-        (capacity peer == Just 4 && motors peer == Map.singleton 3 (Motor 3 7 0 24 Nothing)
-            && executions peer == 5)
-    pure result
-  where
-    status tags responses wanted = case responses of
-        [bytes] -> do
-            (actual,suffix) <- right (Config.decodeStatus tags bytes)
-            check "configuration status reflects executed setup" (actual == wanted && B.null suffix)
-        _ -> fail "expected one configuration status response"
+        (capacity peer == Just 4 && motors peer == Map.singleton 3 (Motor 3 7 0 24 (Just 0))
+            && executions peer == 8)
+    released <- maybe (fail "successful owner retains connection") pure (Configure.release finished)
+    -- A separate immutable branch exercises attachment without reallocation.
+    attaching <- right (Configure.begin plan Configure.AttachMatching at (Clock.after (seconds 5) at) released)
+    (attached,existing,_) <- drive False at attaching peer 0 False
+    check "matching attachment executes restart and common initialization, not object creation"
+        (Configure.result attached == Just (Configure.Established Configure.Attached (Config.Status True token False 64) 60)
+            && executions existing == executions peer+4 && motors existing == motors peer)
+    pure (released,peer,at)
 
-transact :: Bool -> String -> B.ByteString -> State connection device
-    -> IO (State connection device,[B.ByteString])
-transact loseAck label bytes (session,peer,now) = do
-    body <- right (W.payload bytes)
-    let (sent,writing) = Connection.run session (Connection.send now body [] label)
-    output <- emitted sent
-    (frame,suffix) <- right (W.decodeFrame (Link.bytes output))
-    check "configuration occupies one frame on the existing sequence"
-        (B.null suffix && W.frameSequence frame == expected peer)
-    completed <- complete writing output
-    (response,applied) <- right (receive frame peer)
-    (ready,reply,settled,at) <- if not loseAck
-        then pure (completed,response,applied,Link.finishes output)
-        else do
-            wake <- maybe (fail "lost configuration ACK has no retry wake") pure (Connection.nextWake completed)
-            let (retried,replaying) = Connection.run completed (Connection.service wake Replay.Contiguous)
-            replayed <- emitted retried
-            let (events,_) = Stream.feed (Link.bytes replayed) Stream.empty
-            duplicate <- case [value | Stream.Received _ value <- events] of
-                [value] -> pure value
-                _ -> fail "expected one replayed configuration frame"
-            check "configuration replay retains the original frame" (duplicate == frame)
-            (ack,unchanged) <- right (receive duplicate applied)
-            check "lost ACK does not execute object allocation twice" (unchanged == applied)
-            finished <- complete replaying replayed
-            pure (finished,ack,unchanged,Link.finishes replayed)
-    let receivedAt = Clock.after (seconds (1/1000)) at
-        (received,acknowledged) = Connection.run ready (Connection.receive receivedAt (W.encodeFrame reply))
-    notices <- right received
-    check "configuration acknowledgement preserves command identity and releases credit"
-        ([value | Connection.LinkNotice (Link.Accepted _ value) <- notices] == [label]
-            && Connection.inFlight acknowledged == 0)
-    pure ((acknowledged,settled,receivedAt),[value | Connection.Unparsed value <- notices])
-  where
-    emitted result = right result >>= \case
-        Link.Emit output -> pure output
-        other -> fail ("expected configuration output: " ++ show other)
-    complete active output = do
-        let (result,next) = Connection.run active
-                (Connection.complete (Link.finishes output) (Link.identifier output) Link.Written)
-        _ <- right result
-        pure next
+-- A previously queued status can carry the current frontier without accepting
+-- the new query. Sending a query alone does not make that status its response.
+earlyStatus :: Config.Tags device -> Clock.Instant Clock.Host -> Configure.Session connection device String -> IO ()
+earlyStatus tags now owner = do
+    let (sent,writing) = Configure.run owner (Configure.service now Replay.Contiguous)
+    output <- right sent >>= \case
+        Link.Emit value -> pure value
+        other -> fail ("expected initial query: " ++ show other)
+    (frame,_) <- right (W.decodeFrame (Link.bytes output))
+    body <- right (W.payload (Config.encodeStatus tags (Config.Status True (Config.identity 0x12345678) False 64)))
+    let old = W.encodeFrame (W.frame (W.frameSequence frame) body)
+        (received,observed) = Configure.run writing (Configure.receive (Link.finishes output) old)
+    _ <- right received
+    check "a status that does not acknowledge this phase's query cannot select its branch"
+        (Configure.failure observed == Nothing && Configure.result observed == Nothing)
+
+-- This driver knows only framing and fault injection. The library owner chooses
+-- commands, phases and retry deadlines; responses follow the peer's actual state.
+drive :: Bool -> Clock.Instant Clock.Host -> Configure.Session connection device String -> Peer -> Int -> Bool
+    -> IO (Configure.Session connection device String,Peer,Clock.Instant Clock.Host)
+drive faults now owner peer queries lostSetup
+    | Just _ <- Configure.result owner = pure (owner,peer,now)
+    | otherwise = do
+        let (serviced,next) = Configure.run owner (Configure.service now Replay.Contiguous)
+        decision <- right serviced
+        case decision of
+            Link.Emit output -> do
+                let (events,_) = Stream.feed (Link.bytes output) Stream.empty
+                frame <- case [value | Stream.Received _ value <- events] of
+                    [value] -> pure value
+                    _ -> fail "expected exactly one configuration frame"
+                (reply,applied) <- right (receive frame peer)
+                let bytes = W.payloadBytes (W.framePayload frame)
+                    query = bytes == B.singleton 2
+                    queryCount = queries + if query then 1 else 0
+                    dropStatus = faults && query && queryCount `elem` [1,3]
+                    dropAck = faults && B.take 1 bytes == B.singleton 6 && not lostSetup
+                    delivered = if dropStatus then W.frame (expected applied) W.emptyPayload else reply
+                    at = Clock.after (seconds (1/1000)) (Link.finishes output)
+                    (completion,completed) = Configure.run next
+                        (Configure.complete (Link.finishes output) (Link.identifier output) Link.Written)
+                _ <- right completion
+                if dropAck then drive faults at completed applied queryCount True else do
+                    let (received,acknowledged) = Configure.run completed (Configure.receive at (W.encodeFrame delivered))
+                    _ <- right received
+                    drive faults at acknowledged applied queryCount lostSetup
+            Link.NoOutput -> do
+                wake <- maybe (fail "configuration stalled without a wake or result") pure (Configure.nextWake next)
+                check "configuration wake advances time" (wake > now)
+                drive faults wake next peer queries lostSetup
+            other -> fail ("unexpected configuration driver decision: " ++ show other)

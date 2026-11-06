@@ -102,9 +102,15 @@ resolves firmware pin enumerations and encodes stepper setup with explicit
 nominal pulse rounding. Pin identities retain 32 bits, including Linux GPIO
 numbers above 255. The connected test establishes a stepper object on an initially
 unconfigured peer and verifies its status before addressing that object.
-Configuration orchestration currently lives in that test driver; a runtime
-configuration owner, board capability selection, pin ownership, identity
-construction and attachment policy are still unfinished.
+`Runtime.Klipper.Configure` executes supplied creation, restart and initialization
+command lists on that same connection. It owns status-query retries, serialized
+mutations, identity/capacity verification and an overall deadline. Tests lose
+both inspection and verification responses as well as the setup acknowledgement;
+matching attachment exercises restart and common initialization without creating
+objects again. Requiring an unconfigured device and attaching on matching identity
+remain explicit alternatives. Compilation of the complete configuration image,
+board capability selection, pin ownership, identity construction and physical
+reset/recovery policy are still unfinished.
 Physical opening and device configuration remain unfinished; the CLI still uses its
 synthetic device. These APIs remain provisional.
 

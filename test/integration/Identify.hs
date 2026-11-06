@@ -15,6 +15,7 @@ import Fleetholm.Clock qualified as Clock
 import Fleetholm.Mechanics
 import Fleetholm.Runtime.Identify qualified as Identify
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
+import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
 import Fleetholm.Runtime.Replay qualified as Replay
@@ -27,7 +28,7 @@ import ConfigurationStartup qualified
 data Connection
 data Device
 data Motor
-type Session = Connection.Session Connection Device String
+type Session = Connection.Session Connection Device (Either Configure.Attempt String)
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -199,12 +200,12 @@ application dictionary initialSequence requests session = do
     let command = Command.ResetClock (Clock.wireTick 12000000) :: Command.Command Motor Device
         oid = Command.objectId 3
     body <- right (Wire.payload (Command.encode Wire.NativeBits tags oid command))
-    let (sent,writing) = Connection.run inspected (Connection.send now body [] "configured-command")
+    let (sent,writing) = Connection.run inspected (Connection.send now body [] (Right "configured-command"))
     output <- emitted sent
     (frame,suffix) <- right (Wire.decodeFrame (Link.bytes output))
     check "one application frame in the driver write" (B.null suffix)
     check "application traffic continues the identification sequence"
-        (fromIntegral (Wire.sequenceValue (Wire.frameSequence frame)) == (initialSequence+requests+5) `mod` 16)
+        (Wire.frameSequence frame == ConfigurationStartup.expectedSequence peer)
     (decoded,rest) <- right (Command.decode tags oid (Wire.payloadBytes (Wire.framePayload frame)))
     check "discovered command schema reaches the same connection" (decoded == command && B.null rest)
     completed <- complete writing output
@@ -222,7 +223,7 @@ application dictionary initialSequence requests session = do
         (accepted,settled) = Connection.run ready (Connection.receive (Link.finishes replayed) ack)
     notices <- right accepted
     check "application metadata survives replay and acknowledgement"
-        ([value | Connection.LinkNotice (Link.Accepted _ value) <- notices] == ["configured-command"]
+        ([value | Connection.LinkNotice (Link.Accepted _ value) <- notices] == [Right "configured-command"]
             && Connection.inFlight settled == 0 && Connection.dictionary settled == Just dictionary)
 
 data ProbeLoss = NoLoss | LoseProbe | LoseReply deriving (Eq,Show)

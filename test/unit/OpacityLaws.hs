@@ -2,7 +2,7 @@
 module OpacityLaws (run) where
 
 import Control.Monad (forM_, unless)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
 
@@ -17,9 +17,13 @@ run = do
     putStrLn ("opacity: GHC rejects record updates through all " ++ show (sum (length . snd <$> protected))
         ++ " audited candidate accessors; public record positive control compiles")
   where
-    probe name field = readProcessWithExitCode "ghc"
+    probe name field = readProcessWithExitCode executable (prefix ++
         ["-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-ireference",
-         "-DPROBE_MODULE=" ++ name,"-DPROBE_FIELD=" ++ field,"test/compile-fail/RecordUpdateProbe.hs"] ""
+         "-DPROBE_MODULE=" ++ name,"-DPROBE_FIELD=" ++ field,"test/compile-fail/RecordUpdateProbe.hs"]) ""
+      where
+        -- The connection modules also need the Cabal store's aeson/zlib packages.
+        (executable,prefix) | "Fleetholm.Runtime.Klipper." `isPrefixOf` name = ("cabal",["exec","--offline","--","ghc"])
+                            | otherwise = ("ghc",[])
     protected =
         [ ("Fleetholm.Motion.Pressure.Advance",["halfWidth"])
         , ("Fleetholm.Motion.Junction",["segmentLength","unitDirection","cruiseAcceleration","segmentOf","constraintsOf"])
@@ -28,4 +32,6 @@ run = do
         , ("Fleetholm.Motion.Trajectory",["phaseDurations","phaseStartTime","phaseDuration","phaseStartDistance","phaseStartSpeed","phaseAcceleration"])
         , ("Fleetholm.Motion.Envelope",["entrySquared","exitSquared","trajectory","reductions","resolved"])
         , ("Fleetholm.Motion.Compile",["offsetTime","startsAt","endsAt","startsFrom","endsAtPosition","profile","events","finalPosition","duration"])
+        , ("Fleetholm.Runtime.Klipper.Connection",["failure"])
+        , ("Fleetholm.Runtime.Klipper.Configure",["failure"])
         ]

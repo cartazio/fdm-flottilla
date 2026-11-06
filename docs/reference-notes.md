@@ -2959,9 +2959,9 @@ allocation of the same object would fail. The test checks the exact object
 image, execution count, command metadata and released credit. Its peer is an
 independent model of this small control-language subset, using fixed fixture
 tags rather than the host setup decoder. It does not model GPIO timing, heap
-capacity or firmware execution generally. Configuration orchestration remains
-in the test driver; the runtime configuration owner, identity construction,
-restart handling and capacity admission are unfinished.
+capacity or firmware execution generally. Configuration orchestration now lives
+in the runtime owner described below. Complete image compilation, identity
+construction and physical restart/recovery policy remain unfinished.
 
 ### Stepper setup: names, wire values and nominal pulse timing
 
@@ -2998,6 +2998,81 @@ establishes a physical minimum without frequency bounds and GPIO timing
 semantics. Both-edge eligibility and older firmware's zero-width conventions
 remain capability-selection work. The wire AST and both quantizers remain
 provisional candidates for Carter's approval.
+
+### Configuration execution ownership
+
+`Runtime.Klipper.Configure` executes an already compiled `Plan`. Its three
+command lists have different meanings: creation establishes the object image
+(including allocation and finalization); restart reinitializes an existing
+image; common initialization follows either path. The lists contain firmware
+command payloads. They are not a language of Haskell runtime effects. The
+producer remains responsible for their schemas, object identities, pin ownership,
+hardware capabilities and configuration identity. The executor checks protocol
+progress and reported status; it cannot recover those compilation obligations
+from opaque bytes.
+
+The phase structure follows the pinned host's
+[configuration connection procedure](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/mcu.py#L1042):
+
+| Phase | Observation or work | Successor |
+|---|---|---|
+| Inspect | Query configured/shutdown state and identity | Select creation or matching attachment |
+| Mutate | Deliver creation + initialization, or restart + initialization | Verify after the last acknowledgement |
+| Verify | Query configuration again; check identity and reserved move capacity | Return established status and available slots |
+
+`RequireUnconfigured` rejects an already configured device. `AttachMatching`
+permits attachment only when the reported identity matches the plan. Either
+policy creates an image when the reported state is unconfigured. These are
+executable alternatives, not approval of an identity algorithm or a claim that
+an unconfigured flag proves a pristine allocator. An interrupted earlier setup
+may have allocated objects without finalizing; recovery from that condition
+requires an explicit device-reset policy.
+
+Two retry mechanisms must remain distinct. A mutation is published once as
+an original frame; its phase advances only on that frame's acceptance. The
+existing link owner retransmits the same sequence and bytes if delivery is
+uncertain. It is never converted into a fresh mutation request. Status queries,
+however, may be accepted without yielding a response. The configuration owner
+then issues a fresh `get_config`, following the pinned synchronous
+[query retry schedule](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/serialhdl.py#L325):
+10, 20, 40, 80 and 160 milliseconds after successive acknowledgements. Exhaustion
+is inspected after the complete receive batch, so a final-attempt response in
+the same batch as its ACK succeeds.
+
+A received status does not carry a request identifier. Sending a query alone
+is therefore insufficient evidence that a queued status answers it. The owner
+requires acceptance of at least one query in the current phase. Connection
+notices report frame acceptance before its response payload. On a fresh ordered
+transport, this rejects a status at the old receive frontier while allowing a
+late response to an earlier retry in the same phase. Such a response cannot
+settle the newer retry's driver callback or link credit. Both remain with the
+connection, and new commands wait for them. This reasoning shares the existing
+ledger's fresh-stream assumption; it does not solve arbitrary stale-frame aliasing
+after reuse of the four sequence bits.
+
+`Control` is a newtype over the execution state. The owner adopts an identified
+connection with no unaccepted frames and returns it after verification and retirement
+of outstanding frames. It preserves decoder state, sequence history and any
+remaining physical-write callback. A caller-supplied deadline bounds the entire
+execution, including a silent peer or missing callback. At the deadline, no
+further commands are emitted and late status cannot establish success. Receive
+and completion still settle transport ownership. This is not rollback: mutations
+already executed on the peer remain executed.
+
+The connected test driver now only supplies peer responses, time and physical
+write completions. Across all 96 startup cases it loses an inspection response,
+a setup ACK and a verification response; checks the exact installed object;
+and separately exercises matching attachment. Focused checks cover shutdown,
+identity mismatch, unconfigured final status, insufficient move capacity,
+response-retry exhaustion, last-attempt success, pre-query queued status, late
+response during a retry, and expiry with an outstanding write. A compiler probe
+also caught an exported record selector that allowed external rewriting of
+failure state. Both connection and configuration owners now expose ordinary
+read-only accessor functions; GHC rejection probes protect that boundary.
+
+All of these APIs remain provisional. The executor is an embeddable protocol
+owner, not yet the complete configuration compiler, machine readiness model or
+physical transport driver.
 
 ## Remaining review and work
 

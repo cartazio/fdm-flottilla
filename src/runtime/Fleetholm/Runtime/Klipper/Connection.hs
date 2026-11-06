@@ -2,7 +2,7 @@
 -- Established-link identification followed by application traffic.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Connection
-    ( Session, Control, run, start, discover, dictionary, failure, inFlight, nextWake
+    ( Session, Control, run, start, discover, dictionary, failure, inFlight, writePending, nextWake, advance
     , StartProblem (..), Failure (..), Problem (..), Notice (..), service, send, receive, complete
     ) where
 
@@ -35,7 +35,7 @@ data Notice link a = LinkNotice !(L.Notice link a) | Unparsed !ByteString
 
 data Session link device a = Session
     { transport :: !(L.Session link device (Traffic a))
-    , exchange :: !E.Exchange, failure :: !(Maybe Failure), startupDeadline :: !(C.Instant C.Host)
+    , exchange :: !E.Exchange, failed :: !(Maybe Failure), startupDeadline :: !(C.Instant C.Host)
     } deriving (Eq, Show)
 
 -- The physical connection and initial peer sequence must already be established.
@@ -65,8 +65,18 @@ run state (Control action) = State.runState action state
 
 dictionary :: Session link device a -> Maybe Dictionary
 dictionary = E.result . exchange
+failure :: Session link device a -> Maybe Failure
+failure = failed
 inFlight :: Session link device a -> Int
 inFlight = length . L.pending . transport
+
+writePending :: Session link device a -> Bool
+writePending = isJust . L.activeOutput . transport
+
+-- Composed protocol owners observe time without publishing transport work.
+-- Link remains the sole monotone clock owner.
+advance :: C.Instant C.Host -> Control link device a (Either (Problem link) ())
+advance now = guarded now (pure (Right ()))
 
 nextWake :: Session link device a -> Maybe (C.Instant C.Host)
 nextWake state
@@ -120,7 +130,7 @@ observeTime now = do
                 else pure (Right Nothing)
 
 stop :: Failure -> Control link device a ()
-stop problem = Control (State.modify' (\state -> state {failure=Just problem}))
+stop problem = Control (State.modify' (\state -> state {failed=Just problem}))
 
 -- Existing transport work has priority. A new chunk waits for outstanding
 -- bootstrap frames to retire; response progress alone is not link credit.
