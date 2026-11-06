@@ -4,7 +4,7 @@
 module Fleetholm.Runtime.Link
     ( Session, start, Control, run, pending, estimate, stopped, nextWake, Wake (..)
     , Output, WriteId, identifier, bytes, begins, finishes, Decision (..), Completion (..)
-    , Problem (..), Notice (..), send, receive, retry, continue, complete
+    , Problem (..), Notice (..), send, receive, retry, continue, service, complete
     ) where
 
 import Fleetholm.Clock qualified as C
@@ -182,6 +182,18 @@ continue now = at now $ \state -> case (halted state,activeWrite state,queued st
         Left conflict -> suspend (Timing conflict) state
         Right ready | ready > now -> (Right (WaitUntil ready),state)
         Right _ -> emit now part state {queued=rest}
+
+-- Service existing obligations before considering new originals. nextWake
+-- already gives queued replay parts priority over the retry alarm and suppresses
+-- both while a driver write is active. Use its effective deadline, including
+-- replay deferral, rather than the raw alarm's earlier deadline.
+-- NoOutput means no existing work is ready now; future nextWake remains live.
+service :: C.Instant C.Host -> P.Mode -> Control link device a (Either (Problem link) (Decision link))
+service now mode = do
+    state <- Control State.get
+    case nextWake state of
+        Just (RetryWake deadline token) | deadline <= now -> retry now token mode
+        _ -> continue now
 
 complete :: C.Instant C.Host -> WriteId link -> Completion -> Control link device a (Either (Problem link) ())
 complete now token outcome = at now $ \state -> case activeWrite state of

@@ -2238,13 +2238,33 @@ outbox therefore establishes neither peer acceptance nor physical execution.
 An empty publication attempt is an inert `NoOutput`, not a service operation for
 outstanding link work.
 
+`Outbox.service` adds an explicit candidate arbitration policy. It first asks
+`Link.service` to service existing obligations. An active driver write retains
+exclusive output ownership; queued replay parts continue their previously chosen
+plan; a due retry is considered before a fresh original. Only when the link has
+no existing work ready now does the outbox attempt its head. A future retry
+deadline does not by itself prevent a new original from using available credit.
+The replay mode argument selects a newly started retry; it does not rewrite an
+already queued replay plan.
+
+The implementation uses the link's effective `nextWake`, including any deferred
+retry start, and retains the existing clock-regression and suspension behavior.
+It remains a computation in `Link.Control`, with no I/O or separate runtime DSL.
+The embedding event loop supplies reads and write-completion callbacks and wakes
+at the earlier of a publication `WaitUntil` and `Link.nextWake`. Credit exhaustion
+may also require an incoming acknowledgement. `NoOutput` means no output now,
+not that all timers or acceptance obligations have disappeared.
+
 The compiled-motion integration witness uses this boundary for all 32 frames.
 Focused laws check FIFO transfer, no consumption while a write is active, frame
 credit remaining occupied after write completion, release by acknowledgement,
 deferred and expired head windows, and retention while partial-write recovery
-owns both active and queued replay parts. The public API remains a candidate;
-the outbox does not select retry priority, bound producer memory, or implement
-online device-buffer refill.
+owns both active and queued replay parts. Arbitration checks give the link spare
+credit and still require a due retry to precede new work; future retries permit
+new publication. Empty outboxes continue servicing issued replay obligations,
+and paced replay retains both its frame plan and the unissued outbox head.
+The public API remains a candidate. Producer memory bounds, online device-buffer
+refill and the actual event-loop I/O adapter remain unfinished.
 
 ## Remaining review and work
 

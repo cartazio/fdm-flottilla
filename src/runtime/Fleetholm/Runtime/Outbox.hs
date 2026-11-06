@@ -1,7 +1,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Ordered transfer from unissued work to the link's replay ledger.
 -- Author: Carter Schonwald
-module Fleetholm.Runtime.Outbox (Outbox, empty, enqueue, pending, publish) where
+module Fleetholm.Runtime.Outbox (Outbox, empty, enqueue, pending, publish, service) where
 
 import Data.Foldable (toList)
 import Data.Sequence qualified as Q
@@ -9,6 +9,7 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Runtime.Dispatch qualified as D
 import Fleetholm.Runtime.Link qualified as L
+import Fleetholm.Runtime.Replay qualified as R
 
 data Item device a = Item !W.Payload ![D.Window device] a deriving (Eq, Show)
 type role Outbox nominal representational
@@ -38,3 +39,15 @@ publish now outbox@(Outbox queue) = case Q.viewl queue of
     Item body windows value Q.:< rest -> do
         result <- L.send now body windows value
         pure (result,case result of Right (L.Emit _) -> Outbox rest; _ -> outbox)
+
+-- Candidate arbitration policy: existing link work has priority when ready.
+-- Only a fresh original publication can remove an outbox item. The caller
+-- services input/completions and wakes at the earlier of a returned WaitUntil
+-- and Link.nextWake; frame credit may also require an incoming acknowledgement.
+service :: C.Instant C.Host -> R.Mode -> Outbox device a
+    -> L.Control link device a (Either (L.Problem link) (L.Decision link),Outbox device a)
+service now mode outbox = do
+    existing <- L.service now mode
+    case existing of
+        Right L.NoOutput -> publish now outbox
+        _ -> pure (existing,outbox)

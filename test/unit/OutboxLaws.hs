@@ -71,6 +71,7 @@ run = do
         (O.pending drained == [] && map snd (Link.pending two) == [2])
     timing session body
     recovery session body queue
+    arbitration body
     putStrLn "outbox: FIFO ownership transfer, write/credit waits, deferred and expired windows, and partial-write recovery retain unsent work"
 
 timing :: Session -> W.Payload -> IO ()
@@ -114,3 +115,50 @@ recovery session _body queue = do
     let ((deferred,stillRetained),_) = Link.run between (O.publish (Link.finishes sync) retained)
     check "queued replay part retains the original outbox head"
         (case deferred of Right (Link.WaitUntil _) -> stillRetained == retained; _ -> False)
+
+arbitration :: W.Payload -> IO ()
+arbitration body = do
+    capacity <- right (Reliable.limits 2 128)
+    sequence0 <- right (W.sequenceNumber 0)
+    baud <- right (Transmission.bitRate 250000)
+    config <- right (RoundTrip.config RoundTrip.MeasuredFirst (seconds (25/1000)) (seconds 5) (seconds (1/1000)))
+    let session = Link.start capacity sequence0 baud config (host 0) :: Session
+        queue = O.enqueue body [] 2 (O.enqueue body [] 1 O.empty)
+        ((first,remaining),writing) = Link.run session (O.service (host 0) Replay.Contiguous queue)
+    output <- emitted first
+    let (completed,ready) = Link.run writing (Link.complete (Link.finishes output) (Link.identifier output) Link.Written)
+    _ <- right completed
+    at <- case Link.nextWake ready of
+        Just (Link.RetryWake time _) -> pure time
+        other -> fail ("missing due retry: " ++ show other)
+    -- Credit is available for item 2: choosing replay here is real arbitration,
+    -- not an accidental consequence of a full ledger.
+    let ((retrying,retained),replaying) = Link.run ready (O.service at Replay.Contiguous remaining)
+    retry <- emitted retrying
+    check "due replay precedes new publication without consuming its head"
+        (retained == remaining && Link.bytes retry == B.singleton 126 <> Link.bytes output
+            && map snd (Link.pending replaying) == [1])
+    let ((busy,same),_) = Link.run replaying (O.service at Replay.Contiguous remaining)
+    check "active replay preserves single output ownership"
+        (busy == Right Link.AwaitCompletion && same == remaining)
+    let ((second,drained),two) = Link.run ready
+            (O.service (Link.finishes output) Replay.Contiguous remaining)
+    _ <- emitted second
+    check "future retry does not prevent ready original publication"
+        (null (O.pending drained) && map snd (Link.pending two) == [1,2])
+    let ((emptyRetry,empty),_) = Link.run ready (O.service at Replay.Contiguous O.empty)
+    _ <- emitted emptyRetry
+    check "empty outbox still services issued replay obligations" (null (O.pending empty))
+    let ((paced,kept),syncing) = Link.run ready (O.service at Replay.Paced remaining)
+    sync <- emitted paced
+    check "paced retry starts with sync and retains unsent work"
+        (Link.bytes sync == B.singleton 126 && kept == remaining)
+    let (done,between) = Link.run syncing (Link.complete (Link.finishes sync) (Link.identifier sync) Link.Written)
+    _ <- right done
+    next <- case Link.nextWake between of
+        Just (Link.WriteWake time) -> pure time
+        other -> fail ("missing paced part: " ++ show other)
+    let ((continued,stillKept),_) = Link.run between (O.service next Replay.Contiguous kept)
+    frame <- emitted continued
+    check "queued replay retains its chosen plan and precedes originals"
+        (Link.bytes frame == Link.bytes output && stillKept == remaining)

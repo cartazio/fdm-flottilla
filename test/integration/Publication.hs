@@ -93,8 +93,8 @@ complete session output = do
 
 replay :: Command.Tags Sim.Device -> Session -> Peer -> IO (Session,Peer,C.Instant C.Host)
 replay tags session peer = case Link.nextWake session of
-    Just (Link.RetryWake at token) -> do
-        let (result,writing) = Link.run session (Link.retry at token Replay.Contiguous)
+    Just (Link.RetryWake at _) -> do
+        let (result,writing) = Link.run session (Link.service at Replay.Contiguous)
         output <- emitted result
         nextPeer <- deliver tags (Link.bytes output) peer
         next <- complete writing output
@@ -142,7 +142,7 @@ run = do
             window <- right (Dispatch.dispatch Dispatch.ContinuousCoordinate clocks delay deadline)
             pure (body,window,index)
         send (session,outbox,peer,now) index = do
-            let ((result,remaining),writing) = Link.run session (Outbox.publish now outbox)
+            let ((result,remaining),writing) = Link.run session (Outbox.service now Replay.Contiguous outbox)
             output <- emitted result
             nextPeer <- if index == lossIndex then pure peer else deliver (Sim.tags profile) (Link.bytes output) peer
             next <- complete writing output
