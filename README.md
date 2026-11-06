@@ -355,6 +355,11 @@ assumptions through `compile-demo --config`.
 
 ## Design and evidence
 
+[Host completion and candidate types](docs/host-completion.md) records missing
+compatibility surfaces, missing controller semantics, and concrete proposals for
+persistent planning/admission/execution. It distinguishes implemented components
+from connected services and keeps the full-host and six-axis goals visible.
+
 [Reference notes](docs/reference-notes.md) describe the existing experiments and
 their limits. These are working notes, not a finished architecture specification.
 Passing tests is evidence about behavior, not approval of a design.
