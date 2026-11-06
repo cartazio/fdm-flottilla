@@ -11,10 +11,10 @@ module Fleetholm.Backend.Klipper.StepperSignal
 import Data.Bifunctor (first)
 import Data.Maybe (fromMaybe)
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
+import Fleetholm.Backend.Klipper.Pin (Polarity (..))
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as S
 import Fleetholm.Mechanics
 
-data Polarity = ActiveHigh | ActiveLow deriving (Eq,Show)
 -- SwitchableDriver means the embedding driver implementation can program
 -- either mode. It is a capability declaration, not evidence it has done so.
 data Driver = SingleEdgeDriver | SwitchableDriver deriving (Eq,Show)

@@ -14,7 +14,7 @@ run = do
         (exit,_,errors) <- probe name field
         unless (exit /= ExitSuccess && "does not export record field" `isInfixOf` errors
                 && field `isInfixOf` errors) (fail ("record-update boundary: " ++ name ++ "." ++ field ++ "\n" ++ errors))
-    forM_ [0..11 :: Int] $ \variant -> do
+    forM_ [0..14 :: Int] $ \variant -> do
         (exit,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024","-isrc/core","-isrc/motion","-isrc/backend","-isrc/runtime",
              "-DPROBE=" ++ show variant,"test/compile-fail/ConfigurationIdentityProbe.hs"] ""
@@ -70,6 +70,7 @@ run = do
         , ("Fleetholm.Backend.Klipper.StepperSignal",["edge","pulse","driverMode","requestedDuration","durationEncoding","reason"])
         , ("Fleetholm.Backend.Klipper.TMCUART",["busNumber","bitTicks"])
         , ("Fleetholm.Backend.Klipper.Pin",["number"])
+        , ("Fleetholm.Backend.Klipper.PWM",["number","cycleTicks","maximumDurationTicks"])
         , ("Fleetholm.Driver.TMC2209",["addressNumber"])
         , ("Fleetholm.Runtime.Driver.TMC2209",["verifiedChopper"])
         ]

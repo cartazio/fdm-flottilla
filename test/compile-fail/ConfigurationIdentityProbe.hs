@@ -7,6 +7,7 @@ import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 import Fleetholm.Backend.Klipper.TMCUART qualified as UART
 import Fleetholm.Backend.Klipper.Pin qualified as Pin
+import Fleetholm.Backend.Klipper.PWM qualified as PWM
 data Primary
 data Secondary
 data Axis
@@ -33,7 +34,13 @@ probe :: UART.Tags Primary -> UART.Tags Secondary
 probe :: UART.BitTime Primary -> UART.BitTime Secondary
 #elif PROBE == 10
 probe :: UART.SetupTag Primary -> UART.SetupTag Secondary
-#else
+#elif PROBE == 11
 probe :: Pin.Pin Primary -> Pin.Pin Secondary
+#elif PROBE == 12
+probe :: PWM.Parameters Primary -> PWM.Parameters Secondary
+#elif PROBE == 13
+probe :: PWM.Output Axis Primary -> PWM.Output OtherAxis Primary
+#else
+probe :: PWM.Output Axis Primary -> PWM.Output Axis Secondary
 #endif
 probe = coerce

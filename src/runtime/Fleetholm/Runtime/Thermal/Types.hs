@@ -7,12 +7,13 @@ module Fleetholm.Runtime.Thermal.Types
     , Fault (..), finite
     ) where
 
+import Fleetholm.Duty (Duty, duty, dutyFraction, off)
+
 newtype Temperature = Temperature Double deriving (Eq, Show)
 -- Sensor observations and scheduled output in the same selected time domain.
 -- Host-clock conversion and cross-device identity are outside this experiment.
 newtype SampleTime = SampleTime Double deriving (Eq, Ord, Show)
 newtype PowerLimit = PowerLimit Double deriving (Eq, Show)
-newtype Duty = Duty Double deriving (Eq, Show)
 
 data Sample = Sample
     { sampleAt :: !SampleTime, sampleTemperature :: !Temperature }
@@ -47,13 +48,3 @@ powerLimit x | finite x && x > 0 && x <= 1 = Just (PowerLimit x)
 
 maximumPower :: PowerLimit -> Double
 maximumPower (PowerLimit x) = x
-
-duty :: Double -> Maybe Duty
-duty x | finite x && x >= 0 && x <= 1 = Just (Duty x)
-       | otherwise = Nothing
-
-dutyFraction :: Duty -> Double
-dutyFraction (Duty x) = x
-
-off :: Duty
-off = Duty 0

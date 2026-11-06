@@ -6,12 +6,14 @@ module Fleetholm.Backend.Klipper.Configuration.Image
     ( Stepper (..), DirectionSense (..), Build, stepper, stepperWith, compile
     , Uart (..), UartWiring (..), uart
     , Endstop (..), endstop
+    , PWM (..), pwm
     , trigger
     , Binding, objectId, signal, bindingDirection, encode, Image, bindings, configurationIdentity, creation, restart
     ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as B
 import Data.Foldable (toList)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -25,6 +27,7 @@ import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
 import Fleetholm.Backend.Klipper.Endstop qualified as E
 import Fleetholm.Backend.Klipper.Pin qualified as Pin
+import Fleetholm.Backend.Klipper.PWM qualified as P
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as S
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
@@ -33,6 +36,7 @@ import Fleetholm.Backend.Klipper.Trigger qualified as Trigger
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Diagnostic
+import Fleetholm.Duty qualified as Duty
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Steps qualified as Steps
 
@@ -56,6 +60,11 @@ data Uart = Uart
 data Endstop = Endstop
     { endstopLabel :: !(Located Text), endstopPin :: !(Located Text), endstopPullUp :: !Bool
     } deriving (Eq,Show)
+
+data PWM = PWM
+    { pwmLabel :: !(Located Text), pwmPin :: !(Located Text), pwmMode :: !P.Mode
+    , pwmPolarity :: !Pin.Polarity, pwmCycle :: !(Located (Quantity Time Rational))
+    , pwmMaximumDuration :: !(Located (Quantity Time Rational)) } deriving (Eq,Show)
 
 type role Binding nominal nominal
 data Binding actuator device = Binding !(Command.ObjectId actuator device) !(Command.Tags device)
@@ -186,6 +195,34 @@ endstop spec = define $ make
     make raw tags pin =
         let target = E.input raw
         in (target,E.encodeSetup tags (E.Setup target pin (endstopPullUp spec)),[E.encodeDisable tags target])
+
+-- Restart is a queued off update at a caller-supplied device clock. It cannot
+-- use a zero-clock reset: startup must admit this update's time and move slot.
+pwm :: PWM -> Clock.WireTick device -> Build device (P.Output actuator device)
+pwm spec restartAt = define $ make
+    <$> reserve (pwmLabel spec)
+    <*> claimPin (pwmLabel spec) "output" (pwmPin spec)
+    <*> inContext (\(Context dictionary _) -> pwmParameters dictionary spec)
+  where
+    make raw pin parameters =
+        let target = P.output raw parameters
+        in (target,B.concat (P.encodeSetup target pin),[P.encode target restartAt Duty.off])
+
+pwmParameters :: D.Dictionary -> PWM -> Validate (P.Parameters device)
+pwmParameters dictionary spec = case P.parameters dictionary (pwmMode spec) (pwmPolarity spec)
+        (locatedValue (pwmCycle spec)) (locatedValue (pwmMaximumDuration spec)) of
+    Left problem -> checked (case problem of
+        P.InvalidCycle _ -> location (pwmCycle spec)
+        P.InvalidMaximumDuration _ -> location (pwmMaximumDuration spec)
+        _ -> location (pwmLabel spec)) "pwm-configuration" (Left problem)
+    Right parameters -> case D.clockRate dictionary of
+        Left problem -> checked (location (pwmLabel spec)) "clock-frequency" (Left problem)
+        Right rate -> parameters <$ (rounded rate (pwmCycle spec) (P.cycleTicks parameters)
+            *> rounded rate (pwmMaximumDuration spec) (P.maximumDurationTicks parameters))
+  where
+    rounded rate (Located at requested) ticks
+        | fromIntegral ticks / Clock.ticksPerSecond rate == inSeconds requested = pure ()
+        | otherwise = warning at "pwm-time-rounded" "PWM interval truncated to nominal device ticks"
 
 -- Restart unregisters callbacks and leaves a silent trigger group. Like the
 -- pinned host, it does not arm a timeout or attach any motors during setup.
