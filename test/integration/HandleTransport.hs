@@ -15,6 +15,7 @@ import ClockQuery qualified
 import PositionQuery qualified
 import Shutdown qualified
 import Endstop qualified
+import Trigger qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
 import FixtureClock qualified
@@ -27,6 +28,7 @@ import Data.Word (Word16)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Query qualified as QueryCodec
 import Fleetholm.Backend.Klipper.Endstop qualified as EndstopCodec
+import Fleetholm.Backend.Klipper.Trigger qualified as TriggerCodec
 import Fleetholm.Backend.Klipper.Shutdown qualified as ShutdownCodec
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
@@ -113,7 +115,12 @@ run = do
                         liftIO (check "queued future motion leaves the reported position unchanged"
                             (QueryOwner.receivedAt queued < horizon
                                 && QueryCodec.positionCount (QueryOwner.reading queued) == 0))
-                        _ <- queryClock positionRead
+                        (verified,_) <- queryClock positionRead
+                        triggerTags <- liftIO (right (TriggerCodec.resolve dictionary))
+                        cancelled <- Trigger.cancel triggerTags (stopGroup hardware) (Image.objectId binding) (Right ()) verified
+                        (stopped,_) <- sampleQuery position cancelled
+                        liftIO (check "explicit group trigger cancels the pending motion before its scheduled start"
+                            (QueryOwner.receivedAt stopped < horizon && QueryCodec.positionCount (QueryOwner.reading stopped) == 0))
                         pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
@@ -223,9 +230,11 @@ run = do
 -- A library client composes startup and the five-exchange driver program on
 -- one connection. Only the fixture peer knows how to answer emitted bytes.
 data LimitSwitch
+data MotionStop
 data Configured device = Configured
     { motorBinding :: Image.Binding BufferedMotion.Motor device
-    , switchInput :: EndstopCodec.Input LimitSwitch device, freeMoves :: Word16 }
+    , switchInput :: EndstopCodec.Input LimitSwitch device
+    , stopGroup :: TriggerCodec.Group MotionStop device, freeMoves :: Word16 }
 
 configureDriver :: forall link device. Dictionary.Dictionary
     -> Connection.Session link device (Either Configure.Attempt ())
@@ -241,9 +250,10 @@ configureDriver dictionary connection = do
         limit = Image.Endstop (Located origin "limit") (Located origin "PA6") True
         token = Config.identity 0x12345678
         Report warnings compiled = Image.compile origin dictionary Stepper.RoundUpNominal token
-            ((,,) <$> Image.uart spec <*> Image.stepper motor <*> Image.endstop limit)
+            ((,,,) <$> Image.uart spec <*> Image.stepper motor <*> Image.endstop limit
+                <*> Image.trigger (Located origin "motion-stop"))
     image <- liftIO (right compiled)
-    let (bus,binding,input) = Image.bindings image
+    let (bus,binding,input,group) = Image.bindings image
     liftIO (check "exact UART bit period needs no rounding warning" (null warnings))
     now <- Port.now
     let deadline = C.after (seconds 5) now
@@ -282,7 +292,7 @@ configureDriver dictionary connection = do
     liftIO (check "real I/O driver readback preserves other bits, rolls IFCNT over, and forwards each unrelated response"
         (Driver.verifiedChopper verified == 0x10000053 && count == 5
             && Connection.inFlight settled == 0 && not (Connection.writePending settled)))
-    pure (settled,Configured binding input available)
+    pure (settled,Configured binding input group available)
 
 sampleQuery :: QueryCodec.Query device value -> Connection.Session link device (Either Configure.Attempt ())
     -> Port.Transport link (QueryOwner.Sample value,Connection.Session link device (Either Configure.Attempt ()))
@@ -418,11 +428,24 @@ peer shutdownOnClock compressed input output = do
                     (oid,rest) <- right (W.decodeWord32 afterTag)
                     check "position query names a configured stepper with no trailing fields"
                         (oid == 1 && ConfigurationPeer.configuredStepper oid configuration && B.null rest)
+                    when (ConfigurationPeer.triggerReason 3 configuration == Just 2)
+                        (BufferedMotion.requireHalted motion)
                     at <- FixtureClock.sample
                     position <- BufferedMotion.positionAt at motion
                     payload <- right (W.payload (W.encodeWord32 W.NativeBits 17 <> W.encodeWord32 W.NativeBits oid
                         <> W.encodeInt32 W.NativeBits position))
                     pure (payload,state,False,False)
+                27 -> do
+                    fields <- integers body
+                    group <- case fields of [27,oid,_] -> pure oid; _ -> fail "malformed trigger command"
+                    let attached = ConfigurationPeer.armedMotors group configuration
+                    (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
+                    at <- FixtureClock.sample
+                    stopped <- foldM (\moving motor -> do
+                        check "trigger names the configured fixture motor" (motor == 1)
+                        BufferedMotion.halt at moving) motion attached
+                    payload <- right (W.payload raw)
+                    pure (payload,(expected,changed,registers,stopped),False,False)
                 _ | tag `elem` [-32,42,320] -> do
                     check "motion requires the configured stepper" (ConfigurationPeer.configuredStepper 1 configuration)
                     (changed,dropReply) <- BufferedMotion.accept body motion
@@ -435,8 +458,12 @@ peer shutdownOnClock compressed input output = do
         -- Separate writes exercise the real stream reader without requiring
         -- the OS to preserve write boundaries as read boundaries.
         unrelated <- right (W.payload (B.pack [10,3,99]))
-        let encoded = (if extra then W.encodeFrame (W.frame frontier unrelated) else B.empty)
+        let triggered = accepted && case W.decodeInt32 body of Right (27,_) -> True; _ -> False
+            -- A data response accepts the command; the following empty ACK
+            -- supplies the distinct processed frontier after its handler returns.
+            encoded = (if extra then W.encodeFrame (W.frame frontier unrelated) else B.empty)
                 <> W.encodeFrame (W.frame frontier reply)
+                <> (if triggered then W.encodeFrame (W.frame frontier W.emptyPayload) else B.empty)
         unless dropAck $ do
             B.hPut output (B.take 2 encoded)
             B.hPut output (B.drop 2 encoded)

@@ -186,7 +186,13 @@ per-stepper position and endstop observations in their result types.
 checks and emits sampling-disable commands for restart. The endstop result retains
 raw pin level, the firmware's `homing` flag and its wrapped `next_clock` field.
 Those last two fields can remain set/stale after a trigger; no query establishes
-a coordinate reference. Trigger coordination and homing remain unfinished.
+a coordinate reference. `Backend.Klipper.Trigger` now encodes trigger-group
+creation, start, motor-stop attachment, timeout and explicit firing, and decodes
+typed reports. Endstop sampling can target a group. The pipe fixture cancels
+preloaded motion through the same connection and checks retention of the first
+trigger reason. Report clocks do not identify the trigger instant, and unsolicited
+reports are not ordinary query replies. The runtime lifecycle for sampled
+triggering, watchdog renewal and homing remains unfinished.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

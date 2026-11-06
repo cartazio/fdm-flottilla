@@ -5,6 +5,9 @@ import Data.Coerce (coerce)
 import Fleetholm.Backend.Klipper.Query qualified as Q
 import Fleetholm.Backend.Klipper.Endstop qualified as E
 import Fleetholm.Backend.Klipper.StepperCommand qualified as S
+import Fleetholm.Backend.Klipper.Trigger qualified as T
+import Fleetholm.Clock qualified as C
+import Data.ByteString (ByteString)
 
 data MotorA
 data MotorB
@@ -16,6 +19,8 @@ data SensorB
 #if PROBE == 0
 identity :: Q.Position MotorA DeviceA -> Q.Position MotorA DeviceA
 identity = coerce
+triggerIdentity :: T.Report SensorA DeviceA -> T.Report SensorA DeviceA
+triggerIdentity = coerce
 #elif PROBE == 1
 wrongMotor :: Q.Position MotorA DeviceA -> Q.Position MotorB DeviceA
 wrongMotor = coerce
@@ -40,4 +45,26 @@ wrongObservedDevice = coerce
 #elif PROBE == 8
 wrongEndstopResult :: Q.Query DeviceA (Q.EndstopState SensorB DeviceA)
 wrongEndstopResult = Q.Endstop (E.input 1 :: E.Input SensorA DeviceA)
+#elif PROBE == 9
+wrongGroup :: T.Group SensorA DeviceA -> T.Group SensorB DeviceA
+wrongGroup = coerce
+#elif PROBE == 10
+wrongGroupDevice :: T.Group SensorA DeviceA -> T.Group SensorA DeviceB
+wrongGroupDevice = coerce
+#elif PROBE == 11
+wrongReport :: T.Report SensorA DeviceA -> T.Report SensorB DeviceA
+wrongReport = coerce
+#elif PROBE == 12
+wrongReportDevice :: T.Report SensorA DeviceA -> T.Report SensorA DeviceB
+wrongReportDevice = coerce
+#elif PROBE == 13
+wrongMotorDevice :: T.Tags DeviceA -> T.Group SensorA DeviceA -> S.ObjectId MotorA DeviceB -> ByteString
+wrongMotorDevice = T.encodeStop
+#elif PROBE == 14
+wrongSampling :: E.Sampling DeviceA -> E.Sampling DeviceB
+wrongSampling = coerce
+#elif PROBE == 15
+wrongArm :: E.SetupTags DeviceA -> E.Input SensorA DeviceA -> C.WireTick DeviceA
+    -> E.Sampling DeviceA -> T.Group SensorA DeviceB -> T.Reason -> ByteString
+wrongArm = E.encodeArm
 #endif

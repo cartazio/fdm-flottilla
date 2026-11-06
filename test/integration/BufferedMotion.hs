@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, publish, Peer, initial, accept, verify, positionAt) where
+module BufferedMotion (Motor, publish, Peer, initial, accept, verify, positionAt, halt, requireHalted) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -75,20 +75,37 @@ publish binding available tracked connection = do
             pure (released,deadline,firstTick)
 
 data Peer device = Peer !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
+    | Halted !(C.Tick device) !Int32
 initial :: Peer device
 initial = Peer Nothing [] False
 
 -- Commanded pulse count at a fixture timer coordinate, not a mechanical sensor.
 positionAt :: C.Tick device -> Peer device -> IO Int32
 positionAt _ (Peer Nothing _ _) = pure 0
+positionAt now (Halted at position) = do
+    check "stopped-position observation follows the trigger" (now >= at)
+    pure position
 positionAt now (Peer (Just epoch) reversed _) = do
     pulses <- Firmware.executeFrom epoch (reverse reversed)
     pure (sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
         | (direction,at) <- pulses, at <= now])
 
+-- A trigger discards queued pulses and retains the commanded counter.
+halt :: C.Tick device -> Peer device -> IO (Peer device)
+halt at peer = do
+    position <- positionAt at peer
+    pure (Halted at position)
+
+-- Zero position alone cannot distinguish a cancelled queue from future
+-- out-and-back motion. The fixture checks the retained command state as well.
+requireHalted :: Peer device -> IO ()
+requireHalted (Halted _ _) = pure ()
+requireHalted _ = fail "trigger did not discard the fixture motor's pending motion"
+
 -- This peer uses fixed fixture schemas and consumes only the bytes received.
 -- Its reconstruction has no access to the compiler's chunks or expected ticks.
 accept :: B.ByteString -> Peer device -> IO (Peer device,Bool)
+accept _ (Halted _ _) = fail "this finite fixture does not implement post-stop reset/resumption"
 accept body (Peer epoch commands lost) = do
     tags <- right (Command.tags (Command.tag (-32)) (Command.tag 42) (Command.tag 320))
     (command,rest) <- right (Command.decode tags (Command.objectId 1) body)
@@ -107,6 +124,7 @@ accept body (Peer epoch commands lost) = do
 -- A subsequent ordinary uptime query asks the fixture to check the complete
 -- received batch. This is a test assertion, not an extra firmware command.
 verify :: Peer device -> IO ()
+verify (Halted _ _) = pure ()
 verify (Peer Nothing _ _) = pure ()
 verify (Peer (Just epoch) reversed lost) = do
     receivedAt <- FixtureClock.sample

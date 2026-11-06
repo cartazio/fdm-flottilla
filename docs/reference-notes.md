@@ -3748,7 +3748,7 @@ The disable encoding follows a concrete firmware branch: in
 `sample_count=0` removes the timer and clears the input's trigger pointer and flags
 before any trigger-object lookup. Thus zero in the remaining fields is padding
 for this command form, not an invented timestamp or a claim that trigger object
-zero exists. This implementation does not yet expose sampling-arm commands.
+zero exists. The sampling-arm encoding is described below.
 
 The typed query result preserves `reportedHoming`, `reportedNextClock`, and
 `pinHigh`. The names distinguish wire observations from stronger conclusions:
@@ -3774,10 +3774,70 @@ and cross-MCU coercions. The subprocess startup now configures an endstop alongs
 the UART and motor, then reads the fixture's independently supplied high input
 over the same live I/O connection used for motion publication.
 
-Coordinated trigger arming, communication-timeout handling, stop-position
+Runtime ownership of coordinated trigger arming, communication-timeout handling, stop-position
 reconciliation, retract/reprobe policy, and reference establishment are still
 unfinished. In particular, no endstop query updates `Machine.Knowledge`.
 The input/configuration/query APIs are provisional candidates for Carter's review.
+
+## Trigger groups: effects and observations
+
+A coordinated stop is a firmware effect with a retained reason. The host prepares
+the group, registers each motor's stop callback, establishes a timeout, then arms
+the endstop against that group. `Backend.Klipper.Trigger` provides these wire
+commands and a report decoder; `Configuration.Image.trigger` allocates the group
+in the existing object namespace. Group identity and MCU identity survive in the
+report type. They do not identify a particular activation: the wire protocol has
+no cycle identifier, and reusing an object therefore requires lifecycle ownership.
+
+The pinned implementation makes the ordering consequential:
+
+- [`command_trsync_start`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L118)
+  removes previous timers and callback registrations, clears the old reason, and
+  enables triggering. Starting a group after attaching motors would lose those
+  attachments. A zero report period requests silence; it does not disable the
+  group. Starting alone establishes no expiry timer.
+- [`trsync_add_signal`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L88)
+  rejects an already registered motor callback. This is ownership across groups,
+  not just a duplicate check within one list of motors.
+- [`trsync_do_trigger`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L28)
+  is first-wins within a cycle: the first trigger retains its reason and invokes
+  each registered callback once. Subsequent triggers preserve that reason.
+  [`stepper_stop`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/stepper.c#L350)
+  cancels the motor timer, discards queued moves, retains its commanded counter,
+  and requires a clock reset before resumption. That counter is not an encoder.
+
+Reports must remain distinct from request completion. The same `trsync_state`
+schema carries both unsolicited task reports and the response to an explicit
+trigger command. [`trsync_task`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L174)
+reads a clock when reporting; it does not save the trigger instant. The explicit
+[`command_trsync_trigger`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L158)
+response sets clock to zero. Zero cannot discriminate these origins, since a task
+report's low clock word can also wrap to zero. Accordingly the decoder preserves
+the raw clock, flag and reason, and is not added to the ordinary `Query` GADT.
+All reason bytes survive decoding; the four named reasons are Klipper host
+conventions rather than an exhaustive firmware enumeration.
+
+`Endstop.sampling` describes raw timer periods in device ticks, sample count and
+the electrical level to match. It prevents a zero count from accidentally selecting
+the disable command and prevents zero-period sampling loops. With one sample,
+the oversampling period is unused and may be zero. These are representation
+checks, not timing admission: the host still owes nominal-to-device conversion,
+timer-horizon checks, feasible sampling cadence and an appropriate watchdog.
+
+The connected witness configures a group alongside its motor and switch, preloads
+compiled motion, then sends start, motor attachment and two explicit triggers.
+The independent peer checks that the motor queue was discarded and that the
+second request does not replace the first reason. Data responses and the final
+processing acknowledgement travel through the existing publication owner. This
+witness deliberately has no periodic reports or previous activation, so collecting
+its two responses does not provide a general reply-correlation algorithm. Its
+peer models explicit triggers only: sampled pin transitions, expiry timers and
+mechanical stopping are not simulated or claimed as tested.
+
+The remaining runtime operation must own activation, motor registrations,
+watchdog renewal, asynchronous reporting and cleanup before another activation.
+Homing additionally needs stopped-position reconciliation and reference
+establishment. The new protocol types and APIs remain provisional.
 
 ## Remaining review and work
 

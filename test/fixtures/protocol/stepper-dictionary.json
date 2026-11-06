@@ -14,6 +14,11 @@
     "config_endstop oid=%c pin=%c pull_up=%c": 20,
     "endstop_home oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u pin_value=%c trsync_oid=%c trigger_reason=%c": 21,
     "endstop_query_state oid=%c": 22,
+    "config_trsync oid=%c": 24,
+    "trsync_start oid=%c report_clock=%u report_ticks=%u expire_reason=%c": 25,
+    "trsync_set_timeout oid=%c clock=%u": 26,
+    "trsync_trigger oid=%c reason=%c": 27,
+    "stepper_stop_on_trigger oid=%c trsync_oid=%c": 28,
     "queue_step oid=%c interval=%u count=%hu add=%hi": -32,
     "set_next_step_dir oid=%c dir=%c": 42,
     "reset_step_clock oid=%c clock=%u": 320
@@ -27,6 +32,7 @@
     "shutdown clock=%u static_string_id=%hu": 18,
     "is_shutdown static_string_id=%hu": 19,
     "endstop_state oid=%c homing=%c next_clock=%u pin_value=%c": 23,
+    "trsync_state oid=%c can_trigger=%c trigger_reason=%c clock=%u": 29,
     "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5
   },
   "config": { "CLOCK_FREQ": 12000000, "MCU": "synthetic" },

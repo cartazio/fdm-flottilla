@@ -6,6 +6,7 @@ module Fleetholm.Backend.Klipper.Configuration.Image
     ( Stepper (..), DirectionSense (..), Build, stepper, stepperWith, compile
     , Uart (..), UartWiring (..), uart
     , Endstop (..), endstop
+    , trigger
     , Binding, objectId, signal, encode, Image, bindings, configurationIdentity, creation, restart
     ) where
 
@@ -28,6 +29,7 @@ import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as S
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 import Fleetholm.Backend.Klipper.TMCUART qualified as UART
+import Fleetholm.Backend.Klipper.Trigger qualified as Trigger
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Diagnostic
@@ -182,6 +184,18 @@ endstop spec = define $ make
     make raw tags pin =
         let target = E.input raw
         in (target,E.encodeSetup tags (E.Setup target pin (endstopPullUp spec)),[E.encodeDisable tags target])
+
+-- Restart unregisters callbacks and leaves a silent trigger group. Like the
+-- pinned host, it does not arm a timeout or attach any motors during setup.
+trigger :: Located Text -> Build device (Trigger.Group event device)
+trigger name = define $ make
+    <$> reserve name
+    <*> inContext (\(Context dictionary _) -> checked (location name) "trigger-schema" (Trigger.resolve dictionary))
+  where
+    make raw tags =
+        let target = Trigger.group raw
+        in (target,Trigger.encodeSetup tags target
+            ,[Trigger.encode tags target (Trigger.Start (Clock.wireTick 0) 0 (Trigger.reason 0))])
 
 uartPeriod :: D.Dictionary -> Located (Quantity Time Rational) -> Validate (UART.BitTime device)
 uartPeriod dictionary (Located at duration) = case D.clockRate dictionary of

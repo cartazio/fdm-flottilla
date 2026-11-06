@@ -1,17 +1,20 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RoleAnnotations #-}
--- Endstop object setup and sampling disable; no homing policy.
+-- Endstop object setup and sampling commands; no homing policy.
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.Endstop
-    ( Input, input, number, SetupTags, resolveSetup, Setup (..), encodeSetup, encodeDisable ) where
+    ( Input, input, number, SetupTags, resolveSetup, Setup (..), encodeSetup, encodeDisable
+    , Sampling, sampling, SamplingProblem (..), encodeArm ) where
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as B
 import Data.Int (Int32)
-import Data.Word (Word8)
+import Data.Word (Word8,Word32)
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
 import Fleetholm.Backend.Klipper.Pin qualified as Pin
+import Fleetholm.Backend.Klipper.Trigger qualified as Trigger
 import Fleetholm.Backend.Klipper.Wire qualified as W
+import Fleetholm.Clock qualified as C
 
 type role Input nominal nominal
 newtype Input sensor device = Input Word8 deriving (Eq,Show)
@@ -42,3 +45,25 @@ encodeDisable :: SetupTags device -> Input sensor device -> ByteString
 encodeDisable (SetupTags _ tag) target = B.concat
     (W.encodeInt32 W.NativeBits tag : map (W.encodeWord32 W.NativeBits)
         [fromIntegral (number target),0,0,0,0,0,0,0])
+
+type role Sampling nominal
+data Sampling device = Sampling !Word32 !Word8 !Word32 !Bool deriving (Eq,Show)
+data SamplingProblem = ZeroSamplePeriod | ZeroSamples | ZeroRestPeriod deriving (Eq,Show)
+-- Raw periods are counts of this device's timer ticks, not seconds. This
+-- constructor prevents disable/zero-period loops; rate calibration, timer
+-- horizon and scheduling feasibility are the host operation's obligations.
+sampling :: Word32 -> Word8 -> Word32 -> Bool -> Either SamplingProblem (Sampling device)
+sampling sampleTicks count restTicks high
+    | count == 0 = Left ZeroSamples
+    | sampleTicks == 0 && count > 1 = Left ZeroSamplePeriod
+    | restTicks == 0 = Left ZeroRestPeriod
+    | otherwise = Right (Sampling sampleTicks count restTicks high)
+
+-- Configure/start the trigger group and attach its motor callbacks before
+-- arming this timer. The group must remain alive through sampling cleanup.
+encodeArm :: SetupTags device -> Input sensor device -> C.WireTick device -> Sampling device
+    -> Trigger.Group event device -> Trigger.Reason -> ByteString
+encodeArm (SetupTags _ tag) target at (Sampling sampleTicks count restTicks high) group why = B.concat
+    (W.encodeInt32 W.NativeBits tag : map (W.encodeWord32 W.NativeBits)
+        [fromIntegral (number target),C.wireValue at,sampleTicks,fromIntegral count,restTicks
+        ,if high then 1 else 0,fromIntegral (Trigger.number group),fromIntegral (Trigger.reasonCode why)])

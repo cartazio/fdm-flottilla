@@ -2,7 +2,7 @@
 -- Connected configuration witness; the peer implements only the fixture's
 -- control commands. It is not a physical device model or a host startup API.
 -- Author: Carter Schonwald
-module ConfigurationStartup (run, Peer, initial, execute, configuredUart, configuredStepper, receive, stepClock, expectedSequence) where
+module ConfigurationStartup (run, Peer, initial, execute, configuredUart, configuredStepper, receive, stepClock, expectedSequence, armedMotors, triggerReason) where
 
 import Control.Monad (unless)
 import Data.Bifunctor (first)
@@ -35,10 +35,14 @@ import UARTExchange qualified
 data Motor = Motor Word32 Word32 Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 data Uart = Uart Word32 Word32 Word32 Word32 deriving (Eq,Show)
 data Endstop = Endstop Word32 Word32 deriving (Eq,Show)
+-- This peer implements silent explicit triggers only, with no sampled switch
+-- or timeout scheduler. The independent tags/dispatch rules mirror trsync.c.
+data Trigger = Trigger Bool Word32 [Word32] deriving (Eq,Show)
 data Peer = Peer
     { expected :: W.Sequence, capacity :: Maybe Word32
     , motors :: Map.Map Word32 Motor, uarts :: Map.Map Word32 Uart
     , endstops :: Map.Map Word32 Endstop
+    , triggers :: Map.Map Word32 Trigger
     , identity :: Maybe Word32, executions :: Int
     } deriving (Eq,Show)
 
@@ -46,7 +50,17 @@ expectedSequence :: Peer -> W.Sequence
 expectedSequence = expected
 
 initial :: W.Sequence -> Peer
-initial sequence' = Peer sequence' Nothing Map.empty Map.empty Map.empty Nothing 0
+initial sequence' = Peer sequence' Nothing Map.empty Map.empty Map.empty Map.empty Nothing 0
+
+armedMotors :: Word32 -> Peer -> [Word32]
+armedMotors oid peer = case Map.lookup oid (triggers peer) of
+    Just (Trigger True _ attached) -> attached
+    _ -> []
+
+triggerReason :: Word32 -> Peer -> Maybe Word32
+triggerReason oid peer = case Map.lookup oid (triggers peer) of
+    Just (Trigger False why _) -> Just why
+    _ -> Nothing
 
 configuredUart :: Word32 -> Peer -> Bool
 configuredUart oid peer = identity peer /= Nothing && Map.member oid (uarts peer)
@@ -101,6 +115,19 @@ execute fields peer = case fields of
     -- sampling/trigger behavior; pull-up configuration is not a measurement.
     [22,oid] | identity peer /= Nothing, Map.member oid (endstops peer) ->
         Right (B.concat (map (W.encodeWord32 W.NativeBits) [23,oid,0,0,1]),peer)
+    [24,oid] | unused oid ->
+        Right (B.empty,peer {triggers=Map.insert oid (Trigger False 0 []) (triggers peer)})
+    [25,oid,_,0,why] | Map.member oid (triggers peer), why <= 255 ->
+        Right (B.empty,peer {triggers=Map.insert oid (Trigger True 0 []) (triggers peer)})
+    [28,motor,oid] | Map.member motor (motors peer)
+        , Just (Trigger active why attached) <- Map.lookup oid (triggers peer)
+        , all (\(Trigger _ _ members) -> motor `notElem` members) (triggers peer) ->
+            Right (B.empty,peer {triggers=Map.insert oid (Trigger active why (motor:attached)) (triggers peer)})
+    [27,oid,requested] | Just (Trigger active prior attached) <- Map.lookup oid (triggers peer), requested <= 255 ->
+        let why = if active then requested else prior
+            remaining = if active then [] else attached
+        in Right (B.concat (map (W.encodeWord32 W.NativeBits) [29,oid,0,why,0])
+            ,peer {triggers=Map.insert oid (Trigger False why remaining) (triggers peer)})
     [4,token] | identity peer == Nothing -> Right (B.empty,peer { identity = Just token })
     [320,oid,tick] | Just (Motor step direction edge width _) <- Map.lookup oid (motors peer) ->
         Right (B.empty,peer { motors = Map.insert oid (Motor step direction edge width (Just tick)) (motors peer) })
@@ -108,6 +135,7 @@ execute fields peer = case fields of
   where
     unused oid = identity peer == Nothing && maybe False (oid <) (capacity peer)
         && Map.notMember oid (motors peer) && Map.notMember oid (uarts peer) && Map.notMember oid (endstops peer)
+        && Map.notMember oid (triggers peer)
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)

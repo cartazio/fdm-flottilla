@@ -40,6 +40,7 @@ import ConfigurationImage qualified
 import HandleTransport qualified
 import ReservationReceipt qualified
 import Preload qualified
+import Trigger qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -68,6 +69,7 @@ integration = do
     TMC2209.run
     ConfigurationImage.run
     Preload.run
+    Trigger.run
     Identify.run
     Connection.run
     HandleTransport.run
