@@ -66,10 +66,27 @@ behavior matter.
 The ordinary [`command_find_and_dispatch`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/command.c#L365)
 path sends its empty acknowledgement after dispatch. A data response can be
 emitted during dispatch, so the existing `Accepted` notice alone is insufficient
-for this ledger's `processed` input. A concrete adapter must establish which
-protocol evidence confirms the relevant command and how its release bound was
-obtained. That adapter is not implemented by this candidate. The connected pipe
-motion test still uses finite-preload admission; automatic live refill remains open.
+for this ledger's `processed` input. The generic serial task likewise
+[dispatches before sending its ACK](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/generic/serial_irq.c#L75).
+
+`Runtime.Klipper.Reservation.observe` now supplies that processing adapter. It
+uses `NotificationReady`, retaining the receipt ledger's distinction between
+accepted frames and completed dispatch. A response carrying frontier `n` can
+confirm dispatch before frame `n-1`, but that latest accepted frame may still be
+executing. An empty acknowledgement at `n` confirms that frame too. This relies
+on the established ordered connection and continuing dispatch epoch; four wire
+sequence bits alone cannot establish either condition.
+
+The caller selects this pool's reservation tickets from retained frame metadata.
+One frame can carry several allocating commands, or no allocations for this
+pool. `Connection.LinkNotice` preserves these notices for connection-level users.
+The adapter checks all selected tickets atomically; on error the caller retains
+the notice and original pool for reconciliation. Other notice kinds leave the
+pool unchanged, and the embedding caller still owns their handling.
+
+The firmware-specific release-bound derivation remains unfinished. The connected
+pipe motion test still uses finite-preload admission; automatic live refill
+remains open.
 
 The existing `Delivery`/`Transmission` planners assign conditional future arrivals
 and resource releases. This ledger instead records reservations against evidence
@@ -86,3 +103,13 @@ consulting the host ledger. Tests check acquisition capacity and eventual unique
 retirement. Separate cases exercise both evidence orders, stale identities, full
 capacity and clock regression. These normalized traces check the accounting law;
 they are not measurements of MCU scheduling or physical release latency.
+
+[`ReservationReceipt`](../test/integration/ReservationReceipt.hs) connects the
+adapter to the actual frame decoder and receipt ledger. Two outgoing frames
+carry three reservations, including two queue commands packed into one frame.
+Fragmented data responses advance acceptance before processing eligibility;
+the later frontier retires only the prior frame's tickets. An empty ACK retires
+the last ticket, and a duplicate ACK cannot retire it again. The supplied release
+bounds are already past so that confusing acceptance with processing would make
+this test fail immediately. This is a protocol-composition witness, not a claim
+that those bounds were derived from stepper firmware timing.

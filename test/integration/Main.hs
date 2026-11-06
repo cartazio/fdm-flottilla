@@ -38,6 +38,7 @@ import StepperSignal qualified
 import TMC2209 qualified
 import ConfigurationImage qualified
 import HandleTransport qualified
+import ReservationReceipt qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -68,6 +69,7 @@ integration = do
     Identify.run
     Connection.run
     HandleTransport.run
+    ReservationReceipt.run
     Publication.run
     Head.run
     Rotary.run

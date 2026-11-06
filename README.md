@@ -189,6 +189,9 @@ transport byte credit. Reservations survive delayed delivery and retire only
 after processing confirmation and sufficient device-time evidence. Its
 [contract and checked traces](docs/resource-reservations.md) distinguish this
 accounting from the firmware-specific release bounds still needed for live refill.
+`Runtime.Klipper.Reservation` connects the receipt ledger's dispatch-completion
+notices to those reservations, including multiple allocations in one frame.
+Data acceptance alone cannot release slots.
 
 ## Code organization
 
