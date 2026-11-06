@@ -1,14 +1,16 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
--- A finite FIFO publication on the connection established during startup.
+-- FIFO publication on the connection established during startup.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Publish
     ( Session, Control, run, begin, Completion (..), StartProblem (..), Problem (..)
-    , unissued, withdraw, inFlight, failure, result, release, nextWake, advance, service, receive, complete ) where
+    , unissued, enqueue, withdraw, inFlight, failure, result, release, nextWake, advance, service, receive, complete ) where
 
 import Control.Monad.Trans.State.Strict qualified as State
 import Data.ByteString (ByteString)
 import Data.Maybe (isJust)
 import Fleetholm.Clock qualified as C
+import Fleetholm.Backend.Klipper.Wire qualified as W
+import Fleetholm.Runtime.Dispatch qualified as Dispatch
 import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Outbox qualified as Outbox
@@ -43,6 +45,12 @@ run :: Session link device a -> Control link device a value -> (value,Session li
 run state (Control action) = State.runState action state
 unissued :: Session link device a -> Outbox.Outbox device a
 unissued = queue
+-- Append ORIGINAL, already-admitted work. The embedding application owns the
+-- bounded admission policy and resource reservations. No replay entry changes,
+-- and an expired/failed publication still retains its unissued suffix.
+enqueue :: W.Payload -> [Dispatch.Window device] -> a -> Control link device a ()
+enqueue body windows metadata = Control (State.modify' (\state ->
+    state {queue=Outbox.enqueue body windows metadata (queue state)}))
 -- Transfer only work that has never been issued back to the caller. Issued
 -- entries, replay and callbacks remain owned here and still gate completion.
 withdraw :: Control link device a (Outbox.Outbox device a)

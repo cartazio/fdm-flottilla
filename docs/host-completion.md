@@ -21,7 +21,7 @@ algorithm, and a running service are different deliverables.
 | Configuration | Parsing, includes/globs, override/autosave reading, selected motion/extrusion/shaper/stepper/heater elaborators; typed PWM object declarations in the firmware image | Full running service construction, sensor and fan configuration, connection wiring, remaining pin/board resolution and sections; saved calibration writes | A concrete machine configuration constructs the running services, with located diagnostics and deliberate handling of unsupported sections |
 | UI/API chrome | Library results/diagnostics; stock Mainsail connected to a Haskell development HTTP/WebSocket service, nominal motion status, console commands, stop/restart and subscriptions | Complete Moonraker service surface or actual Moonraker attachment; file/job management, writable UI preferences, production lifecycle/device integration | Existing clients submit work, observe progress/faults and reconnect to the actual device-backed host; subscriptions have specified ordering and lifetime |
 | Persistent planning | Finite compiler, lookahead selector, feasibility reconciliation, paths, shaping, pressure advance, typed steps and compression | Incremental compiler ownership, committed boundary conditions, transformed history across input batches, bounded backpressure and runtime parameter changes | Chunking input alone does not change motion; earlier output cannot be revised; sustained jobs use bounded retained work under an explicit admission policy |
-| Continuous device execution | Connection/replay/clock owners, outbox, finite publication and resource-accounting candidates | Continuous refill composed with planning and other device activity; execution completion, idle/restart and cancellation policy for a job | A job larger than MCU capacity runs continuously on one connection; barriers and failures preserve the distinction between accepted, dispatched and executed work |
+| Continuous device execution | Connection/replay/clock owners, outbox, finite publication and resource-accounting candidates; reactive publication admits commands from pure application handlers while retaining one writer | Sustained planner refill and production service arbitration; execution completion, idle/restart and cancellation policy for a job | A job larger than MCU capacity runs continuously on one connection; barriers and failures preserve the distinction between accepted, dispatched and executed work |
 | Homing/probing | Bounded monitored moves, trigger stops, counter readback, contact evidence and tested retract/continuation compositions | Full approach/retract/re-approach procedures, reference assignment/invalidation, G-code binding, mesh and gantry-calibration workflows | A procedure produces a reference tied to its observations and machine geometry, and subsequent admitted motion uses it; failed/partial procedures retain what actually happened |
 | Thermal and auxiliary services | Configured sampled heater state composes PID/relay control, smoothing, authorization and output refresh; resolved heater selections and wait predicates; PWM and periodic ADC codecs/object declarations; beta thermistor conversion; encoded sensor report through heater regulation to PWM tested together; exclusive periodic acquisition over the handle transport with an ordered disable barrier | Sensor configuration/presets, other sensor curves, shared thermal/motion IO ownership and fault shutdown, heater verification, script-worker temperature waits/cancellation, shared move-slot and deadline admission for PWM, live extrusion permission, fans | Temperature commands affect a running service; waits and faults have defined outcomes; motion admission reads current permission rather than a synthetic constant |
 | General machine planning | Linear/rotary joint-path admission and lowering; executable pose/head/derivative experiments | Common task-space program, frame/tool handling, kinematic branch selection, coordinated timing under joint constraints, spindle/tool/cycle semantics | A six-axis machine-tool program compiles through machine geometry into coordinated joint commands, including a case with a stationary tip and moving joints |
@@ -50,6 +50,7 @@ Source anchors:
   [periodic ADC protocol](../src/backend/Fleetholm/Backend/Klipper/ADC.hs),
   [periodic acquisition owner](../src/runtime/Fleetholm/Runtime/Klipper/ADC.hs),
   [subprocess acquisition checks](../test/integration/Acquisition.hs),
+  [shared motion/thermal publication check](../test/integration/ReactivePublication.hs),
   [beta thermistor conversion](../src/runtime/Fleetholm/Runtime/Thermal/Thermistor.hs),
   [encoded sensor-to-heater integration](../test/integration/ADC.hs),
   [firmware object construction](../src/backend/Fleetholm/Backend/Klipper/Configuration/Image.hs),
@@ -77,9 +78,28 @@ payload. Completion requires that query's response and settlement of the write;
 a receipt alone is insufficient. The subprocess checks exercise periodic reports,
 malformed input, timeout, resumed cleanup and a fresh query after release. A failed
 or expired runner retains state and does not claim to have disabled sampling.
-The owner is an exclusive acquisition scope, not the shared runtime for simultaneous
-motion, heaters and commands. That composition and thermal fault handling remain
-unfinished. The peer is a protocol fixture, not executed MCU firmware or a plant.
+The owner is an exclusive acquisition scope. The separate reactive-publication
+candidate below composes services without handing the connection between owners.
+The peer is a protocol fixture, not executed MCU firmware or a plant.
+
+`Run.reactive` carries application state alongside one `Publish.Session`. Its
+ordinary Haskell handlers process time and connection notices in `Publish.Control`
+and may enqueue already-admitted commands. Application completion and publication
+quiescence are separate: an idle outbox can keep receiving reports, and an application
+that has finished still drains its admitted commands. Application failure retains
+both state and unissued work; the runner does not issue that work after the failure.
+Admission, bounded retention, routing and interpretation of observations belong
+to the application; the transport remains the single owner of writes and replay.
+
+The shared subprocess check configures an ADC, a heater PWM output and a stepper.
+ADC sums initialize and update the sampled heater; its output is enqueued while a
+motion record remains allocated. Both consume the same two-slot reservation pool,
+and retirement requires processing evidence plus observed device-clock passage.
+The peer independently checks allocation capacity and the eventual on/off updates.
+This is a connected library composition with a synthetic clock correspondence;
+production clock/deadline admission, arbitrary configured heater sets, fault shutdown,
+continuous planner feeding and UI command integration remain unfinished. The
+handler API is provisional; this test does not select it as the final host architecture.
 
 The thermistor model uses a resistance at a reference temperature, beta in kelvin,
 and explicit pullup/inline resistances. It rejects rail or nonphysical conversions

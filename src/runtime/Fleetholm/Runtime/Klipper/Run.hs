@@ -1,7 +1,8 @@
 -- Provisional I/O runners for the existing serial protocol owners.
 -- Author: Carter Schonwald
 module Fleetholm.Runtime.Klipper.Run
-    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, query, publish, trigger, acquire ) where
+    ( Options (..), Outcome (..), Problem (..), identify, configure, uart, query, publish, trigger, acquire
+    , Handlers (..), ReactionProblem (..), reactive ) where
 
 import Control.Exception (IOException)
 import Control.Monad (foldM)
@@ -123,6 +124,57 @@ data Owner link state fault notice value = Owner
     , complete :: C.Instant C.Host -> Link.WriteId link -> Link.Completion -> state -> (Either fault (),state)
     }
 
+-- Provisional composition using ordinary Haskell actions in Publish.Control.
+-- One publisher owns all writes, replay and credit. Application state owns
+-- semantic admission, response routing and its bounded retention policy.
+-- Handlers may append admitted commands; they must not call service/receive/
+-- complete themselves or remove work that other components still account for.
+data Handlers link device a state fault = Handlers
+    { onTime :: C.Instant C.Host -> state -> Publish.Control link device a state
+    , onNotice :: C.Instant C.Host -> Connection.Notice link a -> state -> Publish.Control link device a state
+    , applicationWake :: state -> Maybe (C.Instant C.Host)
+    , applicationResult :: state -> Either fault Bool }
+data ReactionProblem link fault = PublicationFailed !(Publish.Problem link) | ApplicationFailed !fault deriving (Eq,Show)
+
+-- Quiescent publication does not terminate an active application. Conversely,
+-- application completion still drains admitted work under the chosen publisher
+-- criterion; neither criterion claims execution of scheduled motion is complete.
+reactive :: Handlers link device a state fault -> Options
+    -> (Connection.Notice link a -> Port.Transport link ())
+    -> state -> Publish.Session link device a
+    -> Port.Transport link (Outcome (state,Publish.Session link device a) (ReactionProblem link fault) ())
+reactive handlers options notify state publisher = drive owner options notify (state,publisher)
+  where
+    owner = Owner
+        { inspect = \(application,publication) -> case Publish.failure publication of
+            Just problem -> Left (PublicationFailed problem)
+            Nothing -> case applicationResult handlers application of
+                Left problem -> Left (ApplicationFailed problem)
+                Right done -> Right (if done then Publish.result publication else Nothing)
+        , wake = \(application,publication) -> case catMaybes [applicationWake handlers application,Publish.nextWake publication] of
+            [] -> Nothing
+            wakes -> Just (minimum wakes)
+        , service = \at mode (application,publication) ->
+            let (advanced,observed) = Publish.run publication (Publish.advance at)
+            in case advanced of
+                Left problem -> (Left (PublicationFailed problem),(application,observed))
+                Right () ->
+                    let (updated,prepared) = Publish.run observed (onTime handlers at application)
+                    in case applicationResult handlers updated of
+                        Left problem -> (Left (ApplicationFailed problem),(updated,prepared))
+                        Right _ -> let (decision,next) = Publish.run prepared (Publish.service at mode)
+                            in (either (Left . PublicationFailed) Right decision,(updated,next))
+        , receive = \at bytes (application,publication) ->
+            let (received,observed) = Publish.run publication (Publish.receive at bytes)
+            in case received of
+                Left problem -> (Left (PublicationFailed problem),(application,observed))
+                Right notices ->
+                    let (updated,next) = Publish.run observed (foldM (flip (onNotice handlers at)) application notices)
+                    in (Right notices,(updated,next))
+        , complete = \at token completion (application,publication) ->
+            let (settled,next) = Publish.run publication (Publish.complete at token completion)
+            in (either (Left . PublicationFailed) Right settled,(application,next)) }
+
 -- An exclusive acquisition scope, not a second connection writer. A sample
 -- callback can request an orderly stop; returning from a failed/expired scope
 -- does not assert that firmware sampling stopped. Callbacks must be bounded.
@@ -165,8 +217,13 @@ driveWith owner options notify = loop
                         case submitted of
                             Left problem -> pure (Stopped (Submission problem) next)
                             Right () -> await Nothing next
-                    Link.WaitUntil time -> await (Just time) next
-                    _ -> await Nothing next
+                    Link.WaitUntil time -> awaitIfNeeded (Just time) next
+                    _ -> awaitIfNeeded Nothing next
+    -- A timer handler can finish without emitting or receiving anything. Recheck
+    -- after service rather than waiting for unrelated IO or the outer deadline.
+    awaitIfNeeded extra state = case inspect owner state of
+        Right Nothing -> await extra state
+        _ -> loop state
     await extra state = do
         let expires = minimum (deadline options : catMaybes [extra,wake owner state])
         (at,event) <- Port.next (Just expires)
