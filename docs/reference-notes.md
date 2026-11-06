@@ -4055,8 +4055,8 @@ for admission. No equivalence of request timing is claimed.
 The cancellation pipe witness waits idle until a scheduled host cancellation,
 completes cleanup and queries the stopped command counter before motion starts.
 The finite-search witness described below additionally executes a short motion
-before the end-derived request. Neither exercises sampled contact or renewal
-during motion. The request API and cutoff policy remain provisional.
+before the end-derived request. Additional timer-driven variants below exercise
+contact and renewal during motion. The request API and cutoff policy remain provisional.
 
 ## Retaining a finite program's end through lowering
 
@@ -4135,12 +4135,59 @@ The subprocess witness compiles `G1 X1 F60`, transmits the resulting commands
 with lost-ACK replay, reconstructs 80 pulses from the received bytes, stops after
 the retained end and reads counter 80. A second run injects firmware shutdown
 during that readback and checks retention of the stop report and failed owner.
-The fixture withholds periodic reports and uses a lease longer than the motion;
+Those two cases withhold periodic reports and use a lease longer than the motion;
 its independent clock checks that successful readback precedes initial expiry.
-This is a no-contact protocol execution witness, not evidence of mechanical
-accuracy or of timer-driven switch detection. Connected sampled-hit, watchdog
-renewal and multi-motor partial-readback witnesses remain work. The API and
+These are no-contact protocol execution witnesses, not evidence of mechanical
+accuracy. Timer-driven variants follow below. Multi-motor partial-readback
+witnesses remain work. The API and
 finite-preloading policy remain provisional pending Carter's review.
+
+## Stopping time and observation time in connected execution
+
+The pipe fixture now has a small independent timer model in
+`test/integration/TriggerTimers.hs`. It accepts the fixed fixture's wire fields;
+it does not call the host trigger protocol to decide when to stop. The subprocess
+polls for input with a bounded wait, advancing virtual firmware timers even when
+the host sends nothing. Pulse cancellation uses the timer event's coordinate;
+the later report task samples its own current clock. OS polling latency therefore
+delays observation without silently moving the modeled stopping point.
+
+The distinction follows the pinned firmware's
+[`trsync_do_trigger`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L28)
+and [`trsync_task`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/trsync.c#L174):
+the first invokes stop callbacks and wakes a task; the second reports a clock
+read when that task runs. Multiple timer wakeups can coalesce into one report.
+Its timestamp is not a replacement for the contact or stop instant.
+
+Endstop sampling also has two timescales. A first matching sample at `c` starts
+confirmation samples spaced by `s`; with `n` successful samples, the callback
+fires at `c + (n-1)s`. A failed confirmation returns to `c + r`, the next regular
+sampling deadline, where `r` is the rest period. This is the behavior of
+[`endstop_event` and `endstop_oversample_event`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/endstop.c#L28).
+The fixture tests bounce, complete confirmation, expiry replacement, preservation
+of the first reason, and counter-epoch translation. Partitioning the same virtual
+time interval into different observations preserves the stop event, although it
+can change report coalescing. Fixtures keep confirmation spans below the rest
+period and do not claim MCU interrupt-latency or tied-timer ordering equivalence.
+
+The connected scenarios exercise the existing `Search.run` without a separate
+host-side control path:
+
+- A scripted switch changes after the fortieth received pulse. Repeated sampling
+  stops the queue at counter 40; cleanup and readback finish before the motion end.
+- A no-contact move crosses several initial lease lengths. The peer requires
+  actual timeout-update commands and returns counter 80 after normal completion.
+- Losing active reports prevents renewal. Firmware expiry stops the queue during
+  motion, and the host returns the retained `COMMS_TIMEOUT` report and counter.
+- Losing unsolicited inactive reports hides an earlier contact until the host's
+  end-derived stop request. The final firmware reply still reports `ENDSTOP_HIT`,
+  and readback remains 40. Host request time cannot overwrite the earlier event.
+
+The switch is a deterministic fixture input derived from commanded pulses, not a
+model of mechanical compliance, missed steps, electrical noise or physical
+position accuracy. These tests establish the composition's protocol behavior;
+coordinate reconciliation, repeated homing/probing and physical calibration need
+their own semantics and evidence.
 
 ## Remaining review and work
 

@@ -205,9 +205,11 @@ bound that includes dwell and stationary channels. `Host.Klipper.Search` now
 composes finite publication, trigger monitoring, settled cleanup and per-motor
 counter readback on one connection. It checks matching motor sets and sampling
 placement before sending, and retains the current owner and earlier observations
-on failure. Its pipe witness executes a short no-contact move within the initial
-watchdog lease; another injects shutdown during readback. Timer-driven contact
-and renewal during motion still need connected coverage. Position reconciliation,
+on failure. Pipe witnesses cover no contact, timer-driven contact at counter 40,
+renewal through a complete 80-pulse move, firmware expiry when active reports are
+lost, an earlier contact recovered only through the final stop reply, and shutdown
+during readback. The fixture advances firmware timers independently of host
+traffic; it models commanded pulses and a scripted switch. Position reconciliation,
 retract/reprobe and reference establishment remain unfinished host work.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time

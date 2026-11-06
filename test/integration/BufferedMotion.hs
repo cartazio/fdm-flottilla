@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, prepare, publish, Peer, initial, accept, verify, positionAt, halt, requireHalted) where
+module BufferedMotion (Motor, prepare, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -95,6 +95,14 @@ positionAt now (Peer (Just epoch) reversed _) = do
     pulses <- Firmware.executeFrom epoch (reverse reversed)
     pure (sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
         | (direction,at) <- pulses, at <= now])
+
+-- Fixture switch threshold derived from the received pulse stream, independently
+-- of the host's plan. A threshold after n pulses is not a measured tool position.
+pulseAt :: Int -> Peer device -> IO (Maybe (C.Tick device))
+pulseAt count (Peer (Just epoch) reversed _) | count > 0 = do
+    pulses <- Firmware.executeFrom epoch (reverse reversed)
+    pure (case drop (count-1) pulses of (_,at):_ -> Just at; [] -> Nothing)
+pulseAt _ _ = pure Nothing
 
 -- A trigger discards queued pulses and retains the commanded counter.
 halt :: C.Tick device -> Peer device -> IO (Peer device)

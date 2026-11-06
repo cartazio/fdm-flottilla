@@ -19,6 +19,8 @@ import TriggerOwner qualified
 import TriggerComposition qualified
 import PublicationOwner qualified
 import BufferedMotion qualified
+import TriggerTimerChecks qualified
+import TriggerTimers qualified as Timers
 import FixtureClock qualified
 import UARTExchange qualified as UARTPeer
 import Data.ByteString qualified as B
@@ -77,7 +79,8 @@ right = either (fail . show) pure
 
 run :: IO ()
 run = do
-    finished <- timeout 20000000 $ do
+    TriggerTimerChecks.run
+    finished <- timeout 35000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
             observed <- withPeer "identify" $ do
@@ -151,7 +154,7 @@ run = do
                         pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
-            forM_ ["search","search-readback-shutdown"] $ \mode -> withPeer mode $ do
+            forM_ ["search","search-readback-shutdown","search-contact","search-contact-unreported","search-renew","search-timeout"] $ \mode -> withPeer mode $ do
                 connection <- pendingIdentificationWithMetadata
                 now <- Port.now
                 discovered <- Run.identify (Run.Options (C.after (seconds 5) now) Replay.Contiguous)
@@ -278,9 +281,9 @@ searchMotion mode dictionary identified = do
         binding = motorBinding hardware
     batch <- BufferedMotion.prepare "G1 X1 F60\n" binding (freeMoves hardware) tracked setupBy settled
     samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
-    -- This bounded fixture withholds periodic reports, like a lost report.
-    -- Its lease exceeds this short motion, so no renewal is needed to finish.
-    schedule <- liftIO (right (TriggerRuntime.schedule (Preload.earliestStart batch) 60000000 120000000))
+    -- Legacy cases fit within one lease; timed cases must renew to finish.
+    let (period,lease) = if timedPeer mode then (600000,4800000) else (60000000,120000000)
+    schedule <- liftIO (right (TriggerRuntime.schedule (Preload.earliestStart batch) period lease))
     let plan = TriggerRuntime.Plan (stopGroup hardware) (switchInput hardware)
             (TriggerRuntime.motor (Image.objectId binding) :| []) samples schedule
     refused <- Search.run options tracked batch plan {TriggerRuntime.motors=
@@ -290,20 +293,32 @@ searchMotion mode dictionary identified = do
         (case refused of Search.Rejected _ retained -> retained == settled; _ -> False))
     result <- Search.run options tracked batch plan (const (pure ())) (Right ()) settled
     case (mode,result) of
-        ("search",Search.Finished report counters released) -> do
+        (_,Search.Finished report counters released) | mode /= "search-readback-shutdown" -> do
             sample <- liftIO (maybe (fail "search omitted its motor counter") pure
                 (Search.counter (Image.objectId binding) counters))
-            liftIO (check "complete library search executes 80 pulses, stops and reads the retained counter"
-                (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime && QueryOwner.reading sample == 80
-                    && QueryOwner.issuedAt sample >= Tracking.pastTick tracked (Preload.endTick batch)
-                    && FixtureClock.coordinate (QueryOwner.receivedAt sample)
-                        < C.tickPosition (fromInteger (C.tickCount (TriggerRuntime.initialExpiry schedule)))
-                    && Connection.inFlight released == 0 && not (Connection.writePending released)))
+            let count = QueryOwner.reading sample
+                reason = TriggerCodec.triggerReason report
+                cutoff = Tracking.pastTick tracked (Preload.endTick batch)
+            liftIO (check ("search termination and commanded counter: " ++ mode) (case mode of
+                "search-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
+                "search-contact-unreported" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.issuedAt sample >= cutoff
+                "search-timeout" -> reason == TriggerCodec.commsTimeout && count > 0 && count < 80 && QueryOwner.receivedAt sample < cutoff
+                _ -> reason == TriggerCodec.pastEndTime && count == 80 && QueryOwner.issuedAt sample >= cutoff))
+            liftIO (check "cleanup and readback leave no outstanding command or write"
+                (Connection.inFlight released == 0 && not (Connection.writePending released)))
+            when (mode == "search") $ liftIO (check "legacy no-report witness finishes within the initial lease"
+                (FixtureClock.coordinate (QueryOwner.receivedAt sample)
+                    < C.tickPosition (fromInteger (C.tickCount (TriggerRuntime.initialExpiry schedule)))))
         ("search-readback-shutdown",Search.ReadbackRetained report _ 1
             (Run.Stopped (Run.Protocol (QueryOwner.Transport (Connection.Unavailable (Connection.DeviceShutdown _)))) owner)) ->
             liftIO (check "failed readback retains the established stop report and the actual failed query owner"
                 (TriggerCodec.triggerReason report == TriggerCodec.pastEndTime && QueryOwner.release owner == Nothing))
         _ -> liftIO (fail (show result))
+
+timedPeer :: String -> Bool
+timedPeer mode = contactPeer mode || mode `elem` ["search-renew","search-timeout"]
+contactPeer :: String -> Bool
+contactPeer mode = mode `elem` ["search-contact","search-contact-unreported"]
 data Configured device = Configured
     { motorBinding :: Image.Binding BufferedMotion.Motor device
     , switchInput :: EndstopCodec.Input LimitSwitch device
@@ -450,7 +465,7 @@ peerMain :: String -> IO ()
 peerMain mode = do
     mapM_ (\handle -> hSetBinaryMode handle True >> hSetBuffering handle NoBuffering) [stdin,stdout]
     case mode of
-        _ | mode `elem` ["identify","shutdown-on-clock","search","search-readback-shutdown"] -> do
+        _ | mode `elem` ["identify","shutdown-on-clock","search","search-readback-shutdown"] || timedPeer mode -> do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             peer mode (BL.toStrict (Zlib.compress (BL.fromStrict raw))) stdin stdout
         "idle" -> forever (threadDelay 1000000)
@@ -466,15 +481,47 @@ peerMain mode = do
 peer :: String -> B.ByteString -> Handle -> Handle -> IO ()
 peer mode compressed input output = do
     sequence' <- right (W.sequenceNumber 0)
-    loop Stream.empty (sequence',ConfigurationPeer.initial sequence',UARTPeer.initialPeer,BufferedMotion.initial)
+    loop Stream.empty ((sequence',ConfigurationPeer.initial sequence',UARTPeer.initialPeer,BufferedMotion.initial),Timers.empty)
   where
-    loop decoder expected = do
-        bytes <- B.hGetSome input 4096
-        unless (B.null bytes) $ do
-            let (events,next) = Stream.feed bytes decoder
-            frontier <- foldM respond expected [frame | Stream.Received _ frame <- events]
-            loop next frontier
-    respond state@(expected,configuration,registers,motion) frame = do
+    loop decoder prior = do
+        current <- advance prior
+        -- Bounded polling wakes the MCU timers even when the host is silent.
+        -- The virtual event coordinates, not this polling latency, stop pulses.
+        ready <- if timedPeer mode then hWaitForInput input 5 else pure True
+        if not ready then loop decoder current else do
+            bytes <- B.hGetSome input 4096
+            unless (B.null bytes) $ do
+                let (events,next) = Stream.feed bytes decoder
+                frontier <- foldM respond current [frame | Stream.Received _ frame <- events]
+                loop next frontier
+    advance pair@((sequence',configuration,registers,motion),timers)
+        | not (timedPeer mode) = pure pair
+        | otherwise = do
+            now <- FixtureClock.sample
+            contact <- if contactPeer mode then BufferedMotion.pulseAt 40 motion else pure Nothing
+            let high at = maybe True (at <) contact
+                (events,next) = Timers.advance high now timers
+            state <- foldM event (sequence',configuration,registers,motion) events
+            pure (state,next)
+    event state@(sequence',configuration,registers,motion) = \case
+        Timers.Stopped at group why -> do
+            let attached = ConfigurationPeer.armedMotors group configuration
+            (_,changed) <- right (ConfigurationPeer.execute [27,group,why] configuration)
+            stopped <- foldM (\moving motor -> do
+                check "timer stop names the configured fixture motor" (motor == 1)
+                BufferedMotion.halt at moving) motion attached
+            pure (sequence',changed,registers,stopped)
+        Timers.Report group active why at -> do
+            -- Lose active reports to exercise expiry, or inactive reports to
+            -- force discovery of an earlier contact through the final Fire reply.
+            unless (active && mode == "search-timeout" || not active && mode == "search-contact-unreported") $ do
+                payload <- right (W.payload (B.concat (map (W.encodeWord32 W.NativeBits)
+                    [29,group,if active then 1 else 0,why,C.wireValue (C.lowWord at)])))
+                B.hPut output (W.encodeFrame (W.frame sequence' payload))
+                hFlush output
+            pure state
+    respond prior frame = do
+        (state@(expected,configuration,registers,motion),timers) <- advance prior
         let accepted = W.frameSequence frame == expected
             frontier = if accepted then W.nextSequence expected else expected
             body = W.payloadBytes (W.framePayload frame)
@@ -519,6 +566,8 @@ peer mode compressed input output = do
                     let attached = ConfigurationPeer.armedMotors group configuration
                     check "cleanup disables the fixture endstop before firing"
                         (ConfigurationPeer.samplingGroup 2 configuration == Nothing)
+                    when (contactPeer mode || mode == "search-renew") $
+                        check "the connected motion received watchdog renewals" (Timers.renewals timers >= 2)
                     (raw,changed) <- right (ConfigurationPeer.execute fields configuration)
                     at <- FixtureClock.sample
                     stopped <- foldM (\moving motor -> do
@@ -568,12 +617,17 @@ peer mode compressed input output = do
             encoded = (if extra then W.encodeFrame (W.frame frontier unrelated) else B.empty)
                 <> W.encodeFrame (W.frame frontier reply)
                 <> (if triggered then W.encodeFrame (W.frame frontier W.emptyPayload) else B.empty)
+        let (_,changedConfiguration,changedRegisters,changedMotion) = next
+        now <- FixtureClock.sample
+        nextTimers <- if timedPeer mode && accepted && case W.decodeInt32 body of
+                Right (tag,_) -> tag `elem` [21,25,26,27]; _ -> False
+            then do fields <- integers body; pure (Timers.command now fields timers)
+            else pure timers
         unless dropAck $ do
             B.hPut output (B.take 2 encoded)
             B.hPut output (B.drop 2 encoded)
             hFlush output
-        let (_,changedConfiguration,changedRegisters,changedMotion) = next
-        pure (frontier,changedConfiguration,changedRegisters,changedMotion)
+        pure ((frontier,changedConfiguration,changedRegisters,changedMotion),nextTimers)
     clockReply full state body = do
         (_,rest) <- right (W.decodeWord32 body)
         check "clock query contains no trailing arguments" (B.null rest)

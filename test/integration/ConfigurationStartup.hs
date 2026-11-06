@@ -35,10 +35,9 @@ import UARTExchange qualified
 data Motor = Motor Word32 Word32 Word32 Word32 (Maybe Word32) deriving (Eq,Show)
 data Uart = Uart Word32 Word32 Word32 Word32 deriving (Eq,Show)
 data Endstop = Endstop Word32 Word32 (Maybe Word32) deriving (Eq,Show)
--- This peer implements explicit triggers with no sampled switch or timeout
--- scheduler. Connected tests either cancel before the first report timer or
--- finish a short motion within the initial lease while withholding reports.
--- They admit timer fields but do not test timer-driven switch detection here.
+-- This component tracks allocation, attachments and first-reason retention.
+-- HandleTransport combines it with TriggerTimers for timer-driven scenarios;
+-- direct configuration tests do not advance firmware timers.
 data Trigger = Trigger Bool Word32 [Word32] deriving (Eq,Show)
 data Peer = Peer
     { expected :: W.Sequence, capacity :: Maybe Word32
