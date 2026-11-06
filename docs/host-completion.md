@@ -110,8 +110,8 @@ fixed entry anchor. Existing mixed-program tests now compare every split across
 separate sessions; a ten-move straight path exercises lazy releases with input
 batches of one through five moves, nonzero joining speed, final draining and
 failure retention. These checks do not establish behaviour for every mixed
-geometry or floating-point reconciliation boundary. Online transformation,
-joint frontend admission and device execution remain unfinished.
+geometry or floating-point reconciliation boundary. Joint frontend admission now
+has the candidate below; online transformation and device execution remain unfinished.
 
 ### Why release is explicit
 
@@ -172,16 +172,22 @@ an explicit effective boundary and treatment of overlapping support.
 
 ## Candidate 2: admission shared by frontend and planner
 
-The frontend and planner remain separate libraries. Their host composition
-commits their new states together for each accepted command:
+The frontend and planner remain separate libraries. Their candidate host
+composition now commits their new states together for each accepted command:
 
 ```haskell
-data AdmissionSession              -- private frontend + planner state
+-- Fleetholm.Host.Admission (qualified as Admission)
+data Session                      -- private frontend + planner state
 
-admitCommand
+command
   :: GCode.Command
-  -> AdmissionSession
-  -> Report AdmissionSession
+  -> Session
+  -> Report ([Located Compile.Event], Session)
+
+program
+  :: IR.Program GCode.Block
+  -> Session
+  -> Report ([Located Compile.Event], Session)
 ```
 
 This sketch reuses the existing diagnostic report shape. Decode/preparation can
@@ -189,13 +195,18 @@ accumulate independent errors; state-dependent commands execute in order. On
 rejection, neither new session escapes. Already published work remains untouched.
 Release is a subsequent operation; successful admission is not execution.
 
-`admitCommand` is the compatibility adapter, not the sole entry to the planner.
-Native library callers submit typed IR without encoding G-code. A design choice
-still needing review is how native motion and G-code share the logical position:
-the current `GCode.lower` updates frontend position for embedded native moves.
-Either retain one shared admission owner for mixed input, or explicitly separate
-sessions and require a checked handover. Two silently divergent positions are not
-a useful embedding contract.
+`command` is the compatibility adapter, not the sole entry to the planner.
+Native library callers submit typed IR through `program` without encoding
+G-code. This candidate uses the existing `GCode.lower` contract: native moves
+update the frontend's accepted position while preserving its modal settings.
+Both states remain private to one admission session. Separate sessions with a
+checked handover remain an alternative for review.
+
+Integration checks cover a valid move, rejected relative move and valid relative
+continuation; native motion followed by relative G-code; warning retention on
+machine rejection; an atomic embedded block that tentatively drains, saves state
+and then fails; ordered completion barriers; and lazy release before source EOF.
+The emitted events are planning output, not device-execution evidence.
 
 Default proposal: command-by-command admission for an interactive host. Atomic
 prepared blocks remain available for callers who deliberately want them. Macro

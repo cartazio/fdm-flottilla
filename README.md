@@ -360,6 +360,12 @@ compatibility surfaces, missing controller semantics, and concrete proposals for
 persistent planning/admission/execution. It distinguishes implemented components
 from connected services and keeps the full-host and six-axis goals visible.
 
+`Host.Admission` is a provisional persistent frontend/planner composition. It
+accepts a command or an atomic mixed native-IR/G-code program, returning newly
+released planning events and both updated states together. Rejection retains
+diagnostics without exposing either tentative state. Explicit lazy/draining
+release uses the retained compiler session; this is not yet a live job runner.
+
 [Reference notes](docs/reference-notes.md) describe the existing experiments and
 their limits. These are working notes, not a finished architecture specification.
 Passing tests is evidence about behavior, not approval of a design.

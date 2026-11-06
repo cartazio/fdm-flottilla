@@ -43,6 +43,7 @@ import Preload qualified
 import Trigger qualified
 import TriggerAdmission qualified
 import Contact qualified
+import Admission qualified
 
 check :: String -> Bool -> IO ()
 check label condition = unless condition (fail label)
@@ -61,6 +62,7 @@ main = do
 integration :: IO ()
 integration = do
     IO.hSetBuffering IO.stdout IO.LineBuffering
+    Admission.run
     Configuration.run
     ConfigurationCLI.run
     ShaperConfiguration.run
