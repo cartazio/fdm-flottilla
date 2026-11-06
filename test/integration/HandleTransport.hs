@@ -92,7 +92,7 @@ right = either (fail . show) pure
 run :: IO ()
 run = do
     TriggerTimerChecks.run
-    finished <- timeout 35000000 $ do
+    finished <- timeout 40000000 $ do
             raw <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
             expected <- right (Dictionary.parse raw)
             observed <- withPeer "identify" $ do
@@ -168,7 +168,7 @@ run = do
                         pure dictionary
                     Run.Stopped problem _ -> liftIO (fail (show problem))
             check "real pipe I/O identifies the same firmware dictionary" (observed == expected)
-            forM_ ["search","search-readback-shutdown","search-contact","search-contact-unreported","search-renew","search-timeout",
+            forM_ ["search","search-readback-shutdown","search-contact","search-contact-confirmation","search-contact-unreported","search-renew","search-timeout",
                     "search-multi-contact","search-multi-readback-shutdown"] $ \mode -> withPeer mode $ do
                 connection <- pendingIdentificationWithMetadata
                 now <- Port.now
@@ -295,7 +295,9 @@ searchMotion mode dictionary identified = do
     let setupBy = C.after (seconds 2) now
         options = Search.Options setupBy (C.after (seconds 7) now) Replay.Contiguous
         binding = motorBinding hardware
-        source = if multiPeer mode then "G1 X1 Y0.5 F60\n" else "G1 X1 F60\n"
+        source | multiPeer mode = "G1 X1 Y0.5 F60\n"
+               | mode == "search-contact-confirmation" = "G1 X1 F300\n"
+               | otherwise = "G1 X1 F60\n"
     (profile,lowering,program) <- BufferedMotion.preparePlan source tracked setupBy settled
     output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) program))
     (before,observed) <- sampleQuery (QueryCodec.StepperPosition (Image.objectId binding)) settled
@@ -309,7 +311,8 @@ searchMotion mode dictionary identified = do
             pure (Just (Preload.channel other otherOutput,expectedOther),next)
     batch <- liftIO (right (Preload.assemble (freeMoves hardware)
         (Preload.channel binding output :| [channel | Just (channel,_) <- [trackedSecond]])))
-    samples <- liftIO (right (EndstopCodec.sampling 180 4 12000 False))
+    let samplePeriod = if mode == "search-contact-confirmation" then 12000 else 180
+    samples <- liftIO (right (EndstopCodec.sampling samplePeriod 4 12000 False))
     -- Legacy cases fit within one lease; timed cases must renew to finish.
     let (period,lease) = if timedPeer mode then (600000,4800000) else (60000000,120000000)
     schedule <- liftIO (right (TriggerRuntime.schedule (Preload.earliestStart batch) period lease))
@@ -337,6 +340,7 @@ searchMotion mode dictionary identified = do
                     && QueryOwner.receivedAt reconciled == QueryOwner.receivedAt sample))
             liftIO (check ("search termination and commanded counter: " ++ mode) (case mode of
                 "search-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
+                "search-contact-confirmation" -> reason == TriggerCodec.endstopHit && count == 41 && QueryOwner.receivedAt sample < cutoff
                 "search-multi-contact" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.receivedAt sample < cutoff
                 "search-contact-unreported" -> reason == TriggerCodec.endstopHit && count == 40 && QueryOwner.issuedAt sample >= cutoff
                 "search-timeout" -> reason == TriggerCodec.commsTimeout && count > 0 && count < 80 && QueryOwner.receivedAt sample < cutoff
@@ -371,6 +375,14 @@ searchMotion mode dictionary identified = do
                     (not (QueryCodec.reportedHoming (QueryOwner.reading endstopRead))
                         && Contact.firstSampleTick contact == C.tick first
                         && Contact.confirmationTick contact == C.tick (first+EndstopCodec.confirmationTicks samples)))
+                let firstIndex = Host.scheduledIndexAt output (Contact.firstSampleTick contact)
+                    confirmingIndex = Host.scheduledIndexAt output (Contact.confirmationTick contact)
+                liftIO (check "compiled historical indices distinguish the candidate from the final sampled stop"
+                    (Steps.stepCount firstIndex == 40 && confirmingIndex == QueryOwner.reading reconciled))
+                when (mode == "search-contact-confirmation") $ liftIO $ do
+                    check "confirmation travel is retained rather than assigned to the first contact sample"
+                        (Steps.stepCount confirmingIndex-Steps.stepCount firstIndex == 1)
+                    putStrLn "probe timing: first sample at index 40, confirming sample and stopped readback at 41 (12.5 micrometres of commanded travel)"
                 pure next
             when (mode == "search-contact") (retractMotion hardware (QueryOwner.reading reconciled) contactRead)
         ("search-readback-shutdown",Search.ReadbackRetained report _ 1
@@ -461,7 +473,7 @@ moveFromIndex hardware initial displacement speed detection connection = do
 timedPeer :: String -> Bool
 timedPeer mode = contactPeer mode || mode `elem` ["search-renew","search-timeout"]
 contactPeer :: String -> Bool
-contactPeer mode = multiPeer mode || mode `elem` ["search-contact","search-contact-unreported"]
+contactPeer mode = multiPeer mode || mode `elem` ["search-contact","search-contact-confirmation","search-contact-unreported"]
 multiPeer :: String -> Bool
 multiPeer mode = mode `elem` ["search-multi-contact","search-multi-readback-shutdown"]
 data Configured device = Configured

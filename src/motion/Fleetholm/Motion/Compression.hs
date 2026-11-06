@@ -1,7 +1,7 @@
 {-# LANGUAGE RoleAnnotations #-}
 -- Exact integer feasibility for step-command runs. Author: Carter Schonwald
 module Fleetholm.Motion.Compression
-    ( Run, run, CommandProblem (..), intervalTicks, pulseCount, incrementTicks, expand, lastTick
+    ( Run, run, CommandProblem (..), intervalTicks, pulseCount, incrementTicks, expand, lastTick, countThrough
     , Window, window, lower, upper, ErrorLimit, maxEarlyTicks, earlyWindows, Problem (..)
     , Choice (..), fitPrefix
     , Chunk, anchor, direction, command, requests, timingWindows, compress
@@ -54,6 +54,24 @@ expand start r = at 1 :| map at [2..pulseCount r]
 
 lastTick :: C.Tick device -> Run device -> C.Tick device
 lastTick start r = C.tick (C.tickCount start + offset r (pulseCount r))
+
+-- Rank in the emitted schedule, including a pulse exactly at the queried tick.
+-- Validated intervals are positive even when their increment is negative, so
+-- offset is strictly increasing on [0,count]. Binary search uses integer
+-- arithmetic and at most 16 refinements; no pulse list or square root is needed.
+countThrough :: C.Tick device -> Run device -> C.Tick device -> Int
+countThrough start r at
+    | elapsed < intervalTicks r = 0
+    | elapsed >= offset r count = count
+    | otherwise = search 0 count
+  where
+    elapsed = C.tickCount at-C.tickCount start
+    count = pulseCount r
+    search lo hi
+        | lo == hi = lo
+        | offset r middle <= elapsed = search middle hi
+        | otherwise = search lo (middle-1)
+      where middle = (lo+hi+1) `div` 2
 
 type role Window nominal
 data Window device = Window !(C.Tick device) !(C.Tick device) deriving (Eq, Show)

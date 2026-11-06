@@ -230,6 +230,12 @@ the first qualifying sample's scheduled tick from the confirming sample's tick,
 rejects ambiguous epochs, and does not substitute the report-delivery clock.
 Connected tests recover this evidence after cleanup, including delayed discovery
 of the stop. These coordinates do not measure mechanical contact or interrupt latency.
+`Host.scheduledIndexAt` queries the emitted command schedule at either recovered
+tick without expanding its pulses. A connected 5 mm/s approach with a deliberately
+chosen 3 ms confirmation span places the first sample at index 40 and confirmation
+and stopped readback at 41: 12.5 micrometres of commanded travel at 80 steps/mm.
+This distinguishes contact sampling from stopped position; it does not establish
+physical positioning accuracy or identify execution from the schedule alone.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

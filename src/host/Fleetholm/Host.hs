@@ -3,7 +3,7 @@
 module Fleetholm.Host
     ( Report (..), Notice (..), Problem (..), Plan, path, fromIR, gcode
     , Lowering (..), ChannelProblem (..), channel, schedule, scheduledChannel, jointChannel, Attribution (..)
-    , Output, anchorTick, endTick, events, finalCursor, Event (..), Instruction (..), instructions
+    , Output, anchorTick, endTick, events, finalCursor, scheduledIndexAt, Event (..), Instruction (..), instructions
     ) where
 
 import Data.Bifunctor (first)
@@ -95,6 +95,21 @@ endTick :: Output dimension source actuator device -> Clock.Tick device
 endTick (Output _ end _ _) = end
 finalCursor :: Output dimension source actuator device -> Steps.Cursor dimension actuator
 finalCursor (Output _ _ _ cursor) = cursor
+
+-- Right-continuous step-index denotation of the emitted command schedule, with
+-- constant exterior positions. Work is per compressed run, not per pulse.
+-- Source waits remain execution obligations. This does not assert submission,
+-- execution after a stop, GPIO timer tie order, or physical actuator position.
+scheduledIndexAt :: Output dimension source actuator device -> Clock.Tick device -> Steps.StepIndex actuator
+scheduledIndexAt output at = Steps.stepIndex (final - foldl' remaining 0 (events output))
+  where
+    final = Steps.stepCount (Steps.index (finalCursor output))
+    remaining total (Await _) = total
+    remaining total (Run chunk) = total + sign * toInteger future
+      where
+        run = Compression.command chunk
+        future = Compression.pulseCount run - Compression.countThrough (Compression.anchor chunk) run at
+        sign = case Compression.direction chunk of Steps.Forward -> 1; Steps.Backward -> -1
 
 -- The nominal path is deliberately explicit: this entry point does not yet
 -- compose input shaping or pressure advance. No pulse cancellation is hidden.

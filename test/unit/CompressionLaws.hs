@@ -21,6 +21,7 @@ right = either (fail . show) pure
 
 run :: IO ()
 run = do
+    rankChecks
     tolerance <- right (K.maxEarlyTicks 0)
     let inputs = [P.request (C.tick t) S.Forward () :: P.Request Motor Device () | t <- [1000,2001,3003,4006]]
     chunks <- right (K.compress K.LatestEnd tolerance (C.tick 0) inputs)
@@ -45,6 +46,23 @@ run = do
     putStrLn "compression: 486 exhaustive integer-search cases; decoded timing bounds, direction boundaries, 65535-count splitting and provenance passed"
     putStrLn ("compression: 45 native scenarios / 7200 requests; native/latest-end/smallest-increment run counts="
         ++ show (native,latest,smallest) ++ "; native suffixes with a strictly longer feasible prefix=" ++ show better)
+
+-- Independent oracle: integrate successive intervals, rather than invert the
+-- candidate's quadratic offset. Include both sides of every pulse boundary.
+rankChecks :: IO ()
+rankChecks = do
+    forM_ [(epoch,interval,count,increment) | epoch <- [0,4294966296], interval <- [120,1200,12000],
+            count <- [1,2,8,32], increment <- [-3,0,3]] $ \(epoch,interval,count,increment) -> do
+        command <- right (K.run interval count increment :: Either (NonEmpty K.CommandProblem) (K.Run Device))
+        let ticks = drop 1 (scanl (+) epoch [interval+toInteger i*increment | i <- [0..count-1]])
+            queries = epoch-1 : epoch : concat [[tick-1,tick,tick+1] | tick <- ticks]
+        forM_ queries $ \query -> check "compressed rank equals independently accumulated pulse prefixes"
+            (K.countThrough (C.tick epoch) command (C.tick query) == length (takeWhile (<=query) ticks))
+    -- Protocol count boundary, not an engineering travel/precision example.
+    longest <- right (K.run 120 65535 0 :: Either (NonEmpty K.CommandProblem) (K.Run Device))
+    forM_ [0,1,65534,65535] $ \count ->
+        check "rank covers the full command count without expanding it"
+            (K.countThrough (C.tick 0) longest (C.tick (120*toInteger count)) == count)
 
 pipeline :: IO ()
 pipeline = do

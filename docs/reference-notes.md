@@ -4389,6 +4389,69 @@ samples, including delayed discovery through the final stop reply. Compile-fail
 probes protect sensor/device identity and the recovered tick fields. The operation
 and API remain provisional.
 
+## Querying the emitted schedule at a sampling tick
+
+Recovering a sampling tick becomes useful to homing only when we can relate it
+to motion. `Host.scheduledIndexAt` gives the commanded step index at a tick in
+an existing `Host.Output`. Its denotation includes a pulse exactly at that tick
+and holds the initial/final index outside the scheduled pulses. This is a query
+of the emitted schedule, conditional on execution when used to interpret an
+observation. It is not an encoder reading or an execution receipt.
+
+For a compressed run with initial interval `a`, interval increment `b`, and `N`
+pulses, the offset of pulse `k` from the run anchor is
+
+```text
+T(k) = k*a + k*(k-1)*b/2,       0 <= k <= N.
+T(k+1) - T(k) = a + k*b > 0,    0 <= k < N.
+```
+
+The second line follows from the command constructor's positive-interval
+invariant, including when `b` is negative. Therefore the number of pulses through
+relative tick `u` is `max ({0} union {k | 1 <= k <= N, T(k) <= u})`.
+`Compression.countThrough` finds it by integer binary search. At most 16 refinements suffice for the
+protocol's maximum 65535-pulse run. Ticks before the first pulse or after the
+last pulse take constant work. No pulse list or floating-point root is needed.
+This exactness belongs to the discrete command language, not to physical motion.
+
+Let `sigma_j` be the direction sign of run `j`, `N_j` its pulse count and
+`rank_j(t)` its count through tick `t`. The final cursor already supplies `nEnd`,
+so the whole output's index is
+
+```text
+n(t) = nEnd - sum_j sigma_j * (N_j - rank_j(t)).
+```
+
+Counting future signed pulses backward from the final index avoids independently
+storing another starting index. The fold visits compressed runs, not individual
+pulses. Dwell and source barriers preserve the scheduled coordinates; barriers
+still impose execution obligations. The query does not say that any command was
+submitted, that motion continued after a stop, or how simultaneous GPIO and
+endstop callbacks were ordered.
+
+The pinned
+[`stepcompress_find_past_position`](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/klippy/chelper/stepcompress.c#L591)
+answers a related query over retained history, using division or a quadratic
+root within a run. Our query presently covers one compiled output. It does not
+yet provide the persistent history, retirement, or position-reset markers of a
+running controller; a successful local query is not evidence that those runtime
+responsibilities are complete.
+
+The unit oracle independently adds successive intervals and counts prefixes at
+every pulse boundary and adjacent tick, with both signs of interval increment
+and translated clock epochs. Integration compares the output query with decoded
+commands across reversal, dwell, a source barrier, stationary channels and a
+shifted grid origin. Neither oracle infers a physical coordinate from a counter.
+
+The connected witness requests a 5 mm/s approach with 80 steps/mm, sampling every
+1 ms and requiring four matching samples. That deliberately selected 3 ms
+confirmation span makes the distinction observable: the recovered first sample
+maps to index 40, while confirmation and the independently queried stopped counter
+map to 41. The difference is 12.5 micrometres of commanded travel. It is not a
+claim about Klipper's default sampling period, physical contact accuracy or
+interrupt-latency bounds. Reference assignment and homing policy remain separate
+unfinished operations, and these query APIs remain provisional.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic

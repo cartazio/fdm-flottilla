@@ -26,6 +26,7 @@ import Fleetholm.Runtime.Klipper.Connection qualified as Connection
 import Fleetholm.Runtime.Klipper.Query qualified as Query
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Replay qualified as Replay
+import Firmware qualified
 
 data Linear
 data Reversed
@@ -58,9 +59,23 @@ run dictionary now connection metadata = do
                 (C.clock (Host.printOrigin prototype) (C.tickPosition 0) rate) (C.tick 0)
                 (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
         let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "return.gcode"
-                "G1 X1 F60\nG1 X0\n"
+                "G1 X1 F60\nG4 P20\nM400\nG1 X0\n"
         (program,_) <- right compiled
         output <- right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) program)
+        -- This is the nominal emitted schedule: source waits are obligations
+        -- for execution, not changes to the command stream's encoded ticks.
+        pulses <- Firmware.executeFrom (Host.anchorTick output)
+            [command | Host.Device command <- Host.instructions output]
+        stationary <- right (Host.channel lowering Path.MotorB (Sim.grid profile) (Steps.stepIndex 0) program)
+        let queryTicks = C.tick (-1) : Host.endTick output : C.tick (C.tickCount (Host.endTick output)+1)
+                : concat [[C.tick (C.tickCount at-1),at,C.tick (C.tickCount at+1)] | (_,at) <- pulses]
+            oracle at = sum [case direction of Steps.Forward -> 1; Steps.Backward -> -1
+                            | (direction,tick) <- pulses, tick <= at]
+        forM_ queryTicks $ \at -> do
+            check "historical index agrees with decoded pulses through return, dwell and source barrier"
+                (Steps.stepCount (Host.scheduledIndexAt output at) == oracle at)
+            check "a stationary channel retains its scheduled index"
+                (Steps.stepCount (Host.scheduledIndexAt stationary at) == 0)
         forM_ [0,200,-200] $ \offset -> do
             before <- sample binding offset now
             expected <- right (Position.expect binding output before)
@@ -83,6 +98,8 @@ run dictionary now connection metadata = do
         pitch <- right (Steps.pitch (millimetres (1/80)))
         shifted <- right (Host.channel lowering Path.MotorA
             (Steps.grid pitch (millimetres (-1))) (Steps.stepIndex 80) program)
+        forM_ queryTicks $ \at -> check "historical index respects a shifted grid-index origin"
+            (Steps.stepCount (Host.scheduledIndexAt shifted at) == 80+oracle at)
         before <- sample binding 200 now
         after <- sample binding (200+sign*40) (C.after (seconds 1) now)
         expected <- right (Position.expect binding shifted before)
