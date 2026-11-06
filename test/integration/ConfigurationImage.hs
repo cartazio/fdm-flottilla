@@ -99,11 +99,42 @@ run = do
     let duplicate = compile ((,) <$> Image.stepper (spec 50 "same" "PA0" "PA1")
             <*> Image.stepper (spec 60 "same" "PA2" "PA3"))
     check "duplicate declaration labels report both origins"
-        (case duplicate of Report _ (Left problems) -> length (filter ((== "duplicate-actuator") . diagnosticCode) (NE.toList problems)) == 2; _ -> False)
+        (case duplicate of Report _ (Left problems) -> length (filter ((== "duplicate-object") . diagnosticCode) (NE.toList problems)) == 2; _ -> False)
     let tooMany = compile (traverse Image.stepper [spec i (T.pack (show i)) "PA0" "PA1" | i <- [1..256]])
     check "allocation-count overflow is diagnosed before any object identity can wrap"
         (length (filter ((== "object-capacity") . diagnosticCode) (reportDiagnostics tooMany)) == 1)
     configTags <- right (Config.resolve dictionary)
+    let uart wiring period = Image.Uart (Located (at 80) "uart") wiring True (Located (at 83) period)
+        one = Image.SingleWire (Located (at 81) "PA3")
+        two = Image.TwoWire (Located (at 81) "PA3") (Located (at 82) "PA4")
+        inspect = map diagnosticCode . reportDiagnostics
+    _ <- success (compile (Image.uart (uart one (seconds (1/40000)))))
+    twoWire <- success (compile (Image.uart ((uart two (seconds (1/40000))) {Image.uartPullUp=False})))
+    check "two-wire setup preserves distinct RX/TX and explicit pull-up choice"
+        (case Image.creation twoWire of [_,body,_] -> W.payloadBytes body == B.pack [9,0,3,0,4,130,44]; _ -> False)
+    let collision = compile ((,) <$> Image.stepper (spec 90 "motor" "PA3" "PA7")
+            <*> Image.uart (uart one (seconds (1/40000))))
+    check "UART pin ownership participates in the common object resource check"
+        (length (filter (== "pin-conflict") (inspect collision)) == 2)
+    let aliased = Image.TwoWire (Located (at 81) "PA3") (Located (at 82) "STEP_ALIAS")
+        collidingBus = Image.compile (at 1) alias Stepper.RoundUpNominal token (Image.uart (uart aliased (seconds (1/40000))))
+    check "two-wire declaration cannot hide a single physical pad behind aliases"
+        (length (filter (== "pin-conflict") (inspect collidingBus)) == 2)
+    let invalidBus = uart (Image.TwoWire (Located (at 81) "PA3") (Located (at 82) "MISSING")) (seconds 0)
+        invalidImage = compile ((,) <$> Image.stepper (spec 90 "motor" "PA3" "PA7") <*> Image.uart invalidBus)
+    check "known UART pin claims survive independent pin and bit-period errors"
+        (length (filter (== "pin-conflict") (inspect invalidImage)) == 2
+            && "invalid-pin" `elem` inspect invalidImage && "uart-bit-period" `elem` inspect invalidImage)
+    forM_ [seconds (-1),seconds 0,seconds (1/24000000)] $ \period ->
+        check "nonpositive or sub-tick UART periods are rejected"
+            ("uart-bit-period" `elem` inspect (compile (Image.uart (uart one period))))
+    check "UART period rounding is reported separately from pulse rounding"
+        ("uart-bit-period-rounded" `elem` inspect (compile (Image.uart (uart one (seconds (1/9000))))))
+    let reservedBus = Image.compile (at 1) reserved Stepper.RoundUpNominal token (Image.uart (uart one (seconds (1/40000))))
+    check "UART honors firmware pin reservations" ("reserved-pin" `elem` inspect reservedBus)
+    check "all object families share the label namespace"
+        (length (filter (== "duplicate-object") (inspect (compile ((,) <$> Image.stepper (spec 90 "uart" "PA0" "PA1")
+            <*> Image.uart (uart one (seconds (1/40000))))))) == 2)
     let firmware constants = right (Dictionary.parse (T.encodeUtf8 (T.replace "\"MCU\": \"synthetic\""
             ("\"MCU\":\"synthetic\"" <> constants) (T.decodeUtf8 bytes))))
         fast = (spec 70 "fast" "PA0" "PA1")

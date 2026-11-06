@@ -14,6 +14,8 @@ import Data.Int (Int32)
 import Data.Text (Text)
 import Data.Word (Word32)
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
+import Fleetholm.Backend.Klipper.Pin (Pin)
+import Fleetholm.Backend.Klipper.Pin qualified as Pin
 import Fleetholm.Backend.Klipper.StepperCommand qualified as C
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as Clock
@@ -21,8 +23,6 @@ import Fleetholm.Mechanics
 
 type role Tag nominal
 newtype Tag device = Tag Int32 deriving (Eq,Show)
-type role Pin nominal
-newtype Pin device = Pin Word32 deriving (Eq,Show)
 type role PulseTicks nominal
 newtype PulseTicks device = PulseTicks Word32 deriving (Eq,Show)
 -- Canonical host encodings. BothEdges still requires board/driver capability
@@ -42,11 +42,11 @@ resolve dictionary = Tag <$> D.commandId
     "config_stepper oid=%c step_pin=%c dir_pin=%c invert_step=%c step_pulse_ticks=%u" dictionary
 
 pin :: D.Dictionary -> Text -> Either Problem (Pin device)
-pin dictionary name = Pin <$> first Dictionary (D.enumerationValue "pin" name dictionary)
+pin dictionary name = first Dictionary (Pin.resolve dictionary name)
 -- The firmware decoder retains uint32 pin arguments, including Linux GPIO
 -- identities above 255, despite the schema's percent-c format annotation.
 pinNumber :: Pin device -> Word32
-pinNumber (Pin value) = value
+pinNumber = Pin.number
 pulseTickCount :: PulseTicks device -> Word32
 pulseTickCount (PulseTicks value) = value
 
@@ -82,7 +82,7 @@ decode (Tag expected) oid bytes = do
             (mode,afterMode) <- signed afterDirection
             mode' <- case mode of 0 -> Right Rising; 1 -> Right Falling; -1 -> Right BothEdges; _ -> Left (InvalidEdge mode)
             (width,rest) <- word afterMode
-            pure (Setup oid (Pin step) (Pin direction) mode' (PulseTicks width),rest)
+            pure (Setup oid (Pin.fromNumber step) (Pin.fromNumber direction) mode' (PulseTicks width),rest)
   where
     word = first IntegerFailure . W.decodeWord32
     signed = first IntegerFailure . W.decodeInt32

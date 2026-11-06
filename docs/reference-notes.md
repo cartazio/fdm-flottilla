@@ -3133,7 +3133,8 @@ alone does not establish output capability or physical timing.
 
 Integration now connects configuration text, this elaborator, image compilation,
 runtime execution, wire delivery and application traffic through the returned
-binding. The fresh image contains one stepper at object zero. Matching attachment
+binding. The fresh image contains a stepper at object zero and a single-wire
+UART bus at object one. Matching attachment
 executes its compiled zero-clock restart before a distinct fixture initialization
 clock, making ordering observable. Separate checks compile an `X/Y/Z/A/B/C`
 roster, verify heterogeneous bindings, polarity, alias conflicts, reservations,
@@ -3264,10 +3265,53 @@ peer injects a dropped write and IFCNT rollover. Other tests cover every single
 bit corruption of representative chip replies, all UART framing bits, bounded
 read/write failures, wrong register readback, counter interference, and transport
 failure after a side effect. GHC checks bus/schema device roles and accessor
-opacity. The bus object in this witness is explicitly preconfigured; the test
-does not exercise `config_tmcuart`, shared-pin admission, bus/mux arbitration,
-live connection response ownership or physical driver timing. Those remain
-required integration work, along with the rest of the driver's initialization.
+opacity. The bus binding now comes from the same compiled object image as the
+stepper. A separate startup witness executes that image through the existing
+connection owner. The register peer still substitutes for live bus/mux
+arbitration, connection response ownership and physical driver timing. Those
+remain required integration work, along with the rest of driver initialization.
+
+### UART objects in the configuration compiler
+
+`Image.uart` takes a located object name, wiring, pull-up choice and nominal bit
+period. `SingleWire pin` owns one physical resource and emits it in both RX and
+TX fields. `TwoWire rx tx` owns two distinct resources; aliases resolving to the
+same physical pin are rejected for this explicit two-wire declaration. A future
+Klipper frontend must normalize equal resolved RX/TX settings to `SingleWire`.
+This distinction follows the firmware's
+[single-wire selection](https://github.com/Klipper3d/klipper/blob/0cee841e31d701595b3e509a0b502f6e320f52a8/src/tmcuart.c#L173),
+which compares the numeric pin identities. Multiple addressed drivers should
+reuse the resulting bus binding; redeclaring a bus does not bypass pin ownership.
+Address uniqueness and mux-channel admission are not yet implemented.
+
+The common builder now factors object-number reservation, name validation,
+pin claims and validated command emission. Steppers and UARTs use the same
+allocation sequence and resource inventory. Known pin claims remain visible
+when another field fails, so an invalid UART period or unknown TX pin does not
+hide an RX collision with a stepper. No image or bindings are published when
+any declaration fails. Empty and duplicate names use the general diagnostic
+codes `empty-object` and `duplicate-object`. The builder remains applicative;
+these internal helpers do not introduce a runtime-effect AST or expose a new
+monadic dependency between declarations.
+
+`Backend.Klipper.Pin` now carries the shared nominal device-indexed pin type.
+The stepper codec reexports its previous pin API, while UART setup uses the same
+identity directly. `TMCUART.BitTime` separately represents a positive uint32
+tick count. Conversion follows the pinned host's truncation of the nominal bit
+period and reports any rounding. At 12 MHz, 40 kbaud gives exactly 300 ticks;
+9 kbaud gives 1333 ticks after truncation. Nonpositive periods and positive
+periods below one tick are rejected. This establishes a representable nominal
+configuration, not baud accuracy under oscillator variation or firmware latency.
+The step-pulse rounding choice does not control UART timing.
+
+The 96 unknown-sequence startup cases now configure both object families,
+verify the final status, and retain the existing bus on matching attachment.
+The independent peer checks their common object namespace. The register
+integration uses the allocated bus identity and checks its emitted setup bytes.
+Additional tests cover one/two-wire wiring, cross-family pin and label conflicts,
+reserved pins, retained claims on failure, and bit-period diagnostics. GHC
+checks the shared pin, setup tag and bit-time device roles. UART setup and these
+builder changes remain provisional candidates for Carter's review.
 
 ## Remaining review and work
 

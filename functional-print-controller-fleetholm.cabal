@@ -83,6 +83,7 @@ library backend
                      Fleetholm.Backend.Klipper.Configuration
                      Fleetholm.Backend.Klipper.Configuration.Image
                      Fleetholm.Backend.Klipper.Identify
+                     Fleetholm.Backend.Klipper.Pin
                      Fleetholm.Backend.Klipper.StepperCommand
                      Fleetholm.Backend.Klipper.StepperConfiguration
                      Fleetholm.Backend.Klipper.StepperSignal

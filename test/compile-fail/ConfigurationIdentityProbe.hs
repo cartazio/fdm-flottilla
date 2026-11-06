@@ -6,6 +6,7 @@ import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Runtime.Klipper.Configure qualified as Configure
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
 import Fleetholm.Backend.Klipper.TMCUART qualified as UART
+import Fleetholm.Backend.Klipper.Pin qualified as Pin
 data Primary
 data Secondary
 data Axis
@@ -26,7 +27,13 @@ probe :: Configure.Plan Primary -> Configure.Plan Secondary
 probe :: Signal.Selection Primary -> Signal.Selection Secondary
 #elif PROBE == 7
 probe :: UART.Bus Primary -> UART.Bus Secondary
-#else
+#elif PROBE == 8
 probe :: UART.Tags Primary -> UART.Tags Secondary
+#elif PROBE == 9
+probe :: UART.BitTime Primary -> UART.BitTime Secondary
+#elif PROBE == 10
+probe :: UART.SetupTag Primary -> UART.SetupTag Secondary
+#else
+probe :: Pin.Pin Primary -> Pin.Pin Secondary
 #endif
 probe = coerce

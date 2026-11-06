@@ -17,7 +17,7 @@ import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as Clock
-import Fleetholm.Diagnostic (Report (..))
+import Fleetholm.Diagnostic (Report (..), Located (..))
 import Fleetholm.Config.Klipper qualified as SourceConfig
 import Fleetholm.Host.Configuration.Stepper qualified as StepperFrontend
 import Fleetholm.Mechanics
@@ -30,10 +30,13 @@ import ConfigureChecks qualified
 
 -- Object allocation/finalization rules come from src/basecmd.c; stepper
 -- fields and clock initialization come from src/stepper.c at the pinned revision.
+-- UART setup fields come from src/tmcuart.c at the same revision.
 data Motor = Motor Word32 Word32 Word32 Word32 (Maybe Word32) deriving (Eq,Show)
+data Uart = Uart Word32 Word32 Word32 Word32 deriving (Eq,Show)
 data Peer = Peer
     { expected :: W.Sequence, capacity :: Maybe Word32
-    , motors :: Map.Map Word32 Motor, identity :: Maybe Word32, executions :: Int
+    , motors :: Map.Map Word32 Motor, uarts :: Map.Map Word32 Uart
+    , identity :: Maybe Word32, executions :: Int
     } deriving (Eq,Show)
 
 expectedSequence :: Peer -> W.Sequence
@@ -73,9 +76,15 @@ execute fields peer = case fields of
         Right (B.empty,peer { capacity = Just count })
     [6,oid,step,direction,edge,width]
         | Just count <- capacity peer, oid < count, Map.notMember oid (motors peer)
+        , Map.notMember oid (uarts peer)
         , identity peer == Nothing, step < 16, direction < 16
         , edge `elem` [0,1,maxBound] ->
             Right (B.empty,peer { motors = Map.insert oid (Motor step direction edge width Nothing) (motors peer) })
+    [9,oid,rx,pull,tx,period]
+        | Just count <- capacity peer, oid < count, Map.notMember oid (motors peer)
+        , Map.notMember oid (uarts peer), identity peer == Nothing, rx < 16, tx < 16
+        , pull <= 1, period > 0 ->
+            Right (B.empty,peer { uarts = Map.insert oid (Uart rx pull tx period) (uarts peer) })
     [4,token] | identity peer == Nothing -> Right (B.empty,peer { identity = Just token })
     [320,oid,tick] | Just (Motor step direction edge width _) <- Map.lookup oid (motors peer) ->
         Right (B.empty,peer { motors = Map.insert oid (Motor step direction edge width (Just tick)) (motors peer) })
@@ -95,13 +104,17 @@ run dictionary sequence' now session = do
     ConfigureChecks.run dictionary now session
     tags <- right (Config.resolve dictionary)
     let token = Config.identity 0x12345678 -- Fixture token; no identity policy selected.
-        peer0 = Peer sequence' Nothing Map.empty Nothing 0
+        peer0 = Peer sequence' Nothing Map.empty Map.empty Nothing 0
         Report _ source = SourceConfig.parse "startup-actuator.cfg"
             "[actuator]\nstep_pin: PA3\ndir_pin: PA7\nstep_pulse_duration: 0.000002\n"
     document <- right source
     let Report _ elaborated = StepperFrontend.stepper "mcu" (seconds (2/1000000)) "actuator" document
     spec <- right elaborated
-    let Report warnings compiled = Image.compile (SourceConfig.origin document) dictionary Stepper.RoundUpNominal token (Image.stepper spec)
+    let atSource = SourceConfig.origin document
+        uart = Image.Uart (Located atSource "driver-uart") (Image.SingleWire (Located atSource "PA5")) True
+            (Located atSource (seconds (1/40000)))
+        Report warnings compiled = Image.compile atSource dictionary Stepper.RoundUpNominal token
+            ((,) <$> Image.stepper spec <*> Image.uart uart)
     image <- right compiled
     check "exact nominal startup pulse needs no rounding warning" (null warnings)
     let plan = Configure.fromImage 4 image
@@ -116,18 +129,19 @@ run dictionary sequence' now session = do
     check "runtime owner verifies identity and reserves move capacity"
         (result == Configure.Established Configure.Created (Config.Status True token False 64) 60)
     check "configuration establishes exactly the requested object image"
-        (capacity peer == Just 1 && motors peer == Map.singleton 0 (Motor 3 7 0 24 Nothing)
-            && executions peer == 7)
+        (capacity peer == Just 2 && motors peer == Map.singleton 0 (Motor 3 7 0 24 Nothing)
+            && uarts peer == Map.singleton 1 (Uart 5 1 5 300) && executions peer == 8)
     released <- maybe (fail "successful owner retains connection") pure (Configure.release finished)
     -- A separate immutable branch exercises attachment without reallocation.
     -- A distinct initialization value makes restart-before-initialize observable.
-    initialize <- right (W.payload (Image.encode (Image.bindings image) (Command.ResetClock (Clock.wireTick 42))))
+    initialize <- right (W.payload (Image.encode (fst (Image.bindings image)) (Command.ResetClock (Clock.wireTick 42))))
     attaching <- right (Configure.begin (plan {Configure.initialize=[initialize]}) Configure.AttachMatching at (Clock.after (seconds 5) at) released)
     (attached,existing,_) <- drive False at attaching peer 0 False
     check "matching attachment runs compiled restart before common initialization"
         (Configure.result attached == Just (Configure.Established Configure.Attached (Config.Status True token False 64) 60)
-            && executions existing == executions peer+4 && motors existing == Map.singleton 0 (Motor 3 7 0 24 (Just 42)))
-    pure ((released,peer,at),Image.bindings image)
+            && executions existing == executions peer+4 && motors existing == Map.singleton 0 (Motor 3 7 0 24 (Just 42))
+            && uarts existing == uarts peer)
+    pure ((released,peer,at),fst (Image.bindings image))
 
 -- A previously queued status can carry the current frontier without accepting
 -- the new query. Sending a query alone does not make that status its response.

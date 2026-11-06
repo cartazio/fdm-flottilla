@@ -1,9 +1,11 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RoleAnnotations #-}
--- Klipper's bit-packed UART exchange adapter; bus creation is separate.
+-- Klipper UART setup and bit-packed exchange codecs.
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.TMCUART
-    ( Tags, resolve, Bus, bus, busNumber, encodeRequest, decodeResponse, Problem (..) ) where
+    ( Tags, resolve, Bus, bus, busNumber, encodeRequest, decodeResponse, Problem (..)
+    , SetupTag, resolveSetup, Setup (..), encodeSetup, BitTime, bitTime, bitTicks, TimingProblem (..)
+    ) where
 
 import Data.Bifunctor (first)
 import Data.Bits
@@ -12,8 +14,41 @@ import Data.ByteString qualified as B
 import Data.Int (Int32)
 import Data.Word (Word8, Word32)
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
+import Fleetholm.Backend.Klipper.Pin (Pin)
+import Fleetholm.Backend.Klipper.Pin qualified as Pin
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Driver.TMC2209 qualified as Chip
+import Fleetholm.Clock qualified as Clock
+import Fleetholm.Mechanics
+
+type role SetupTag nominal
+newtype SetupTag device = SetupTag Int32 deriving (Eq,Show)
+type role BitTime nominal
+newtype BitTime device = BitTime Word32 deriving (Eq,Show)
+data Setup device = Setup
+    { setupBus :: !(Bus device), receivePin :: !(Pin device), pullUp :: !Bool
+    , transmitPin :: !(Pin device), bitPeriod :: !(BitTime device)
+    } deriving (Eq,Show)
+data TimingProblem = NonPositivePeriod | SubTickPeriod | PeriodOutOfRange !Integer deriving (Eq,Show)
+
+-- The pinned host truncates the nominal bit period. A zero-tick result cannot
+-- describe a UART bit, even though the wire integer can encode zero.
+bitTime :: Clock.Rate device -> Quantity Time Rational -> Either TimingProblem (BitTime device)
+bitTime rate duration
+    | inSeconds duration <= 0 = Left NonPositivePeriod
+    | ticks < 1 = Left SubTickPeriod
+    | ticks > toInteger (maxBound :: Word32) = Left (PeriodOutOfRange ticks)
+    | otherwise = Right (BitTime (fromInteger ticks))
+  where ticks = floor (Clock.ticksPerSecond rate * inSeconds duration)
+bitTicks :: BitTime device -> Word32
+bitTicks (BitTime ticks) = ticks
+resolveSetup :: D.Dictionary -> Either D.Problem (SetupTag device)
+resolveSetup dictionary = SetupTag <$> D.commandId
+    "config_tmcuart oid=%c rx_pin=%u pull_up=%c tx_pin=%u bit_time=%u" dictionary
+encodeSetup :: SetupTag device -> Setup device -> ByteString
+encodeSetup (SetupTag tag) (Setup target rx pull tx period) = B.concat
+    (W.encodeInt32 W.NativeBits tag : map (W.encodeWord32 W.NativeBits)
+        [fromIntegral (busNumber target),Pin.number rx,if pull then 1 else 0,Pin.number tx,bitTicks period])
 
 type role Tags nominal
 data Tags device = Tags !Int32 !Int32 deriving (Eq,Show)

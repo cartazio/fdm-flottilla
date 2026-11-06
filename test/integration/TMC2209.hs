@@ -16,6 +16,7 @@ import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as Stepper
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
+import Fleetholm.Backend.Klipper.Wire qualified as Wire
 import Fleetholm.Diagnostic (Span (..), Source (..), Located (..), Report (..))
 import Fleetholm.Mechanics
 import Data.Text qualified as T
@@ -148,31 +149,31 @@ connected :: Chip.Address -> IO ()
 connected address = do
     bytes <- B.readFile "test/fixtures/protocol/stepper-dictionary.json"
     dictionary <- right (Dictionary.parse (T.encodeUtf8
-        (T.replace "\"MCU\": \"synthetic\"" "\"MCU\":\"synthetic\",\"STEPPER_STEP_BOTH_EDGE\":1"
-        (T.replace "\"commands\": {" "\"commands\": {\"tmcuart_send oid=%c write=%*s read=%c\":7,"
-        (T.replace "\"responses\": {" "\"responses\": {\"tmcuart_response oid=%c read=%*s\":8," (T.decodeUtf8 bytes))))))
+        (T.replace "\"MCU\": \"synthetic\"" "\"MCU\":\"synthetic\",\"STEPPER_STEP_BOTH_EDGE\":1" (T.decodeUtf8 bytes))))
     tags <- right (UART.resolve dictionary)
     let at = Span (Source "driver.cfg" 1) 1 20
         spec = Image.Stepper (Located at "motor") (Located at "PA0") (Located at "PA1")
             Signal.ActiveHigh Image.Normal (Located at (seconds (1/10000000)))
+        uart = Image.Uart (Located at "driver-uart") (Image.SingleWire (Located at "PA3")) True
+            (Located at (seconds (1/40000)))
         Report _ compiled = Image.compile at dictionary Stepper.RoundUpNominal (Config.identity 0)
-            (Image.stepperWith Signal.SwitchableDriver spec)
+            ((,) <$> Image.stepperWith Signal.SwitchableDriver spec <*> Image.uart uart)
     image <- right compiled
-    let selected = Image.signal (Image.bindings image)
+    let (motor,bus) = Image.bindings image
+        selected = Image.signal motor
         mode = case Signal.driverMode selected of Signal.SingleEdgeMode -> Chip.RisingEdge; Signal.BothEdgeMode -> Chip.BothEdges
-        bus = UART.bus 3 -- Explicit already-configured UART fixture, not image allocation.
         throughWire request = do
             let payload = UART.encodeRequest tags bus request
                 packet = referenceRequest request
                 packed = serial packet
                 expectedRead = case request of Chip.Read _ _ -> 10; Chip.WriteChopper _ _ -> 0
-                expected = B.concat [B.pack [7,3,fromIntegral (B.length packed)],packed,B.singleton expectedRead]
+                expected = B.concat [B.pack [7,1,fromIntegral (B.length packed)],packed,B.singleton expectedRead]
             if payload /= expected then pure (Left "MCU request disagrees with independent UART bit layout") else do
                 response <- exchange request
                 pure $ do
                     value <- response
                     let packedReply = serial value
-                        frame = B.pack [8,3,fromIntegral (B.length packedReply)] <> packedReply
+                        frame = B.pack [8,1,fromIntegral (B.length packedReply)] <> packedReply
                     case UART.decodeResponse tags bus request (frame <> "tail") of
                         Left problem -> Left (show problem)
                         Right (decoded,rest) | rest == "tail" -> Right decoded
@@ -185,7 +186,10 @@ connected address = do
             && chopper peer == 0x30000053 && count peer == 0)
     let request = Chip.Read address Chip.InterfaceCounter
         packet = serial (reply Chip.InterfaceCounter 0)
-        response = B.pack [8,3,10] <> packet
+        response = B.pack [8,1,10] <> packet
+    check "UART binding comes from the shared object allocator" (UART.busNumber bus == 1)
+    check "image contains independently specified single-wire UART setup at 40 kbaud"
+        (case Image.creation image of [_,_,body,_] -> Wire.payloadBytes body == B.pack [9,1,3,1,3,130,44]; _ -> False)
     forM_ [0..B.length response-1] $ \n -> check "truncated MCU UART response rejected"
         (isLeft (UART.decodeResponse tags bus request (B.take n response)))
     check "wrong UART object cannot satisfy this exchange"
@@ -195,11 +199,11 @@ connected address = do
             damaged = B.pack [if i == byte then complementBit b offset else b | (i,b) <- zip [0..] (B.unpack packet)]
         -- Every character's start and stop bit is tested below separately.
         check "damaged framing or data cannot verify a register reply"
-            (case UART.decodeResponse tags bus request (B.pack [8,3,10] <> damaged) of
+            (case UART.decodeResponse tags bus request (B.pack [8,1,10] <> damaged) of
                 Left _ -> True
                 Right (raw,_) -> isLeft (Chip.decodeRead Chip.InterfaceCounter raw))
     forM_ [10*i+j | i <- [0..7],j <- [0,9]] $ \index -> do
         let (byte,offset) = index `divMod` 8
             damaged = B.pack [if i == byte then complementBit b offset else b | (i,b) <- zip [0..] (B.unpack packet)]
         check "UART character framing is validated before register decoding"
-            (isLeft (UART.decodeResponse tags bus request (B.pack [8,3,10] <> damaged)))
+            (isLeft (UART.decodeResponse tags bus request (B.pack [8,1,10] <> damaged)))

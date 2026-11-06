@@ -1,9 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RoleAnnotations #-}
--- Provisional compiler for firmware object declarations; currently steppers.
+-- Provisional compiler for firmware object declarations.
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.Configuration.Image
     ( Stepper (..), DirectionSense (..), Build, stepper, stepperWith, compile
+    , Uart (..), UartWiring (..), uart
     , Binding, objectId, signal, encode, Image, bindings, configurationIdentity, creation, restart
     ) where
 
@@ -17,12 +18,14 @@ import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Word (Word32)
+import Data.Word (Word8, Word32)
 import Fleetholm.Backend.Klipper.Configuration qualified as Config
 import Fleetholm.Backend.Klipper.Dictionary qualified as D
+import Fleetholm.Backend.Klipper.Pin qualified as Pin
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
 import Fleetholm.Backend.Klipper.StepperConfiguration qualified as S
 import Fleetholm.Backend.Klipper.StepperSignal qualified as Signal
+import Fleetholm.Backend.Klipper.TMCUART qualified as UART
 import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as Clock
 import Fleetholm.Diagnostic
@@ -36,6 +39,12 @@ data Stepper = Stepper
     { label :: !(Located Text), stepPin :: !(Located Text), directionPin :: !(Located Text)
     , stepPolarity :: !Signal.Polarity, directionSense :: !DirectionSense
     , pulseWidth :: !(Located (Quantity Time Rational))
+    } deriving (Eq,Show)
+
+data UartWiring = SingleWire !(Located Text) | TwoWire !(Located Text) !(Located Text) deriving (Eq,Show)
+data Uart = Uart
+    { uartLabel :: !(Located Text), uartWiring :: !UartWiring, uartPullUp :: !Bool
+    , uartBitPeriod :: !(Located (Quantity Time Rational))
     } deriving (Eq,Show)
 
 type role Binding nominal nominal
@@ -85,41 +94,87 @@ instance Applicative (Build device) where
 checked :: Show problem => Span -> Text -> Either problem a -> Validate a
 checked at code = either (failure at code . T.pack . show) pure
 
+inContext :: (Context -> Validate a) -> Build device a
+inContext action = Build (pure . action)
+
+-- Allocation, naming and pin ownership are common object operations. Their
+-- state survives independent validation errors so later conflicts are visible.
+reserve :: Located Text -> Build device Word8
+reserve (Located at name) = Build $ \_ -> State.state $ \(Inventory next definitions resets claims names) ->
+    let validName = if T.null (T.strip name) then failure at "empty-object" "object label must be nonempty" else pure ()
+        number = if next < 255 then pure (fromInteger next)
+            else failure at "object-capacity" "firmware allocation count is one byte; at most 255 object slots are available"
+        names' = if T.null (T.strip name) then names else Map.insertWith (flip (++)) name [at] names
+    in (number <* validName,Inventory (next+1) definitions resets claims names')
+
+claimPin :: Located Text -> Text -> Located Text -> Build device (Pin.Pin device)
+claimPin owner role (Located at name) = Build $ \(Context dictionary _) -> State.state $ \(Inventory next definitions resets claims names) ->
+    let resolved = Pin.resolve dictionary name
+        claims' = case resolved of
+            Left _ -> claims
+            Right pin -> Map.insertWith (flip (++)) (Pin.number pin)
+                [Claim at (locatedValue owner <> "." <> role)] claims
+    in (checked at "invalid-pin" resolved,Inventory next definitions resets claims' names)
+
+-- Emit only after this declaration validates; final image validation still
+-- owns publication. The result type can retain heterogeneous typed bindings.
+define :: Build device (a,ByteString,[ByteString]) -> Build device a
+define (Build action) = Build $ \context -> do
+    prepared <- action context
+    case runValidation prepared of
+        Report _ (Left _) -> pure ()
+        Report _ (Right (_,body,restarts)) -> State.modify' $ \(Inventory next definitions resets claims names) ->
+            Inventory next (definitions |> body) (resets <> Seq.fromList restarts) claims names
+    pure ((\(binding,_,_) -> binding) <$> prepared)
+
 stepper :: Stepper -> Build device (Binding actuator device)
 stepper = stepperWith Signal.SingleEdgeDriver
 
 -- A switchable driver is an explicit embedding capability. Its implementation
 -- must program the resulting binding's driver mode before enabling motion.
 stepperWith :: Signal.Driver -> Stepper -> Build device (Binding actuator device)
-stepperWith driver spec = Build $ \(Context dictionary rounding) -> State.state $ \(Inventory next definitions resets claims names) ->
-    let at = location (label spec)
-        name = locatedValue (label spec)
-        pin field = runValidation (checked (location field) "invalid-pin" (S.pin dictionary (locatedValue field)))
-        step = pin (stepPin spec)
-        direction = pin (directionPin spec)
-        oid = if next < 255 then pure (Command.objectId (fromInteger next))
-            else failure at "object-capacity" "firmware allocation count is one byte; at most 255 object slots are available"
-        named = if T.null (T.strip name) then failure at "empty-actuator" "actuator label must be nonempty" else pure ()
-        values = (,,,,,) <$> oid
-            <*> checked at "stepper-schema" (S.resolve dictionary)
-            <*> checked at "stepper-command-schema" (D.stepperTags dictionary)
-            <*> fromReport step <*> fromReport direction <*> selectSignal dictionary rounding driver spec
-            <* named
-        prepared = make <$> values
-        make (number,tag,tags,step',direction',selected) =
-            (Binding number tags (directionSense spec) selected
-            ,S.encode tag (S.Setup number step' direction' (Signal.edge selected) (Signal.pulse selected))
-            ,Command.encode W.NativeBits tags number (Command.ResetClock (Clock.wireTick 0)))
-        (definitions',resets') = case runValidation prepared of
-            Report _ (Right (_,body,reset)) -> (definitions |> body,resets |> reset)
-            _ -> (definitions,resets)
-        claim role field report rest = case report of
-            Report _ (Right value) -> Map.insertWith (flip (++)) (S.pinNumber value)
-                [Claim (location field) (name <> "." <> role)] rest
-            _ -> rest
-        claims' = claim "direction" (directionPin spec) direction (claim "step" (stepPin spec) step claims)
-        names' = if T.null (T.strip name) then names else Map.insertWith (flip (++)) name [at] names
-    in ((\(binding,_,_) -> binding) <$> prepared,Inventory (next+1) definitions' resets' claims' names')
+stepperWith driver spec = define $ make
+    <$> reserve (label spec)
+    <*> inContext (\(Context dictionary _) -> checked at "stepper-schema" (S.resolve dictionary))
+    <*> inContext (\(Context dictionary _) -> checked at "stepper-command-schema" (D.stepperTags dictionary))
+    <*> claimPin (label spec) "step" (stepPin spec)
+    <*> claimPin (label spec) "direction" (directionPin spec)
+    <*> inContext (\(Context dictionary rounding) -> selectSignal dictionary rounding driver spec)
+  where
+    at = location (label spec)
+    make raw tag tags step direction selected =
+        let number = Command.objectId raw
+        in (Binding number tags (directionSense spec) selected
+            ,S.encode tag (S.Setup number step direction (Signal.edge selected) (Signal.pulse selected))
+            ,[Command.encode W.NativeBits tags number (Command.ResetClock (Clock.wireTick 0))])
+
+uart :: Uart -> Build device (UART.Bus device)
+uart spec = define $ make
+    <$> reserve (uartLabel spec)
+    <*> inContext (\(Context dictionary _) -> checked at "uart-schema" (UART.resolveSetup dictionary))
+    <*> pins
+    <*> inContext (\(Context dictionary _) -> uartPeriod dictionary (uartBitPeriod spec))
+    <* inContext (\(Context dictionary _) -> checked at "uart-command-schema" (UART.resolve dictionary))
+  where
+    at = location (uartLabel spec)
+    pins = case uartWiring spec of
+        SingleWire pin -> (\value -> (value,value)) <$> claimPin (uartLabel spec) "rx/tx" pin
+        TwoWire rx tx -> (,) <$> claimPin (uartLabel spec) "rx" rx <*> claimPin (uartLabel spec) "tx" tx
+    make raw tag (rx,tx) period =
+        let target = UART.bus raw
+        in (target,UART.encodeSetup tag (UART.Setup target rx (uartPullUp spec) tx period),[])
+
+uartPeriod :: D.Dictionary -> Located (Quantity Time Rational) -> Validate (UART.BitTime device)
+uartPeriod dictionary (Located at duration) = case D.clockRate dictionary of
+    Left problem -> checked at "clock-frequency" (Left problem)
+    Right rate -> case UART.bitTime rate duration of
+        Left problem -> checked at "uart-bit-period" (Left problem)
+        Right period ->
+            let represented = fromIntegral (UART.bitTicks period) / Clock.ticksPerSecond rate
+                notice = if represented == inSeconds duration then pure () else warning at "uart-bit-period-rounded"
+                    ("nominal UART bit period truncated from " <> T.pack (show (inSeconds duration))
+                        <> " s to " <> T.pack (show represented) <> " s; baud-rate accuracy requires separate admission")
+            in period <$ notice
 
 selectSignal :: D.Dictionary -> S.PulseRounding -> Signal.Driver -> Stepper -> Validate (Signal.Selection device)
 selectSignal dictionary rounding driver spec = case D.clockRate dictionary of
@@ -167,8 +222,8 @@ resources at dictionary (Inventory _ _ _ claims names) =
                                 ("firmware pin " <> T.pack (show pin) <> " claimed by " <> T.intercalate ", " [name | Claim _ name <- owners])) owners
     duplicates = () <$ traverse duplicate (Map.toAscList names)
     duplicate (name,origins) | length origins < 2 = pure ()
-                             | otherwise = () <$ traverse (\origin -> failure origin "duplicate-actuator"
-                                    ("actuator label declared multiple times: " <> name)) origins
+                             | otherwise = () <$ traverse (\origin -> failure origin "duplicate-object"
+                                    ("object label declared multiple times: " <> name)) origins
     reservations = case D.reservations dictionary of
         Left problem -> checked at "firmware-reservations" (Left problem)
         Right entries -> case traverse resolve entries of

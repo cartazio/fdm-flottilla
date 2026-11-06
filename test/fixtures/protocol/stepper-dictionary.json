@@ -6,12 +6,15 @@
     "allocate_oids count=%c": 3,
     "finalize_config crc=%u": 4,
     "config_stepper oid=%c step_pin=%c dir_pin=%c invert_step=%c step_pulse_ticks=%u": 6,
+    "tmcuart_send oid=%c write=%*s read=%c": 7,
+    "config_tmcuart oid=%c rx_pin=%u pull_up=%c tx_pin=%u bit_time=%u": 9,
     "queue_step oid=%c interval=%u count=%hu add=%hi": -32,
     "set_next_step_dir oid=%c dir=%c": 42,
     "reset_step_clock oid=%c clock=%u": 320
   },
   "responses": {
     "identify_response offset=%u data=%.*s": 0,
+    "tmcuart_response oid=%c read=%*s": 8,
     "config is_config=%c crc=%u is_shutdown=%c move_count=%hu": 5
   },
   "config": { "CLOCK_FREQ": 12000000, "MCU": "synthetic" },
