@@ -95,6 +95,8 @@ integration = do
         check "forward/backward motion returns each motor to its original cell" (Steps.stepCount (Steps.index (Host.finalCursor output)) == 0)
         check "all channels finish on the same print timeline"
             (Steps.time (Host.finalCursor output) == Clock.after (Path.duration (Host.path plan)) (Host.printOrigin (Sim.lowering profile)))
+        check "the retained end bound covers every encoded firmware pulse"
+            (all (<= Host.endTick output) expanded)
         check "stationary axes emit no pulse commands" (channel `notElem` [Path.MotorB,Path.MotorZ] || null runs)
         check "moving axes really generated steps" (channel `elem` [Path.MotorB,Path.MotorZ] || not (null runs))
         check "round trip has the expected pulse count, not merely cancelling counts"

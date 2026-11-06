@@ -200,9 +200,9 @@ the trigger instant, and unsolicited reports are not ordinary query replies.
 `Host.Klipper.Trigger` admits the initial timers against tracked clock bounds;
 the runtime enforces a separate setup deadline. Scheduled cancellation shares
 the existing runner and cleanup path; `ClockTracking.pastTick` can derive a
-conservative request time beyond a search tick. Search-motion integration,
-position reconciliation and
-reference establishment remain unfinished host integration work.
+conservative request time beyond a search tick. Compiled batches retain an end
+bound that includes dwell and stationary channels. Search-motion integration,
+position reconciliation and reference establishment remain unfinished host work.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time
 before the first submission and the time the response was delivered. Link replay

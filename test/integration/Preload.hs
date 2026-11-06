@@ -56,7 +56,7 @@ run = do
             (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
         curve units = Steps.polynomialPhase (seconds 2) (units <$> (0 :| [0,3/5,-2/5]))
     linearPhase <- right (curve millimetres)
-    rotaryPhase <- right (curve radians)
+    rotaryPhase <- right (Steps.polynomialPhase (seconds 3) (radians <$> (0 :| [0,3/5,-2/5])))
     linearPath <- right (J.admit J.Linear
         (J.Limits (millimetres 0) (millimetres (1/5)) (millimetresPerSecond 1) (millimetresPerSecondSquared 1))
         (J.Boundaries (millimetresPerSecond 0) (millimetresPerSecond 0)) (linearPhase :| []))
@@ -72,6 +72,13 @@ run = do
         bytes = [Image.encode linear command | Host.Device command <- Host.instructions linearOutput]
             ++ [Image.encode rotary command | Host.Device command <- Host.instructions rotaryOutput]
     batch <- right (Preload.assemble (fromIntegral moves) channels)
+    check "heterogeneous preload retains the latest channel's complete timeline"
+        (Host.endTick linearOutput == C.tick 4000000 && Host.endTick rotaryOutput == C.tick 5000000
+            && Preload.endTick batch == C.tick 5000000)
+    permuted <- right (Preload.assemble (fromIntegral moves)
+        (Preload.channel rotary rotaryOutput :| [Preload.channel linear linearOutput]))
+    check "batch end is independent of publication order"
+        (Preload.endTick permuted == Preload.endTick batch && Preload.earliestStart permuted == Preload.earliestStart batch)
     check "heterogeneous preload preserves each channel's complete command stream"
         (map W.payloadBytes (Preload.frames batch) == bytes && Preload.moveCount batch == moves
             && Preload.earliestStart batch == C.tick 2000000 && moves > 0)
@@ -89,6 +96,30 @@ run = do
             Left faults -> any (\case Preload.SourceBarrier _ _ -> True; _ -> False) faults
                 && any (\case Preload.InsufficientMoves _ _ -> True; _ -> False) faults
             Right _ -> False)
+    let Host.Report _ stationarySource = Host.gcode (Sim.planner profile) Path.EndpointKnots "stationary.gcode" "G4 P250.0005\n"
+    (stationaryPlan,_) <- right stationarySource
+    stationary <- right (Host.channel lowering Path.MotorZ (Sim.grid profile) (Steps.stepIndex 0) stationaryPlan)
+    stationaryBatch <- right (Preload.assemble 0 (Preload.channel linear stationary :| []))
+    check "a stationary program retains its fractional-tick dwell through publication"
+        (null (Host.events stationary) && Host.endTick stationary == C.tick 2250001
+            && Preload.endTick stationaryBatch == C.tick 2250001 && Preload.moveCount stationaryBatch == 0)
+    let Host.Report _ dwellSource = Host.gcode (Sim.planner profile) Path.EndpointKnots "trailing-dwell.gcode"
+            "G1 X0.2 F60\nG4 P250\n"
+    (dwellPlan,_) <- right dwellSource
+    dwellOutput <- right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) dwellPlan)
+    let scheduledEnd = C.ceilingTick (C.toTicks (Host.deviceClock lowering) (Steps.time (Host.finalCursor dwellOutput)))
+        finalPulses = [Compression.lastTick (Compression.anchor chunk) (Compression.command chunk)
+            | Host.Run chunk <- Host.events dwellOutput]
+    check "trailing dwell survives after the final encoded pulse"
+        (not (null finalPulses) && all (< Host.endTick dwellOutput) finalPulses && Host.endTick dwellOutput == scheduledEnd)
+    let wrappedLowering = lowering {Host.initialTick=C.tick 4294967000,
+            Host.deviceClock=C.clock (Host.printOrigin lowering) (C.tickPosition 4294967000) rate}
+    wrappedOutput <- right (Host.jointChannel wrappedLowering () (Steps.grid linearPitch (millimetres 0)) (Steps.stepIndex 0) linearPath)
+    check "a compiled end bound retains its counter epoch"
+        (Host.endTick wrappedOutput == C.tick 4296967000
+            && all (<= Host.endTick wrappedOutput)
+                [Compression.lastTick (Compression.anchor chunk) (Compression.command chunk)
+                    | Host.Run chunk <- Host.events wrappedOutput])
     band <- right (Observation.rateBand rate rate)
     observed <- right (Observation.observation (C.hostTime (seconds 0)) (C.hostTime (seconds 0))
         (C.tickPosition 0) (C.tickPosition 0))
@@ -96,6 +127,10 @@ run = do
         now = C.hostTime (seconds 0)
         deadline = C.hostTime (seconds 1)
     _ <- right (Preload.admit now deadline tracked batch)
+    let stopAt = Tracking.pastTick tracked (Preload.endTick batch)
+    afterSearch <- right (Tracking.predict tracked stopAt)
+    check "a search cutoff composes with the retained batch end"
+        (C.floorTick (Observation.lower afterSearch) > Preload.endTick batch)
     start <- right (Preload.startAfter tracked deadline)
     check "placement is strictly after an integral upper clock bound" (start == C.tick 1000001)
     check "preload deadline must precede every reset anchor"
@@ -125,11 +160,12 @@ run = do
     let runs = [chunk | Host.Run chunk <- Host.events linearOutput]
     check "preload resource demand counts run allocations, not pulses"
         (sum (map (Compression.pulseCount . Compression.command) runs) == 20)
-    forM_ [0..4 :: Int] $ \variant -> do
+    forM_ [0..6 :: Int] $ \variant -> do
         (status,_,errors) <- readProcessWithExitCode "cabal"
             ["exec","--offline","--","ghc","-v0","-fno-code","-XGHC2024",
              "-isrc/core","-isrc/frontend","-isrc/motion","-isrc/backend","-isrc/runtime","-isrc/host",
              "-DPROBE=" ++ show variant,"test/compile-fail/PreloadIdentityProbe.hs"] ""
         check ("preload identity probe " ++ show variant ++ ": " ++ errors)
-            (if variant == 0 then status == ExitSuccess else status /= ExitSuccess && "Couldn't match" `isInfixOf` errors)
-    putStrLn "preload: heterogeneous channels, shared move admission, barriers, duplicate objects, strict clock placement and timer horizon passed"
+            (if variant == 0 then status == ExitSuccess else status /= ExitSuccess
+                && (if variant <= 4 then "Couldn't match" else "does not export record field") `isInfixOf` errors)
+    putStrLn "preload: heterogeneous channels, retained dwell/end bounds, shared move admission, barriers, duplicate objects, strict clock placement and timer horizon passed"

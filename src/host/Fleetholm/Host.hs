@@ -3,7 +3,7 @@
 module Fleetholm.Host
     ( Report (..), Notice (..), Problem (..), Plan, path, fromIR, gcode
     , Lowering (..), ChannelProblem (..), channel, schedule, scheduledChannel, jointChannel, Attribution (..)
-    , Output, anchorTick, events, finalCursor, Event (..), Instruction (..), instructions
+    , Output, anchorTick, endTick, events, finalCursor, Event (..), Instruction (..), instructions
     ) where
 
 import Data.Bifunctor (first)
@@ -80,15 +80,21 @@ data Attribution = Nominal !Span | Transformed !Schedule.Attribution deriving (E
 type Run dimension source actuator device = Compression.Chunk actuator device (source,Steps.Crossing dimension actuator)
 data Event dimension source actuator device = Run !(Run dimension source actuator device) | Await !(Located (Clock.Instant Clock.Print))
     deriving (Eq, Show)
-data Output dimension source actuator device = Output !(Clock.Tick device) [Event dimension source actuator device] !(Steps.Cursor dimension actuator)
+data Output dimension source actuator device = Output !(Clock.Tick device) !(Clock.Tick device)
+    [Event dimension source actuator device] !(Steps.Cursor dimension actuator)
     deriving (Show)
 
 events :: Output dimension source actuator device -> [Event dimension source actuator device]
-events (Output _ output _) = output
+events (Output _ _ output _) = output
 anchorTick :: Output dimension source actuator device -> Clock.Tick device
-anchorTick (Output initial _ _) = initial
+anchorTick (Output initial _ _ _) = initial
+-- Inclusive device-clock bound covering the reset anchor, complete lowered
+-- timeline (including dwell/support padding), and all encoded steps. Barriers
+-- remain obligations in events; this is not a certificate of execution.
+endTick :: Output dimension source actuator device -> Clock.Tick device
+endTick (Output _ end _ _) = end
 finalCursor :: Output dimension source actuator device -> Steps.Cursor dimension actuator
-finalCursor (Output _ _ cursor) = cursor
+finalCursor (Output _ _ _ cursor) = cursor
 
 -- The nominal path is deliberately explicit: this entry point does not yet
 -- compose input shaping or pressure advance. No pulse cancellation is hidden.
@@ -140,7 +146,10 @@ lower :: Lowering device -> [CrossingEvent dimension source actuator] -> Steps.C
     -> Either (NonEmpty (ChannelProblem source device)) (Output dimension source actuator device)
 lower config crossings cursor = do
     output <- batches (initialTick config) crossings
-    pure (Output (initialTick config) output cursor)
+    let timelineEnd = Clock.ceilingTick (Clock.toTicks (deviceClock config) (Steps.time cursor))
+        encodedEnds = [Compression.lastTick (Compression.anchor run) (Compression.command run) | Run run <- output]
+        end = maximum (initialTick config : timelineEnd : encodedEnds)
+    pure (Output (initialTick config) end output cursor)
   where
     batches _ [] = Right []
     batches anchor remaining = do
@@ -167,7 +176,7 @@ data Instruction actuator device = Device !(Command.Command actuator device)
     | WaitUntil !(Located (Clock.Instant Clock.Print)) deriving (Eq, Show)
 
 instructions :: Output dimension source actuator device -> [Instruction actuator device]
-instructions (Output initial output _) = Device (Command.ResetClock (Clock.lowWord initial)) : go Nothing output
+instructions (Output initial _ output _) = Device (Command.ResetClock (Clock.lowWord initial)) : go Nothing output
   where
     go _ [] = []
     go direction (Await t:rest) = WaitUntil t : go direction rest

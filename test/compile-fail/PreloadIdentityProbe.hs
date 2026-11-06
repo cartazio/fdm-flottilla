@@ -5,6 +5,7 @@ import Data.Coerce (coerce)
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Host qualified as Host
 import Fleetholm.Host.Klipper.Preload qualified as Preload
+import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics (Length)
 
 data MotorA
@@ -27,4 +28,10 @@ wrongBatch = coerce
 #elif PROBE == 4
 wrongChannel :: Preload.Channel DeviceA -> Preload.Channel DeviceB
 wrongChannel = coerce
+#elif PROBE == 5
+forgedOutput :: Host.Output Length () MotorA DeviceA -> Host.Output Length () MotorA DeviceA
+forgedOutput output = output { Host.endTick = C.tick 0 }
+#elif PROBE == 6
+forgedBatch :: Preload.Batch DeviceA -> Preload.Batch DeviceA
+forgedBatch batch = batch { Preload.endTick = C.tick 0 }
 #endif

@@ -2,7 +2,7 @@
 -- Finite compiled motion through the established Klipper connection.
 -- Author: Carter Schonwald
 module Fleetholm.Host.Klipper.Preload
-    ( Channel, channel, Batch, assemble, Problem (..), frames, moveCount, earliestStart
+    ( Channel, channel, Batch, assemble, Problem (..), frames, moveCount, earliestStart, endTick
     , startAfter, admit, TimingProblem (..), StartProblem (..), publish ) where
 
 import Data.Bifunctor (first)
@@ -34,11 +34,13 @@ data Problem = DuplicateObject !Word8 | InsufficientMoves !Int !Word16
 -- Bind each actuator before erasing its coordinate/source types. A batch can
 -- then contain linear and rotary channels without conflating their units.
 type role Channel nominal
-data Channel device = Channel !Word8 !(C.Tick device) !(Maybe (C.Tick device)) !Int
-    [Either Problem W.Payload] deriving (Eq,Show)
+data Channel device = Channel
+    { channelObject :: !Word8, channelAnchor :: !(C.Tick device), channelEnd :: !(C.Tick device)
+    , channelFirstStep :: !(Maybe (C.Tick device)), channelMoves :: !Int
+    , channelPayloads :: [Either Problem W.Payload] } deriving (Eq,Show)
 
 channel :: Image.Binding actuator device -> Host.Output dimension source actuator device -> Channel device
-channel binding output = Channel object (Host.anchorTick output) firstStep (length runs)
+channel binding output = Channel object (Host.anchorTick output) (Host.endTick output) firstStep (length runs)
     (map encode (Host.instructions output))
   where
     object = Command.objectIdValue (Image.objectId binding)
@@ -51,13 +53,20 @@ channel binding output = Channel object (Host.anchorTick output) firstStep (leng
     encode (Host.Device command) = first (Payload object) (W.payload (Image.encode binding command))
 
 type role Batch nominal
-data Batch device = Batch !(C.Tick device) !Int ![(Word8,C.Tick device)] ![W.Payload] deriving (Eq,Show)
+data Batch device = Batch
+    { batchStart :: !(C.Tick device), batchEnd :: !(C.Tick device), batchMoves :: !Int
+    , batchFirstSteps :: ![(Word8,C.Tick device)], batchPayloads :: ![W.Payload] } deriving (Eq,Show)
 frames :: Batch device -> [W.Payload]
-frames (Batch _ _ _ bodies) = bodies
+frames = batchPayloads
 moveCount :: Batch device -> Int
-moveCount (Batch _ count _ _) = count
+moveCount = batchMoves
 earliestStart :: Batch device -> C.Tick device
-earliestStart (Batch at _ _ _) = at
+earliestStart = batchStart
+-- Inclusive bound across every channel, including channels without pulses.
+-- Tracking.pastTick can predict clock passage beyond it; execution and stopped
+-- counter reconciliation still require their own observations.
+endTick :: Batch device -> C.Tick device
+endTick = batchEnd
 
 -- The caller supplies CURRENT free move slots shared by these idle steppers,
 -- not the device's nominal total. No concurrent producer may spend them.
@@ -67,14 +76,14 @@ earliestStart (Batch at _ _ _) = at
 assemble :: Word16 -> NonEmpty (Channel device) -> Either (NonEmpty Problem) (Batch device)
 assemble available channels = case faults of
     problem:rest -> Left (problem :| rest)
-    [] -> Right (Batch (minimum anchors) needed firstSteps (rights encoded))
+    [] -> Right (Batch (minimum (channelAnchor <$> channels)) (maximum (channelEnd <$> channels))
+        needed firstSteps (rights encoded))
   where
     inputs = NE.toList channels
-    anchors = [anchor | Channel _ anchor _ _ _ <- inputs]
-    needed = sum [count | Channel _ _ _ count _ <- inputs]
-    firstSteps = [(object,at) | Channel object _ (Just at) _ _ <- inputs]
-    encoded = concat [bodies | Channel _ _ _ _ bodies <- inputs]
-    repeated = [object | object:_:_ <- group (sort [object | Channel object _ _ _ _ <- inputs])]
+    needed = sum (map channelMoves inputs)
+    firstSteps = [(channelObject input,at) | input <- inputs, Just at <- [channelFirstStep input]]
+    encoded = concatMap channelPayloads inputs
+    repeated = [object | object:_:_ <- group (sort (map channelObject inputs))]
     faults = map DuplicateObject repeated ++ [InsufficientMoves needed available | needed > fromIntegral available]
         ++ lefts encoded
 
@@ -100,7 +109,7 @@ startAfter tracked deadline = do
 -- The firmware reads a floor counter, including at fractional clock bounds.
 admit :: C.Instant C.Host -> C.Instant C.Host -> Tracking.Tracker device -> Batch device
     -> Either (NonEmpty (TimingProblem device)) ()
-admit now deadline tracked batch@(Batch _ _ firstSteps _)
+admit now deadline tracked batch
     | deadline <= now = Left (DeadlineNotFuture now deadline :| [])
     | otherwise = do
         current <- first ((:| []) . Clock) (Tracking.predict tracked now)
@@ -108,7 +117,7 @@ admit now deadline tracked batch@(Batch _ _ firstSteps _)
         let start = earliestStart batch
             faults = [StartNotAfterDeadline start latest
                      | fromInteger (C.tickCount start) <= C.tickCoordinate (Observation.upper latest)]
-                ++ [TimerHorizon object at current | (object,at) <- firstSteps,
+                ++ [TimerHorizon object at current | (object,at) <- batchFirstSteps batch,
                     C.tickCount at - C.tickCount (C.floorTick (Observation.lower current)) >= 2147483648]
         case faults of [] -> Right (); problem:rest -> Left (problem :| rest)
 

@@ -76,13 +76,19 @@ run = do
         nominal <- right (Host.channel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) plan)
         unchanged <- right (Host.scheduledChannel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) identitySchedule)
         check "identity transforms preserve the complete nominal command stream"
-            (Host.instructions nominal == Host.instructions unchanged && Host.finalCursor nominal == Host.finalCursor unchanged)
+            (Host.instructions nominal == Host.instructions unchanged && Host.finalCursor nominal == Host.finalCursor unchanged
+                && Host.endTick nominal == Host.endTick unchanged)
     listings <- traverse (\(label,channel,oid) -> do
         output <- right (Host.scheduledChannel (Sim.lowering profile) channel (Sim.grid profile) (Steps.stepIndex 0) schedule)
         let runs = [r | Host.Run r <- Host.events output]
             requested = concatMap (map Pulse.atTick . NE.toList . Compression.requests) runs
             expanded = concatMap (NE.toList . (\r -> Compression.expand (Compression.anchor r) (Compression.command r))) runs
         check "compensated commands reproduce every rounded crossing" (requested == expanded)
+        let lowering = Sim.lowering profile
+            sharedEnd = Clock.ceilingTick (Clock.toTicks (Host.deviceClock lowering)
+                (Clock.after (Schedule.duration schedule) (Host.printOrigin lowering)))
+        check "the compiled end includes shared compensation support on stationary channels too"
+            (Host.endTick output == sharedEnd && all (<= Host.endTick output) expanded)
         pure $ [case instruction of
                 Host.Device command -> unwords ["command",label,show oid,
                     concatMap hex (B.unpack (Command.encode Wire.NativeBits (Sim.tags profile) (Command.objectId oid) command))]

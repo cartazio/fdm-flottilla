@@ -4059,6 +4059,43 @@ cutoff with an admitted search trajectory, renewing throughout that trajectory,
 and interpreting all stopped actuator counters remain host-composition work.
 The request API and cutoff policy remain provisional.
 
+## Retaining a finite program's end through lowering
+
+The last pulse does not delimit the whole program. A trailing dwell advances the
+timeline without emitting pulses, and a stationary actuator can share the full
+duration of other moving axes. Compensation also adds support before and after
+nominal motion. The lowering stage still knows the print-to-device clock map;
+discarding that map without retaining the end coordinate forces later runtime
+code to reconstruct information it no longer has.
+
+`Host.Output` now retains `endTick`, an inclusive unwrapped device-clock bound.
+It is the maximum of the reset anchor, the ceiling of the final cursor's mapped
+time, and every encoded run's final tick. Taking the ceiling covers a fractional
+timeline endpoint. The current compression policy allows early movement only;
+the command bound records the actual emitted representation without asserting a
+new late-compression behavior. This bound is computed once during lowering.
+
+`Preload.channel` retains that bound when it binds and erases a channel's
+coordinate type. `Preload.assemble` takes the maximum across its nonempty input,
+including channels without pulses. Linear and rotary channels therefore share
+the same device-time calculation without mixing their spatial units. Publication
+order does not change the batch's end. The runtime can now compute
+`ClockTracking.pastTick tracker (Preload.endTick batch)` from the actual compiled
+batch rather than a separately supplied duration.
+
+The integration witnesses cover different linear/rotary durations, a wholly
+stationary fractional-tick dwell, trailing dwell after the last pulse, unwrapped
+ends beyond counter rollover, and shared compensation support on stationary axes.
+They also check that encoded pulses lie within the retained bound. Compile-fail
+probes reject external record updates that forge either output or batch ends.
+
+The bound describes the compiled timeline and command stream. It does not prove
+that hardware executed them. Source barriers remain explicit events and finite
+preloading still rejects them; this change does not turn an unresolved wait into
+a finite physical completion time. Search publication, trigger ownership and
+stopped-counter reconciliation remain separate obligations. The representation
+and accessor remain provisional.
+
 ## Remaining review and work
 
 Approve or revise the frontend/IR boundary, embedding state contract, diagnostic
