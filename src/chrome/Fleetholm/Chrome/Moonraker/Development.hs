@@ -36,6 +36,7 @@ import Fleetholm.Mechanics
 type Answer = Either RPC.Fault Value
 type Generation = Integer
 data Job = Job !Generation !Text !(TMVar Answer)
+data Lifecycle = Stop | Restart
 data Entry = Entry !Integer !Double !Text !Text
 data Service = Service
     { controller :: !(MVar (Generation,C.Controller)), jobs :: !(TBQueue Job)
@@ -85,15 +86,33 @@ record service kind message = do
         let appended = entries Seq.|> Entry serial timestamp kind message
         in (serial+1,Seq.drop (max 0 (Seq.length appended-1000)) appended)
 
-changeLifecycle :: Service -> Bool -> IO Answer
-changeLifecycle service restart = do
+-- Only a standalone lifecycle command bypasses script ordering. Use the
+-- dialect parser so spelling, comments and line numbers have one meaning on
+-- both transports. Multi-command scripts retain their execution order.
+scriptLifecycle :: Text -> Maybe Lifecycle
+scriptLifecycle script = case G.parseBlock "mainsail-console" script of
+    D.Report _ (Right (G.Block [command])) -> commandLifecycle command
+    _ -> Nothing
+
+commandLifecycle :: G.Command -> Maybe Lifecycle
+commandLifecycle command = case G.commandName command of
+    "M112" -> Just Stop
+    "RESTART" -> Just Restart
+    _ -> Nothing
+
+changeLifecycle :: Service -> Lifecycle -> IO Answer
+changeLifecycle service action = do
     result <- modifyMVar (controller service) $ \(generation,current) -> do
         at <- now
-        let changed = if restart then Right (C.begin (Sim.planner (profile service)) at) else C.stop at current
+        let changed = case action of
+                Restart -> Right (C.begin (Sim.planner (profile service)) at)
+                Stop -> C.stop at current
         case changed of
             Left problem -> pure ((generation,current),Left (fault problem))
             Right next -> pure ((generation+1,next),ok)
-    record service "response" (if restart then "// Nominal simulation reset" else "// Nominal simulation stopped")
+    record service "response" (case action of
+        Restart -> "// Nominal simulation reset"
+        Stop -> "// Nominal simulation stopped")
     pure result
 
 submit :: Service -> Text -> IO (Either RPC.Fault (TMVar Answer))
@@ -142,14 +161,14 @@ worker service = forever $ do
                 case result of Left problem -> pure (Left problem); Right _ -> linesOfScript generation rest
     runCommands _ [] = pure ok
     runCommands generation (command:rest) = do
-        result <- case G.commandName command of
-            "M112" -> changeLifecycle service False
-            "RESTART" -> changeLifecycle service True
-            "M114" -> do
-                (_,current) <- observe service
-                record service "response" ("// Admitted G-code position: " <> T.pack (show (G.logicalPosition (C.admitted current))))
-                pure ok
-            _ -> update generation (C.offer command)
+        result <- case commandLifecycle command of
+            Just action -> changeLifecycle service action
+            Nothing -> case G.commandName command of
+                "M114" -> do
+                    (_,current) <- observe service
+                    record service "response" ("// Admitted G-code position: " <> T.pack (show (G.logicalPosition (C.admitted current))))
+                    pure ok
+                _ -> update generation (C.offer command)
         waited <- if G.commandName command == "M400" && result == ok then waitUntilDone generation else pure result
         case waited of Left problem -> pure (Left problem); Right _ -> runCommands generation rest
     waitUntilDone generation = do
@@ -208,8 +227,8 @@ query service connection name arguments = do
         "machine.system_info" -> pure (Right (object ["system_info" .= object
             ["cpu_info" .= object ["model" .= System.arch],"distribution" .= object ["name" .= System.os]]]))
         "machine.proc_stats" -> pure (Right (object ["throttled_state" .= Null]))
-        "printer.emergency_stop" -> changeLifecycle service False
-        "printer.restart" -> changeLifecycle service True
+        "printer.emergency_stop" -> changeLifecycle service Stop
+        "printer.restart" -> changeLifecycle service Restart
         _ -> pure (Left (RPC.Fault (-32601) ("Not implemented by the development adapter: " <> name)))
 
 entryJSON :: Entry -> Value
@@ -258,8 +277,7 @@ socket service pending
                     Right request -> case RPC.method request of
                         "printer.gcode.script" -> case RPC.params request >>= RPC.textParameter "script" of
                             Left problem -> answer request (Left problem)
-                            Right script | T.strip script == "M112" -> changeLifecycle service False >>= answer request
-                            Right script | T.strip script == "RESTART" -> changeLifecycle service True >>= answer request
+                            Right script | Just action <- scriptLifecycle script -> changeLifecycle service action >>= answer request
                             Right script -> do
                                 full <- atomically (isFullTBQueue responses)
                                 if full then answer request (Left (RPC.Fault (-32000) "Response queue is full"))
@@ -295,10 +313,11 @@ http service directory request respond = case (Wai.requestMethod request,Wai.pat
         case eitherDecode body of
             Right (Object fields) -> case RPC.textParameter "script" fields of
                 Left problem -> json (Left problem)
+                Right script | Just action <- scriptLifecycle script -> changeLifecycle service action >>= json
                 Right script -> submit service script >>= either (json . Left) (\receipt -> atomically (readTMVar receipt) >>= json)
             _ -> json (Left (RPC.Fault (-32700) "Expected JSON object"))
-    ("POST",["printer","emergency_stop"]) -> changeLifecycle service False >>= json
-    ("POST",["printer","restart"]) -> changeLifecycle service True >>= json
+    ("POST",["printer","emergency_stop"]) -> changeLifecycle service Stop >>= json
+    ("POST",["printer","restart"]) -> changeLifecycle service Restart >>= json
     (_,"server":_) -> json (Left (RPC.Fault 404 "HTTP endpoint not implemented"))
     (_,"printer":_) -> json (Left (RPC.Fault 404 "HTTP endpoint not implemented"))
     (verb,path) | verb `elem` ["GET","HEAD"], path `elem` browserRoutes ->
