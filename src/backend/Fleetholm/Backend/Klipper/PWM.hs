@@ -4,7 +4,7 @@
 -- Author: Carter Schonwald
 module Fleetholm.Backend.Klipper.PWM
     ( Mode (..), Parameters, parameters, Problem (..), cycleTicks, maximumDurationTicks
-    , Output, output, number, encodeSetup, encode, dutyValue ) where
+    , Output, output, number, parametersOf, encodeSetup, encode, dutyValue ) where
 
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -67,6 +67,8 @@ output :: Word8 -> Parameters device -> Output actuator device
 output = Output
 number :: Output actuator device -> Word8
 number (Output oid _) = oid
+parametersOf :: Output actuator device -> Parameters device
+parametersOf (Output _ settings) = settings
 
 -- This profile starts and shuts down at logical off. Other startup/default
 -- policies would require an explicit extension of the configuration contract.
@@ -86,7 +88,7 @@ dutyValue :: Output actuator device -> Duty -> Word32
 dutyValue (Output _ (Parameters _ polarity _ _ scale)) demand = floor (value * fromIntegral scale + 0.5)
   where value = if polarity == Pin.ActiveLow then 1-dutyFraction demand else dutyFraction demand
 
--- Each queued update occupies one MCU move slot until activation. This codec
+-- Each queued update occupies one MCU move slot until its timer handler frees it. This codec
 -- does not admit shared queue capacity, clock horizons, or delivery deadlines.
 encode :: Output actuator device -> C.WireTick device -> Duty -> ByteString
 encode target@(Output oid (Parameters tags _ _ _ _)) at demand =

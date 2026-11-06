@@ -23,7 +23,7 @@ algorithm, and a running service are different deliverables.
 | Persistent planning | Finite compiler, lookahead selector, feasibility reconciliation, paths, shaping, pressure advance, typed steps and compression | Incremental compiler ownership, committed boundary conditions, transformed history across input batches, bounded backpressure and runtime parameter changes | Chunking input alone does not change motion; earlier output cannot be revised; sustained jobs use bounded retained work under an explicit admission policy |
 | Continuous device execution | Connection/replay/clock owners, outbox, finite publication and resource-accounting candidates; reactive publication admits commands from pure application handlers while retaining one writer | Sustained planner refill and production service arbitration; execution completion, idle/restart and cancellation policy for a job | A job larger than MCU capacity runs continuously on one connection; barriers and failures preserve the distinction between accepted, dispatched and executed work |
 | Homing/probing | Bounded monitored moves, trigger stops, counter readback, contact evidence and tested retract/continuation compositions | Full approach/retract/re-approach procedures, reference assignment/invalidation, G-code binding, mesh and gantry-calibration workflows | A procedure produces a reference tied to its observations and machine geometry, and subsequent admitted motion uses it; failed/partial procedures retain what actually happened |
-| Thermal and auxiliary services | Configured sampled heater state composes PID/relay control, smoothing, authorization and output refresh; resolved heater selections and wait predicates; PWM and periodic ADC codecs/object declarations; beta thermistor conversion; encoded sensor report through heater regulation to PWM tested together; exclusive periodic acquisition over the handle transport with an ordered disable barrier | Sensor configuration/presets, other sensor curves, shared thermal/motion IO ownership and fault shutdown, heater verification, script-worker temperature waits/cancellation, shared move-slot and deadline admission for PWM, live extrusion permission, fans | Temperature commands affect a running service; waits and faults have defined outcomes; motion admission reads current permission rather than a synthetic constant |
+| Thermal and auxiliary services | Configured sampled heater state composes PID/relay control, smoothing, authorization and output refresh; resolved heater selections and wait predicates; PWM and periodic ADC codecs/object declarations; beta thermistor conversion; encoded sensor report through heater regulation to PWM tested together; periodic acquisition and shared publication over the handle transport; conditional PWM admission | Sensor configuration/presets, other sensor curves, production thermal/motion IO ownership and fault shutdown, heater verification, script-worker temperature waits/cancellation, transport timing and allocation release evidence for sustained PWM, live extrusion permission, fans | Temperature commands affect a running service; waits and faults have defined outcomes; motion admission reads current permission rather than a synthetic constant |
 | General machine planning | Linear/rotary joint-path admission and lowering; executable pose/head/derivative experiments | Common task-space program, frame/tool handling, kinematic branch selection, coordinated timing under joint constraints, spindle/tool/cycle semantics | A six-axis machine-tool program compiles through machine geometry into coordinated joint commands, including a case with a stationary tip and moving joints |
 | Multi-MCU and host lifecycle | Device-indexed clocks/connections and local shutdown/configuration handling | Cross-device timeline and stop coordination, subsystem arbitration, job/session restart/recovery and connection loss policy | Mixed-device execution and a one-device failure produce specified whole-job outcomes without inventing completion or reference knowledge |
 
@@ -94,12 +94,31 @@ to the application; the transport remains the single owner of writes and replay.
 The shared subprocess check configures an ADC, a heater PWM output and a stepper.
 ADC sums initialize and update the sampled heater; its output is enqueued while a
 motion record remains allocated. Both consume the same two-slot reservation pool,
-and retirement requires processing evidence plus observed device-clock passage.
+and retirement requires processing evidence plus observed device-clock passage
+under this peer's explicit assumption that due events have already been serviced.
 The peer independently checks allocation capacity and the eventual on/off updates.
 This is a connected library composition with a synthetic clock correspondence;
 production clock/deadline admission, arbitrary configured heater sets, fault shutdown,
 continuous planner feeding and UI command integration remain unfinished. The
 handler API is provisional; this test does not select it as the final host architecture.
+
+[PWM admission](../src/host/Fleetholm/Host/Klipper/PWM.hs) now supplies a separate
+provisional boundary for ordered output updates, quantized-value watchdog gaps,
+shared move-slot reservations, and conditional publication windows. It uses the
+constant-rate affine clock envelope and supplied end-to-end latency bounds; it
+does not establish those assumptions from a connection. An admitted update
+retains its window and allocation ticket through the publisher. The buffered
+handle transport rejects that timing obligation rather than discarding it.
+Independent admission failures accumulate without returning advanced state.
+
+Its allocation waits for explicit release evidence. In the pinned firmware,
+`pwm_event` and `digital_load_event` free their move records inside the timer
+handler; merely reaching the scheduled counter value is not that observation.
+The [admission checks](../test/integration/PWMAdmission.hs) cover this distinction,
+clock wrap, active-low defaults, watchdog equality and late publication. Production
+transport timing and PWM release evidence remain missing, so this boundary does
+not yet replace the synthetic peer's release assumption or enable sustained
+hardware output on its own.
 
 The thermistor model uses a resistance at a reference temperature, beta in kelvin,
 and explicit pullup/inline resistances. It rejects rail or nonphysical conversions

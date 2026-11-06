@@ -31,6 +31,7 @@ import Fleetholm.Runtime.Thermal.Output qualified as Output
 import Fleetholm.Runtime.Thermal.Thermistor qualified as Thermistor
 import Fleetholm.Runtime.Thermal.Types qualified as Thermal
 import Fleetholm.Runtime.Transport.Handle qualified as Port
+import PWMAdmission qualified
 
 data Pool
 type Metadata = Either Configure.Attempt [R.Ticket Pool]
@@ -91,6 +92,7 @@ run input output motor connection = do
                 check "reports produce heater-on then heater-off on the same publisher" (reports state == 4 && duties state == [1,0])
                 check "processing and observed clock passage retire every shared reservation" (R.available (pool state) == 2)
             next <- liftIO (maybe (fail "reactive publisher did not release") pure (Publish.release settled))
+            PWMAdmission.publication output (pool state) (Right . pure) next
             timerCompletion next
         Run.Stopped problem _ -> liftIO (fail (show problem))
     liftIO (putStrLn "reactive publication: ADC, sampled heater, motion and PWM share one connection and a two-slot pool")

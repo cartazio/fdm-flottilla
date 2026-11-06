@@ -51,6 +51,7 @@ import Admission qualified
 import Program qualified
 import Heating qualified
 import PWM qualified
+import PWMAdmission qualified
 import ADC qualified
 
 check :: String -> Bool -> IO ()
@@ -74,6 +75,7 @@ integration = do
     Program.run
     Heating.run
     PWM.run
+    PWMAdmission.run
     ADC.run
     Configuration.run
     ConfigurationCLI.run

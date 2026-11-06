@@ -10,6 +10,7 @@ import Fleetholm.Backend.Klipper.Pin qualified as Pin
 import Fleetholm.Backend.Klipper.PWM qualified as PWM
 import Fleetholm.Backend.Klipper.ADC qualified as ADC
 import Fleetholm.Runtime.Klipper.ADC qualified as Acquisition
+import Fleetholm.Host.Klipper.PWM qualified as Admission
 data Primary
 data Secondary
 data Axis
@@ -66,7 +67,17 @@ probe :: ADC.Observation Axis Primary -> ADC.Observation Axis Secondary
 probe :: Acquisition.Session () Axis Primary () -> Acquisition.Session () OtherAxis Primary ()
 #elif PROBE == 25
 probe :: Acquisition.Session () Axis Primary () -> Acquisition.Session () Axis Secondary ()
-#else
+#elif PROBE == 26
 probe :: Acquisition.Session Primary Axis () () -> Acquisition.Session Secondary Axis () ()
+#elif PROBE == 27
+probe :: Admission.Stream Axis Primary -> Admission.Stream OtherAxis Primary
+#elif PROBE == 28
+probe :: Admission.Stream Axis Primary -> Admission.Stream Axis Secondary
+#elif PROBE == 29
+probe :: Admission.Update Primary Axis () -> Admission.Update Secondary Axis ()
+#elif PROBE == 30
+probe :: Admission.Update () Axis Primary -> Admission.Update () OtherAxis Primary
+#else
+probe :: Admission.Update () Axis Primary -> Admission.Update () Axis Secondary
 #endif
 probe = coerce
