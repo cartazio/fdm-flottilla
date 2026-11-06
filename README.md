@@ -284,7 +284,8 @@ include the checked update rule and its limits; no estimator default is selected
 
 `Runtime.Reservation` is a provisional device-resource ledger, separate from
 transport byte credit. Reservations survive delayed delivery and retire only
-after processing confirmation and sufficient device-time evidence. Its
+after processing confirmation and release evidence: either a justified device-time
+bound or an explicit observation that the original allocation is already free. Its
 [contract and checked traces](docs/resource-reservations.md) distinguish this
 accounting from the firmware-specific release bounds still needed for live refill.
 `Runtime.Klipper.Reservation` connects the receipt ledger's dispatch-completion
@@ -297,8 +298,9 @@ It works directly on compressed runs. In Klipper, proof that a run's first pulse
 occurred also proves its move record was freed when loaded; that backend argument
 is distinct from the generic progress analysis. The [derivation and limits](docs/resource-reservations.md#progress-without-a-release-deadline)
 explain the correspondence required. This analysis is exercised against the
-pipe peer's readbacks; mapping its run credit to allocation tickets and continuous
-refill remain unfinished.
+pipe peer's readbacks. A separate protocol-composition test maps run credit to
+allocation tickets and returns capacity across packed-frame receipts; maintaining
+that association in a streaming owner and continuous refill remain unfinished.
 
 ## Code organization
 

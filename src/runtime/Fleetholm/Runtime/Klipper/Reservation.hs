@@ -11,7 +11,7 @@ import Fleetholm.Runtime.Reservation qualified as R
 -- confirms completed dispatch. Accepted alone does not: a data response can
 -- carry the new sequence while its frame is still being dispatched.
 --
--- This supplies processing evidence only. Release bounds remain caller-owned.
+-- This supplies processing evidence only. Release bounds/witnesses remain caller-owned.
 -- All tickets in one notice are checked atomically. On failure the input pool
 -- is unchanged; the caller must retain the notice for diagnosis/reconciliation,
 -- since the connection may already have consumed its underlying wire input.

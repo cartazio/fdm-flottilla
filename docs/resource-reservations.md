@@ -9,7 +9,10 @@ bounds, choose publication order, or infer resource use from transport byte coun
 
 ## Two pieces of evidence
 
-Suppose an allocating command finishes processing at device coordinate `p`, and
+Reservations choose a release condition: `ByTime r` or `ByObservation`. Both
+require processing confirmation as well as release evidence before retirement.
+
+For `ByTime r`, suppose an allocating command finishes processing at device coordinate `p`, and
 the caller can establish that its allocation is free by `max(p,r)`. Here `r` is
 a supplied release bound, in full device ticks. Let `w` be a lower bound on the
 device's current coordinate. The ledger retires the reservation only when:
@@ -27,15 +30,43 @@ after `r`; forgetting its reservation then would permit another allocation to
 use the same capacity before the delayed command arrives. Conversely, confirmed
 processing does not imply that a resource retained until a future `r` is free.
 
+For `ByObservation`, the caller instead supplies a witness through `released`:
+this particular original allocation has occurred and is already free. A free
+slot observed before its allocating command arrives is not such a witness.
+Neither clock passage nor processing alone can satisfy this condition. An
+observed release may also discharge a `ByTime` reservation before its bound.
+
+Release evidence can arrive before its processing notification. The ledger then
+retains the ticket until that notification arrives. Physically, a release witness
+already establishes that allocation occurred; retaining the processing obligation
+also keeps the receipt adapter's later notification meaningful. This design trades
+earlier slot reuse for one accounting lifetime per original command, without a
+separate set of retired-but-unnotified tickets. The alternative would return
+capacity immediately and retain that notification obligation separately. Neither
+choice permits treating mere acceptance as processing or a prediction as release.
+
 ## State and ownership
 
 `start` establishes an empty pool and a device-time lower bound. `reserve` takes
 one available slot before the allocating command is published and generates an
 opaque ticket. The ticket belongs in the command's retained metadata. A replay
 retains that ticket rather than reserving another slot. `processed` records the
-first piece of evidence; `advance` supplies a monotone lower bound. Both return
-the tickets they retire. `nextRelease` considers only processed reservations;
-an in-transit allocation needs an incoming confirmation, not merely a timer wake.
+first piece of evidence; `advance` supplies a monotone lower bound, and `released`
+records the explicit witness. All three return the tickets they retire.
+`nextRelease` considers only processed `ByTime` reservations. Other entries need
+an incoming notification or release witness, not merely a timer wake.
+
+The private entry states describe the outstanding obligations:
+
+| State | Processing notification | Release evidence |
+|---|---|---|
+| `InTransit condition` | Pending | Pending |
+| `Processed condition` | Received | Pending |
+| `ReleaseObserved` | Pending | Received |
+| Entry absent after retirement | Received | Received |
+
+Repetition while the ticket remains live is idempotent. Once retired, either
+notification is rejected as `Unknown`; it cannot retire a later allocation.
 
 Ticket identities increase throughout one pool lineage. Retired identities are
 not reused, and stale confirmation cannot increase capacity or retire a later
@@ -95,12 +126,13 @@ times into observations.
 
 ## Executable evidence
 
-The time-based reservation ledger and the execution-prefix analysis below have
-separate witnesses; the latter does not yet retire entries in the former.
-
-[`ReservationLaws`](../test/unit/ReservationLaws.hs) drives 243 independent device
+[`ReservationLaws`](../test/unit/ReservationLaws.hs) drives 972 independent device
 event traces: capacities one through three, lagging clock observations, varying
 delivery/confirmation delays, and ordered/reversed/already-passed release bounds.
+Each parameter setting is checked with a time bound and with explicit release
+reports delayed by zero, two or five trace ticks. Delayed evidence can postpone
+admission of later commands; device occupancy is checked against the actual
+arrival and release events of each resulting trace.
 The simulated device counts occupancy from arrival and release events, without
 consulting the host ledger. Tests check acquisition capacity and eventual unique
 retirement. Separate cases exercise both evidence orders, stale identities, full
@@ -116,6 +148,15 @@ the last ticket, and a duplicate ACK cannot retire it again. The supplied releas
 bounds are already past so that confusing acceptance with processing would make
 this test fail immediately. This is a protocol-composition witness, not a claim
 that those bounds were derived from stepper firmware timing.
+
+A second case associates three compiled forward/reverse/forward runs with their
+original tickets before publication. Controlled index observations establish
+successive entered-run counts, and the corresponding release witnesses arrive
+on both sides of the wire processing frontier. A packed frame's confirmation
+retires only its witnessed allocation; another allocation in that same frame
+remains reserved. An ambiguous return coordinate alone supplies no credit.
+This connects the progress analysis to actual reservation retirement and receipt
+decoding, using synthetic index inputs rather than position-query acquisition.
 
 ## Progress without a release deadline
 
@@ -202,11 +243,12 @@ feeds the primary motor's index to this analysis. This checks composition with
 real protocol acquisition through the pipe peer. It does not test continuous
 refill or physical hardware.
 
-The remaining runtime work is concrete: associate run ordinals with original
-allocation tickets, combine release observations with publication ownership,
-and return capacity without inventing a time deadline. Then exercise publication
-and observation interleaving against bounded occupancy, followed by an explicit
-policy for keeping sufficient future motion queued. Progress inference alone
+The reservation API can now return capacity from these release witnesses; the
+protocol-composition test retains the run-to-ticket association explicitly. A
+production streaming owner still needs to maintain that association alongside
+publication and query ownership, and exercise their interleaving against bounded
+occupancy. It also needs an explicit policy for keeping sufficient future motion
+queued. Progress inference alone
 does not guarantee liveness: an out-and-back trace can withhold credit until a
 more informative observation arrives, possibly indefinitely after motion ends.
 

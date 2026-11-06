@@ -9,6 +9,9 @@ import Fleetholm.Backend.Klipper.Wire qualified as W
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
 import Fleetholm.Motion.Compression qualified as Compression
+import Fleetholm.Motion.Pulse qualified as Pulse
+import Fleetholm.Motion.StepProgress qualified as Progress
+import Fleetholm.Motion.Steps qualified as Steps
 import Fleetholm.Runtime.Klipper.Reservation qualified as Receipt
 import Fleetholm.Runtime.Link qualified as Link
 import Fleetholm.Runtime.Reliable qualified as Reliable
@@ -52,9 +55,9 @@ receive at frame link state = do
 run :: IO ()
 run = do
     empty <- right (R.start 3 (C.tick 0)) :: IO Ledger
-    (a,one) <- right (R.reserve (C.tick 1) empty)
-    (b,two) <- right (R.reserve (C.tick 1) one)
-    (c,three) <- right (R.reserve (C.tick 1) two)
+    (a,one) <- right (R.reserve (R.ByTime (C.tick 1)) empty)
+    (b,two) <- right (R.reserve (R.ByTime (C.tick 1)) one)
+    (c,three) <- right (R.reserve (R.ByTime (C.tick 1)) two)
     (_,ready) <- right (R.advance (C.tick 10) three)
     capacity <- right (Reliable.limits 2 128)
     sequence0 <- right (W.sequenceNumber 0)
@@ -84,3 +87,53 @@ run = do
     (duplicate,_,unchanged) <- receive (5/100) (W.frame sequence2 W.emptyPayload) acknowledged free
     check "duplicate acknowledgement cannot repeat resource retirement" (null duplicate && unchanged == free)
     putStrLn "reservation receipts: packed commands, data acceptance/processing frontiers, fragmented frames and duplicate ACKs passed"
+    progressReceipts tags initial sequence1 sequence2 response
+
+-- Controlled index observations exercise release/receipt ordering. These are
+-- synthetic commanded indices, not physical measurements or query decoding.
+-- Each compiled run is associated with its original reservation before sending;
+-- the three run ordinals are preserved even when two commands share one frame.
+progressReceipts :: Command.Tags Device -> Session -> W.Sequence -> W.Sequence -> W.Payload -> IO ()
+progressReceipts tags initial sequence1 sequence2 response = do
+    tolerance <- right (Compression.maxEarlyTicks 0)
+    compiled <- right (Compression.compress Compression.LatestEnd tolerance (C.tick 0)
+        [Pulse.request (C.tick at) direction () | (at,direction) <-
+            [(10,Steps.Forward),(20,Steps.Forward),(30,Steps.Backward),(40,Steps.Backward),
+             (50,Steps.Forward),(60,Steps.Forward)]])
+    empty <- right (R.start 3 (C.tick 0)) :: IO Ledger
+    (a,one) <- right (R.reserve R.ByObservation empty)
+    (b,two) <- right (R.reserve R.ByObservation one)
+    (c,reserved) <- right (R.reserve R.ByObservation two)
+    let encode chunk = B.concat (map (Command.encode W.NativeBits tags (Command.objectId 1 :: Command.ObjectId Motor Device))
+            [Command.SetDirection (Compression.direction chunk),Command.QueueSteps (Compression.command chunk)])
+        progress :: Progress.Progress Motor Device
+        progress = foldl' (flip Progress.append) (Progress.start (Steps.stepIndex 0)) compiled
+    (packed,single) <- case compiled of
+        [x,y,z] -> (,) <$> right (W.payload (encode x <> encode y)) <*> right (W.payload (encode z))
+        _ -> fail "progress receipt fixture must compile to three runs"
+    first <- send 0 packed [a,b] initial
+    both <- send (1/100) single [c] first
+    ambiguous <- right (Progress.observe (Steps.stepIndex 0) progress)
+    check "a repeated coordinate alone supplies no release credit" (Progress.enteredRuns ambiguous == 0)
+    (_,accepted,unprocessed) <- receive (2/100) (W.frame sequence1 response) both reserved
+    peak <- right (Progress.observe (Steps.stepIndex 2) ambiguous)
+    check "first peak credits exactly the first original command" (Progress.enteredRuns peak == 1)
+    (early,earlyRelease) <- right (R.released a unprocessed)
+    check "release evidence before the dispatch frontier retains the notification obligation"
+        (null early && R.available earlyRelease == 0)
+    (prior,laterData,firstRetired) <- receive (3/100) (W.frame sequence2 response) accepted earlyRelease
+    check "packed dispatch completion retires only the witnessed allocation"
+        (prior == [a] && R.reservations firstRetired == [b,c])
+    returned <- right (Progress.observe (Steps.stepIndex 0) peak)
+    check "ordered return credits the second command" (Progress.enteredRuns returned == 2)
+    (secondRelease,secondRetired) <- right (R.released b firstRetired)
+    check "release after processing returns the second slot" (secondRelease == [b])
+    (ackRelease,acknowledged,awaitingLast) <- receive (4/100) (W.frame sequence2 W.emptyPayload) laterData secondRetired
+    check "processing alone retains the last allocation" (null ackRelease && R.available awaitingLast == 2)
+    lastPeak <- right (Progress.observe (Steps.stepIndex 2) returned)
+    check "the next peak credits the third original command" (Progress.enteredRuns lastPeak == 3)
+    (lastRelease,free) <- right (R.released c awaitingLast)
+    check "all three original allocations retire once" (lastRelease == [c] && R.available free == 3)
+    (duplicate,_,unchanged) <- receive (5/100) (W.frame sequence2 W.emptyPayload) acknowledged free
+    check "duplicate wire confirmation cannot credit a replacement slot" (null duplicate && unchanged == free)
+    putStrLn "reservation progress: compiled reversals, run-to-ticket association, packed receipts and both release/processing orders passed"
