@@ -52,10 +52,33 @@ useful for exhaustive small cases; firmware execution checks a different boundar
 
 ## First connected result
 
-Finish a persistent execution path for the supported motion language: accept
-commands incrementally, plan and transform them, refill finite MCU queues, honour
-completion barriers, and retain actual state after failure. Keep the larger map
-above active; this result is a dependency of the full host, not a redefinition of it.
+Analyze the full G-code program on the host, then execute through bounded device
+publication. Carter explicitly distinguished these on 2026-11-06: analyzing all
+the source does not mean sending all the work. My earlier source-feeder-first
+proposal conflated the scope of analysis with the scope of execution commitment;
+it is not the organizing design for file jobs.
+
+There are already separate pieces to compose. `GCode.prepareBlock` validates a
+whole parsed block without an interpreter session. `GCode.run` can interpret that
+block against a supplied session, purely; `Host.gcode` interprets and plans a
+complete input against the initial session and configured machine, also without
+device effects. The desktop worker currently interprets console commands one at
+a time. It does not yet connect whole-program analysis to job execution.
+
+Whole-program analysis must state its inputs and dependencies. Known modal
+state can resolve relative moves and named saves before execution; those are
+not inherently runtime unknowns. Machine observations, status-dependent macro
+expansion and interactive changes need their own semantics. Do not respond to
+those dependencies by abandoning analysis of the rest of the program, or by
+claiming an analyzed trajectory remains valid after its assumptions change.
+The representation of conditional results and their dependencies is still open
+for Carter's review; no residual host-language API is selected here.
+
+Connect those analysis results to planning/transformation, finite MCU refill,
+completion barriers and retained state after failure. Reading chunks from disk
+or transmitting chunks to a device must not introduce motion stops. Keep the
+larger map above active; this result is a dependency of the full host, not a
+redefinition of it.
 
 The useful public operation is accepting a command into a running host. Its
 implementation crosses several different commitment boundaries:
@@ -129,9 +152,10 @@ Carter has not selected it.
 
 For the same initial session and the same explicit release points, splitting or
 joining accepted input batches should preserve the event stream and final
-session. Changing release points may change the available lookahead; that is a
-different experiment. Thus unconditional equality between an online plan and a
-whole-file plan would be the wrong requirement.
+session. Changing planning-release points may change the available lookahead;
+that is a different experiment. This observation about an online planner does
+not justify restricting whole-program analysis. In particular, partitioning an
+already planned trajectory for transmission must preserve that trajectory.
 
 ### The boundary that needs real work
 
@@ -145,10 +169,11 @@ w <= u + 2 a d
 
 where `u` and `w` are entry/exit squared speeds. Once a prefix is released, its
 exit is the next suffix's fixed entry. Reconciliation must honour that actual
-value; it may not silently lower already released motion. The existing envelope
-API can express a fixed nonzero entry, but the compiler does not yet compose it
-with lazy release. The retained lookahead joining/peak context also needs to be
-accounted for. A queue split by itself is not an implementation of this contract.
+value; it may not silently lower already released motion. The current compiler
+carries the reconciled exit in `committedSpeed` and supplies it as the next
+release's fixed entry. This is implemented, correcting the earlier stale claim
+that it was absent. The retained lookahead joining/peak context still needs
+continuation evidence across mixed geometry; a queue split alone proves nothing.
 
 The checkable question is whether each released prefix remains feasible and
 unchanged for every admissible continuation under the chosen policy. If exact
