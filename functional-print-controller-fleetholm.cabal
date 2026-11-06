@@ -54,6 +54,7 @@ library motion
                      Fleetholm.Motion.Machine
                      Fleetholm.Motion.Path
                      Fleetholm.Motion.Policy
+                     Fleetholm.Motion.Polynomial
                      Fleetholm.Motion.Prepare
                      Fleetholm.Motion.Pressure.Advance
                      Fleetholm.Motion.Pressure.Audit
@@ -153,9 +154,10 @@ test-suite integration
     type: exitcode-stdio-1.0
     hs-source-dirs: test/integration
     main-is: Main.hs
-    other-modules: Schedule Rotary
+    other-modules: Schedule Rotary Head
     build-tool-depends: functional-print-controller-fleetholm:fleetholm
     build-depends: functional-print-controller-fleetholm,
+                   functional-print-controller-fleetholm:reference,
                    functional-print-controller-fleetholm:host,
                    functional-print-controller-fleetholm:motion,
                    functional-print-controller-fleetholm:backend,

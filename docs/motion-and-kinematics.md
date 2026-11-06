@@ -578,6 +578,114 @@ curves follow a requested tool path, that their timelines agree, or that the
 physical actuators can realize them. Those require mechanism composition,
 shared timing, and the relevant actuator model.
 
+## A shared timeline and a fixed-tip compilation witness
+
+`Motion.Polynomial.Phase coefficient` now holds a positive duration and a
+nonempty sequence of coefficients in increasing powers of normalized time.
+The coefficient can be a whole record of joint coordinates. A coordinate
+projection selects each joint's coefficients while retaining the same duration
+and coefficient order. The step compiler's `PolynomialPhase dimension` is a
+type synonym for this representation with one quantity per coefficient; there
+is no second time representation to reconcile.
+
+The relevant law is linearity. For a coordinate projection \(\pi_i\),
+
+\[
+\pi_i\left(\sum_k c_k u^k\right)=\sum_k\pi_i(c_k)u^k.
+\]
+
+The `Functor` instance maps coefficients while preserving duration and order.
+This is not a promise that arbitrary functions commute with polynomial
+evaluation: squaring every coefficient does not square the represented curve.
+The current integration
+example uses ordinary field projections from a record containing three linear
+and three angular coordinates. That concrete head record lives in the test;
+it does not become a universal machine configuration type.
+
+### From a geometric request to executable polynomials
+
+The request is to hold a 100 mm tool's tip at \((200,150,50)\) mm while tilting
+B from zero to 0.1 rad over four seconds. A and C remain zero. For normalized
+time \(u=t/(4\,\mathrm{s})\), the exact compensating geometry is
+
+\[
+B=0.1u,\qquad X=200+100\sin B,\qquad
+Y=150,\qquad Z=50+100\cos B.
+\]
+
+Use \(\sin B\approx B-B^3/6\) and
+\(\cos B\approx1-B^2/2+B^4/24\), from the
+[sine and cosine series in DLMF §4.19](https://dlmf.nist.gov/4.19).
+The resulting joint polynomials are
+
+\[
+X=200+10u-\frac{u^3}{60},\quad Y=150,\quad
+Z=150-\frac{u^2}{2}+\frac{u^4}{2400},\quad
+A=C=0,\quad B=\frac{u}{10}.
+\]
+
+The series terms decrease in magnitude on \(0\le B\le0.1\), so their
+alternating remainders are bounded by the first omitted terms. With these
+compensating slides and the exact rotation model, the tip residual satisfies
+
+\[
+\lVert e_{\rm approximation}\rVert_2
+\le \lVert e_{\rm approximation}\rVert_1
+\le100\left(\frac{0.1^5}{120}+\frac{0.1^6}{720}\right)\mathrm{mm}
+=\frac{61}{7200000}\mathrm{mm}.
+\]
+
+This is about 0.00847 micrometres. It bounds only this polynomial approximation
+on this angular interval. It is not the machine's positioning accuracy.
+
+The test admits each projected curve against travel, speed and acceleration
+bounds, lowers all six on the same print-clock origin, and encodes/decodes their
+queue and direction commands. X emits 1,997 forward pulses, Z emits 100 backward
+pulses, and B emits 1,000 forward pulses. Y/A/C emit none but retain the full
+four-second duration. All six finish at the same print time.
+
+This is a moving segment: X enters at 2.5 mm/s and B at 0.025 rad/s. The exact
+entry/exit velocities of the compiled polynomials are supplied to admission.
+It requires compatible preceding and following motion; it is not a standalone
+rest-to-rest launch or stop.
+
+### Accounting for the commanded lattice and clock
+
+The fixture selects 0.005 mm linear pitch, 0.0001 rad angular pitch, and a
+synthetic 1 MHz clock. Half-step crossing semantics keep each ideal commanded
+coordinate within half a pitch of its continuous coordinate. Nearest-tick
+rounding shifts a crossing by at most \(\delta=0.5\) microseconds. Unique tick
+quantization of the root enclosure establishes that the chosen tick is the
+rounded true crossing time for the reference polynomial.
+
+Only X/Z/B move. For the slides, use \(\sqrt2<3/2\) to combine their coordinate
+errors. A B error \(\Delta B\) moves a point at radius \(L\) by
+\(2L|\sin(\Delta B/2)|\le L|\Delta B|\). The admitted bounds of 3 mm/s and
+0.1 rad/s give the conservative tool-position budget
+
+\[
+E\le\frac32(0.0025+3\delta)
+ +100(0.00005+0.1\delta)+\frac{61}{7200000}
+ \quad\text{millimetres},
+\]
+
+where \(\delta\) is expressed in seconds. The contributions are 3.75 micrometres
+from the linear cells, 5 from the angular cell, 0.00725 from tick rounding,
+and approximately 0.00847 from polynomial approximation: **8.766 micrometres**
+in total. `test/integration/Head.hs` reconstructs commanded joint positions
+from the decoded pulse traces at 258 clock samples and checks the forward
+kinematics against this budget. Another 101 samples check the continuous
+approximation separately. These samples test implementation; the inequalities
+above supply the interval-wide model argument.
+
+This budget concerns commanded geometry under the stated rigid mechanism,
+pitch and clock assumptions. It excludes pitch calibration error, compliance,
+backlash, microstep nonlinearity, and tracking dynamics. It therefore does not
+establish physical 10-micrometre accuracy. Its purpose is to make the distinct
+error contributions inspectable and to exercise geometry, shared timing,
+whole-interval joint admission, and firmware lowering in one example. General
+adaptive approximation and scheduling of arbitrary mechanism paths remain open.
+
 ## Measuring the derivative interpretation
 
 The `head-kinematics` Cabal benchmark compares the explicit closed formula,

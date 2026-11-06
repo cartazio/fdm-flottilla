@@ -11,6 +11,7 @@ module Fleetholm.Motion.Steps
 
 import Fleetholm.Clock qualified as C
 import Fleetholm.Mechanics
+import Fleetholm.Motion.Polynomial qualified as Timed
 import Fleetholm.Polynomial qualified as P
 import Data.List (sortBy)
 import Data.List.NonEmpty (NonEmpty)
@@ -156,26 +157,29 @@ advance (Precision epsilon) (Phase dt v a) (Cursor g@(Grid (Pitch p) _) initial 
 -- coefficient has the joint coordinate's units. This accepts any finite degree;
 -- the pressure compiler currently produces at most quartics. No implicit fitting
 -- is done.
-data PolynomialPhase dimension = PolynomialPhase !TimeQ !(NonEmpty (Coordinate dimension)) deriving (Eq, Show)
+type PolynomialPhase dimension = Timed.Phase (Coordinate dimension)
 
 polynomialPhase :: TimeQ -> NonEmpty (Coordinate dimension) -> Either Problem (PolynomialPhase dimension)
-polynomialPhase dt cs | dt > seconds 0 = Right (PolynomialPhase dt cs)
-                      | otherwise = Left NonPositiveDuration
+polynomialPhase dt cs = case Timed.phase dt cs of
+    Left Timed.NonPositiveDuration -> Left NonPositiveDuration
+    Right phase' -> Right phase'
 
 polynomialDuration :: PolynomialPhase dimension -> TimeQ
-polynomialDuration (PolynomialPhase dt _) = dt
+polynomialDuration = Timed.duration
 polynomialCoefficients :: PolynomialPhase dimension -> NonEmpty (Coordinate dimension)
-polynomialCoefficients (PolynomialPhase _ cs) = cs
+polynomialCoefficients = Timed.coefficients
 
 -- Exact reference: enumerate possible grid planes using a Bernstein image
 -- bound, isolate their roots, and process them in algebraic order. This is a
 -- correctness-oriented alternative to the quadratic monotone cell walk.
 advancePolynomial :: Precision -> PolynomialPhase dimension -> Cursor dimension actuator
     -> Either Problem ([Crossing dimension actuator],Cursor dimension actuator)
-advancePolynomial (Precision epsilon) (PolynomialPhase dt cs) (Cursor g@(Grid (Pitch p) gridOrigin) initial origin x0)
+advancePolynomial (Precision epsilon) phase' (Cursor g@(Grid (Pitch p) gridOrigin) initial origin x0)
     | NE.head cs /= x0 = Left DiscontinuousPosition
     | otherwise = Right (events,Cursor g final (C.after dt origin) (foldl1 add cs))
   where
+    dt = Timed.duration phase'
+    cs = Timed.coefficients phase'
     -- Normalize position to grid steps and time to [0,1]. The scalar root solver
     -- never receives an unlabeled mixture of physical units.
     normalizedStart = ratio (difference (NE.head cs) gridOrigin) p
