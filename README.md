@@ -209,7 +209,9 @@ on failure. Pipe witnesses cover no contact, timer-driven contact at counter 40,
 renewal through a complete 80-pulse move, firmware expiry when active reports are
 lost, an earlier contact recovered only through the final stop reply, and shutdown
 during readback. The fixture advances firmware timers independently of host
-traffic; it models commanded pulses and a scripted switch. Position reconciliation,
+traffic; it models commanded pulses and a scripted switch. A two-motor case stops
+at distinct counters 40 and 20; failure on the second query preserves the first
+sample and stop report while leaving the second counter absent. Position reconciliation,
 retract/reprobe and reference establishment remain unfinished host work.
 `Runtime.Klipper.Query` owns
 one such exchange; `Runtime.Klipper.Run.query` executes it through I/O. Samples retain the host time

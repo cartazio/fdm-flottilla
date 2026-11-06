@@ -1,7 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE GADTs #-}
 -- Finite compiled motion over real I/O; no physical execution claim.
 -- Author: Carter Schonwald
-module BufferedMotion (Motor, prepare, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
+module BufferedMotion (Motor, Axis, axis, prepare, prepareAxes, publish, Peer, initial, accept, verify, positionAt, pulseAt, halt, requireHalted) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
@@ -10,7 +11,7 @@ import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Int (Int32)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text qualified as Text
-import Data.Word (Word16)
+import Data.Word (Word8,Word16)
 import Fleetholm.Backend.Klipper.Configuration.Image qualified as Image
 import Fleetholm.Backend.Klipper.Dictionary qualified as Dictionary
 import Fleetholm.Backend.Klipper.StepperCommand qualified as Command
@@ -34,6 +35,10 @@ import Firmware qualified
 import FixtureClock qualified
 
 data Motor
+data Axis device where
+    Axis :: Path.Channel -> Image.Binding actuator device -> Axis device
+axis :: Path.Channel -> Image.Binding actuator device -> Axis device
+axis = Axis
 check :: String -> Bool -> IO ()
 check label ok = unless ok (fail label)
 right :: Show e => Either e a -> IO a
@@ -62,9 +67,12 @@ publish binding available tracked connection = do
             released <- liftIO (maybe (fail "accepted batch did not release") pure (Publish.release finished))
             pure (released,deadline,Preload.earliestStart batch)
 
-prepare :: Text.Text -> Image.Binding Motor device -> Word16 -> Tracking.Tracker device
+prepare :: Text.Text -> Image.Binding actuator device -> Word16 -> Tracking.Tracker device
     -> C.Instant C.Host -> Connection.Session link device a -> Port.Transport link (Preload.Batch device)
-prepare source binding available tracked deadline connection = do
+prepare source binding = prepareAxes source (axis Path.MotorA binding :| [])
+prepareAxes :: Text.Text -> NonEmpty (Axis device) -> Word16 -> Tracking.Tracker device
+    -> C.Instant C.Host -> Connection.Session link device a -> Port.Transport link (Preload.Batch device)
+prepareAxes source axes available tracked deadline connection = do
     profile <- liftIO (right Sim.cartesian)
     let Host.Report _ compiled = Host.gcode (Sim.planner profile) Path.EndpointKnots "pipe-motion.gcode"
             source
@@ -77,8 +85,9 @@ prepare source binding available tracked deadline connection = do
         lowering = Host.Lowering (C.printTime (seconds 0))
             (C.clock (C.printTime (seconds 0)) (C.tickPosition (fromInteger (C.tickCount firstTick))) rate)
             firstTick (Host.crossingPrecision prototype) (Host.rounding prototype) (Host.compressionChoice prototype) tolerance
-    output <- liftIO (right (Host.channel lowering Path.MotorA (Sim.grid profile) (Steps.stepIndex 0) plan))
-    liftIO (right (Preload.assemble available (Preload.channel binding output :| [])))
+    channels <- liftIO (right (traverse (\(Axis selected binding) -> Preload.channel binding <$>
+        Host.channel lowering selected (Sim.grid profile) (Steps.stepIndex 0) plan) axes))
+    liftIO (right (Preload.assemble available channels))
 
 data Peer device = Peer !(Maybe (C.Tick device)) [Command.Command Motor device] !Bool
     | Halted !(C.Tick device) !Int32
@@ -118,11 +127,11 @@ requireHalted _ = fail "trigger did not discard the fixture motor's pending moti
 
 -- This peer uses fixed fixture schemas and consumes only the bytes received.
 -- Its reconstruction has no access to the compiler's chunks or expected ticks.
-accept :: B.ByteString -> Peer device -> IO (Peer device,Bool)
-accept _ (Halted _ _) = fail "this finite fixture does not implement post-stop reset/resumption"
-accept body (Peer epoch commands lost) = do
+accept :: Word8 -> B.ByteString -> Peer device -> IO (Peer device,Bool)
+accept _ _ (Halted _ _) = fail "this finite fixture does not implement post-stop reset/resumption"
+accept oid body (Peer epoch commands lost) = do
     tags <- right (Command.tags (Command.tag (-32)) (Command.tag 42) (Command.tag 320))
-    (command,rest) <- right (Command.decode tags (Command.objectId 1) body)
+    (command,rest) <- right (Command.decode tags (Command.objectId oid) body)
     check "motion frame contains one complete command for the allocated stepper" (B.null rest)
     anchor <- case command of
         Command.ResetClock low -> do

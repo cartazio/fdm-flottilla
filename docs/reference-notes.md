@@ -4138,8 +4138,7 @@ during that readback and checks retention of the stop report and failed owner.
 Those two cases withhold periodic reports and use a lease longer than the motion;
 its independent clock checks that successful readback precedes initial expiry.
 These are no-contact protocol execution witnesses, not evidence of mechanical
-accuracy. Timer-driven variants follow below. Multi-motor partial-readback
-witnesses remain work. The API and
+accuracy. Timer-driven and multi-motor variants follow below. The API and
 finite-preloading policy remain provisional pending Carter's review.
 
 ## Stopping time and observation time in connected execution
@@ -4182,6 +4181,21 @@ host-side control path:
 - Losing unsolicited inactive reports hides an earlier contact until the host's
   end-derived stop request. The final firmware reply still reports `ENDSTOP_HIT`,
   and readback remains 40. Host request time cannot overwrite the earlier event.
+- A two-motor variant compiles `G1 X1 Y0.5 F60` once and lowers both channels on
+  the same clock mapping. The trigger attaches the motors in the reverse of
+  publication/readback order. One trigger event stops both independently
+  decoded streams at counters 40 and 20. The second sample's request follows the
+  first sample's receipt; their observation intervals remain distinct.
+- Injecting firmware shutdown on the second motor's query retains the first
+  sample, the `ENDSTOP_HIT` report and the actual failed query owner. Lookup of
+  the second counter returns `Nothing`. A missing observation is not zero, and
+  a later failure cannot retroactively erase an earlier completed observation.
+
+The peer stores step streams by configured firmware object number, validates
+each incoming command's target, and discards each attached motor's future queue
+at the same event coordinate. The compiler-side fixture retains distinct typed
+bindings until each channel is lowered and bound. No list-position association
+or repeated single-motor peer substitutes for group stopping.
 
 The switch is a deterministic fixture input derived from commanded pulses, not a
 model of mechanical compliance, missed steps, electrical noise or physical
